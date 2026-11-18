@@ -1,0 +1,75 @@
+{{- if and .Values.bitwarden.enabled .Values.bitwarden.build.enabled -}}
+{{- $bw := .Values.bitwarden -}}
+{{- $name := $bw.name -}}
+{{- $namespace := include "cluster-externalsecrets.bitwardenNamespace" . -}}
+{{- $version := required "bitwarden.build.cliVersion is required when bitwarden.build.enabled" $bw.build.cliVersion | toString -}}
+{{- if not $bw.build.outputImage }}
+---
+kind: ImageStream
+apiVersion: image.openshift.io/v1
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "cluster-externalsecrets.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ printf "%s-imagestream" $name | quote }}
+  annotations:
+    {{- include "cluster-externalsecrets.annotations" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  lookupPolicy:
+    local: false
+{{- end }}
+---
+kind: BuildConfig
+apiVersion: build.openshift.io/v1
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ $namespace | quote }}
+  labels:
+    {{- include "cluster-externalsecrets.labels" . | nindent 4 }}
+    app.kubernetes.io/name: {{ printf "%s-buildconfig" $name | quote }}
+  annotations:
+    {{- include "cluster-externalsecrets.annotations" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  runPolicy: Serial
+  source:
+    type: Dockerfile
+    dockerfile: |
+      FROM {{ required "bitwarden.build.baseImage is required when bitwarden.build.enabled" $bw.build.baseImage }}
+      USER 0
+      RUN npm install --global --no-audit --no-fund --omit=dev @bitwarden/cli@{{ $version }} \
+       && npm cache clean --force \
+       && rm -rf /tmp/* /root/.npm \
+       && bw --version
+      USER 1001
+      ENV HOME=/tmp \
+          BITWARDENCLI_APPDATA_DIR=/tmp/bitwarden \
+          NODE_OPTIONS=--max-old-space-size=256
+      EXPOSE {{ int $bw.port }}
+  strategy:
+    type: Docker
+    dockerStrategy:
+      noCache: false
+      {{- with $bw.build.pullSecret }}
+      pullSecret:
+        name: {{ . | quote }}
+      {{- end }}
+  output:
+    {{- if $bw.build.outputImage }}
+    to:
+      kind: DockerImage
+      name: {{ $bw.build.outputImage | quote }}
+    {{- with $bw.build.pushSecret }}
+    pushSecret:
+      name: {{ . | quote }}
+    {{- end }}
+    {{- else }}
+    to:
+      kind: ImageStreamTag
+      name: {{ printf "%s:%s" $name $version | quote }}
+    {{- end }}
+  triggers:
+    - type: ConfigChange
+{{- end -}}

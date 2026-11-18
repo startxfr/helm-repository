@@ -1,0 +1,188 @@
+# Default values for cluster-externalsecrets.
+
+# Application deployment context
+context:  &context
+  # Name of the global scope for this application (organizational tenant)
+  scope: myscope
+  # Name of the cluster running this application (platform tenant)
+  cluster: default
+  # Name of the environment for this application (ex: dev, factory, preprod or prod)
+  environment: myenv
+  # Component name of this application (logical tenant)
+  component: mycomponent
+  # Application name (functional tenant, default use Chart name)
+  app: default-externalsecrets
+  # Version name of this application (default use Chart appVersion)
+  version: "1.2.1"
+
+# ExternalSecretsConfig "cluster": asks the operator to deploy External Secrets (operand namespace external-secrets).
+# Cluster scoped. The CRD comes with the operator, so this object must be applied once the operator CSV is Succeeded
+externalsecrets_config:
+  # Enable the ExternalSecretsConfig
+  enabled: false
+  # Activate the ExternalSecretsConfig as a helm hook
+  hooked: false
+  # API version of the ExternalSecretsConfig CRD
+  apiVersion: operator.openshift.io/v1alpha1
+  # ExternalSecretsConfig specifications. Without controllerConfig.networkPolicies, the operator isolates the External
+  # Secrets pods with deny-all policies: the default lets the core controller reach any endpoint (narrow it to the API
+  # server and to the providers if needed). When bitwarden.enabled, the chart appends to
+  # controllerConfig.networkPolicies an egress rule from the core controller to the bridge. The operator prefixes the
+  # policy names with eso-user-
+  spec: |
+    appConfig:
+      logLevel: 1
+    controllerConfig:
+      networkPolicies:
+        - componentName: ExternalSecretsCoreController
+          name: allow-external-secrets-egress
+          egress:
+            - {}
+
+# Cluster secret stores (ClusterSecretStore), one per entry of the list
+externalsecrets_stores:
+  # Enable the stores
+  enabled: false
+  # API version of the ClusterSecretStore CRD, also used by the stores of the Bitwarden bridge
+  apiVersion: external-secrets.io/v1
+  # List of stores
+  list:
+      # Name of the ClusterSecretStore
+    - name: "mystore"
+      # Enable this store
+      enabled: true
+      # ClusterSecretStore spec (provider and conditions), see https://external-secrets.io/latest/provider/
+      spec: |
+        provider:
+          vault:
+            server: "https://vault.example.com"
+            path: "secret"
+            version: "v2"
+            auth:
+              kubernetes:
+                mountPath: "kubernetes"
+                role: "external-secrets"
+
+# Bridge between External Secrets and a Bitwarden or Vaultwarden vault: the Bitwarden CLI in `bw serve` mode, read by
+# webhook ClusterSecretStores (see https://external-secrets.io/latest/examples/bitwarden/). `bw serve` has no
+# authentication: the NetworkPolicy only lets the External Secrets controller reach it. The Bitwarden CLI is not
+# FIPS validated
+bitwarden:
+  # Enable the bridge (ConfigMap, Deployment, Service, NetworkPolicy)
+  enabled: false
+  # Name of the bridge objects
+  name: bitwarden-cli
+  # Namespace of the bridge (default: the project namespace). It must exist
+  namespace: ""
+  # Image of the Bitwarden CLI (there is no official image): @bitwarden/cli installed on a Node.js image, with curl
+  # (liveness probe). Required unless build.enabled, where the image of the build is used
+  image: ""
+  # Pull secret of the image (existing Secret, optional)
+  imagePullSecret: ""
+  # Build the image in the cluster (BuildConfig, Docker strategy with an inline Dockerfile). The build downloads
+  # @bitwarden/cli from the npm registry
+  build:
+    # Enable the BuildConfig
+    enabled: false
+    # Base image (Node.js 22 or later)
+    baseImage: registry.access.redhat.com/ubi9/nodejs-22-minimal:1-1794500978
+    # Version of the @bitwarden/cli npm package. Vaultwarden 1.37.4 or later needs a 2026.8.0 or later CLI, and
+    # `bw serve --hostname all` needs 2026.6.0 or later
+    cliVersion: "2026.10.1"
+    # Image pushed by the build (registry/repository:tag). Empty: ImageStreamTag <bitwarden.name>:<cliVersion> in
+    # the internal registry, which must be enabled
+    outputImage: ""
+    # Push secret of outputImage (existing Secret, optional)
+    pushSecret: ""
+    # Pull secret of baseImage (existing Secret, optional)
+    pullSecret: ""
+  # Existing Secret holding the vault credentials, loaded as environment variables (secret zero, never rendered by the
+  # chart). Keys: BW_HOST (vault URL), BW_CLIENTID and BW_CLIENTSECRET (personal API key), BW_PASSWORD (master password)
+  secretName: bitwarden-cli
+  # Port of bw serve and of the Service
+  port: 8087
+  # CA bundle the CLI trusts to reach BW_HOST (NODE_EXTRA_CA_CERTS). Set only one of:
+  ca:
+    # Inline PEM certificate(s), rendered in the ConfigMap <bitwarden.name>-ca
+    certificate: ""
+    # Inject the cluster trusted CA bundle (system CAs and proxy trustedCA) in the ConfigMap <bitwarden.name>-ca
+    injectTrustedBundle: false
+    # Name of an existing ConfigMap holding the CA bundle
+    configMap: ""
+    # Key of the CA bundle in the ConfigMap (always ca-bundle.crt with injectTrustedBundle)
+    key: ca-bundle.crt
+  # Resources of the bridge container
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  # Ingress NetworkPolicy of the bridge: only the External Secrets core controller can reach bw serve
+  networkPolicy:
+    # Enable the NetworkPolicy
+    enabled: true
+    # Namespace of the External Secrets controller (operand namespace of the operator)
+    controllerNamespace: external-secrets
+    # Labels of the External Secrets core controller pod
+    controllerPodLabels:
+      app.kubernetes.io/name: external-secrets
+  # Webhook ClusterSecretStores reading the vault through the bridge. remoteRef.key is the id (UUID) of the item, and
+  # the item must be visible to the account (personal vault or collection of an organization). An empty name skips
+  # the store
+  stores:
+    # Enable the stores
+    enabled: true
+    # Revalidation period of the stores in seconds, so that a store created before the bridge is ready, or after a
+    # restart of the bridge, becomes Valid again on its own
+    refreshInterval: 60
+    # Store reading the login of an item (remoteRef.property: username, password, totp...)
+    login: bitwarden-login
+    # Store reading a custom field of an item (remoteRef.property: name of the field)
+    fields: bitwarden-fields
+    # Store reading the notes of an item (remoteRef.property is not used)
+    notes: bitwarden-notes
+
+# Project (namespace of the operator)
+project:
+  # Enable the project sub-chart
+  enabled: false
+  context:
+    <<: *context
+  project:
+    enabled: true
+    hooked: false
+    type: namespace
+    name: "external-secrets-operator"
+    display_name: "External Secrets Operator"
+    requester: startx
+    description: External Secrets Operator for Red Hat OpenShift configured by STARTX
+
+# Operator (OperatorGroup for all namespaces and Subscription)
+operator:
+  # Enable the operator sub-chart
+  enabled: false
+  context:
+    <<: *context
+  subscription:
+    enabled: true
+    hooked: false
+    name: "openshift-external-secrets-operator"
+    namespace: "external-secrets-operator"
+    version: "v1.2.1"
+    operator:
+      channel: stable-v1.2
+      name: openshift-external-secrets-operator
+      installPlanApproval: Manual
+      csv: openshift-external-secrets-operator
+      source:
+        name: redhat-operators
+        namespace: openshift-marketplace
+  operatorGroup:
+    enabled: true
+    hooked: false
+    name: "external-secrets-operator"
+    namespace: "external-secrets-operator"
+    # The operator only supports the AllNamespaces install mode
+    target: all-ns
+    providedAPIs: ""
