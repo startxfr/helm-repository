@@ -16,6 +16,7 @@
 {{- fail (printf "bitwarden.ca.certificate, bitwarden.ca.injectTrustedBundle and bitwarden.ca.configMap are mutually exclusive (set: %s)" (join ", " $caSources)) -}}
 {{- end }}
 {{- $caKey := ternary "ca-bundle.crt" ($bw.ca.key | default "ca-bundle.crt") (and $bw.ca.injectTrustedBundle (not $bw.ca.configMap)) -}}
+{{- $script := list "set -eu" "mkdir -p \"${BITWARDENCLI_APPDATA_DIR}\"" "bw config server \"${BW_HOST}\" >/dev/null 2>&1 || true" "bw logout >/dev/null 2>&1 || true" "bw config server \"${BW_HOST}\" >/dev/null" "bw login --apikey >/dev/null" "BW_SESSION=\"$(bw unlock --passwordenv BW_PASSWORD --raw)\"" "export BW_SESSION" "bw unlock --check >/dev/null" (printf "exec bw serve --hostname all --port %d" (int $bw.port)) | join "\n" -}}
 {{- if $bw.networkPolicy.enabled }}
 ---
 kind: NetworkPolicy
@@ -87,16 +88,7 @@ data:
   # "bw config server" and "bw login" fail and the container loops in CrashLoopBackOff. The server is set
   # before the logout too (it fails while logged in), so that the CLI never calls the default Bitwarden server
   entrypoint.sh: |
-    set -eu
-    mkdir -p "${BITWARDENCLI_APPDATA_DIR}"
-    bw config server "${BW_HOST}" >/dev/null 2>&1 || true
-    bw logout >/dev/null 2>&1 || true
-    bw config server "${BW_HOST}" >/dev/null
-    bw login --apikey >/dev/null
-    BW_SESSION="$(bw unlock --passwordenv BW_PASSWORD --raw)"
-    export BW_SESSION
-    bw unlock --check >/dev/null
-    exec bw serve --hostname all --port {{ int $bw.port }}
+    {{- $script | nindent 4 }}
 ---
 kind: Deployment
 apiVersion: apps/v1
@@ -120,6 +112,12 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: {{ $name | quote }}
+      annotations:
+        # Restart the bridge when the script or the inline CA changes (both are read at startup)
+        checksum/entrypoint: {{ $script | sha256sum | quote }}
+        {{- with $bw.ca.certificate }}
+        checksum/ca: {{ . | trim | sha256sum | quote }}
+        {{- end }}
     spec:
       # bw serve ignores SIGTERM
       terminationGracePeriodSeconds: 5
