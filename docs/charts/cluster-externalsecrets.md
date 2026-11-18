@@ -229,13 +229,19 @@ mechanisms avoid it:
 - `bitwarden.stores.refreshInterval` (60 seconds) makes External Secrets validate the stores again on its own, for
   instance after a restart of the bridge or a manual `helm install` of every object at once.
 
-With helm alone, the Deployment of the bridge also starts together with the first in-cluster build, and stays in
-`ImagePullBackOff` until the image exists (1 to 2 minutes), then starts on its own. This is expected.
+The Deployment of the bridge starts together with the first in-cluster build, with helm as with Argo CD (which does not
+wait for the build), and stays in `ImagePullBackOff` until the image exists (1 to 2 minutes), then starts on its own.
+This is expected.
 
 ### Bridge update
 
 The Deployment references the image by its tag (`bitwarden.build.cliVersion`), without any ImageStream trigger: a new
 build on the same tag does not redeploy the bridge. Change `cliVersion` to build a new CLI version and roll it out.
+
+The pod template carries the `checksum/entrypoint` annotation, and `checksum/ca` with `bitwarden.ca.certificate`: a
+`helm upgrade` that changes the entrypoint, the port or the inline CA restarts the bridge. The chart cannot see the
+content of the trusted bundle or of an existing ConfigMap: after a CA change there, restart the bridge with
+`oc rollout restart deployment/<bitwarden.name>`.
 
 The bridge keeps a single `bw` session, so its Deployment uses the `Recreate` strategy. During a redeployment the
 stores are not `Valid` for about 30 seconds, then recover on their own with `refreshInterval`.
