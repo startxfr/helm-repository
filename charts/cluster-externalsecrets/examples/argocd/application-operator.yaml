@@ -1,0 +1,38 @@
+# Installs the External Secrets Operator for Red Hat OpenShift (AllNamespaces OperatorGroup in external-secrets-operator).
+# The InstallPlan waits for a manual approval
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-externalsecrets-operator
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: cluster-externalsecrets
+  source:
+    repoURL: http://sx-helm-repository-prod.s3-website.eu-west-3.amazonaws.com/stable
+    chart: cluster-externalsecrets
+    targetRevision: 21.3.370
+    helm:
+      valueFiles:
+        - values-startx_noinfra.yaml
+      values: |
+        project:
+          enabled: false
+        operator:
+          enabled: true
+        externalsecrets_config:
+          enabled: false
+        externalsecrets_stores:
+          enabled: false
+        bitwarden:
+          enabled: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: external-secrets-operator
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true

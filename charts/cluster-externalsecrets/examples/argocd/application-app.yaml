@@ -1,0 +1,32 @@
+# Deploys the ExternalSecretsConfig, the Bitwarden bridge (in-cluster build) and its ClusterSecretStores.
+# The Secret bitwarden-cli (BW_HOST, BW_CLIENTID, BW_CLIENTSECRET, BW_PASSWORD) must exist in external-secrets-operator
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-externalsecrets-app
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: cluster-externalsecrets
+  source:
+    repoURL: http://sx-helm-repository-prod.s3-website.eu-west-3.amazonaws.com/stable
+    chart: cluster-externalsecrets
+    targetRevision: 21.3.370
+    helm:
+      valueFiles:
+        - values-startx_noinfra-bitwarden.yaml
+      values: |
+        project:
+          enabled: false
+        operator:
+          enabled: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: external-secrets-operator
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
