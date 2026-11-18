@@ -84,10 +84,12 @@ metadata:
 data:
   # No set -x and no echo of the variables: the logs must never contain a secret.
   # A restart of the container keeps /tmp (emptyDir) and the logged in state: log out first, otherwise
-  # "bw config server" and "bw login" fail and the container loops in CrashLoopBackOff
+  # "bw config server" and "bw login" fail and the container loops in CrashLoopBackOff. The server is set
+  # before the logout too (it fails while logged in), so that the CLI never calls the default Bitwarden server
   entrypoint.sh: |
     set -eu
     mkdir -p "${BITWARDENCLI_APPDATA_DIR}"
+    bw config server "${BW_HOST}" >/dev/null 2>&1 || true
     bw logout >/dev/null 2>&1 || true
     bw config server "${BW_HOST}" >/dev/null
     bw login --apikey >/dev/null
