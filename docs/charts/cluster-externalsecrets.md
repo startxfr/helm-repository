@@ -313,15 +313,21 @@ helm uninstall cluster-externalsecrets-project
    operator.
 3. Project: the `external-secrets-operator` namespace is deleted, with the secret zero.
 
-To remove External Secrets for good, delete what is left by hand: the `external-secrets` namespace, the
-`ExternalSecretsManager` named `cluster`, and the CRDs (`*.external-secrets.io`, and the `externalsecretsconfigs` and
-`externalsecretsmanagers` CRDs of `operator.openshift.io`).
+After these steps, the following objects are left on the cluster, on purpose:
 
-```bash
-oc delete project external-secrets
-oc delete externalsecretsmanager cluster
-oc get crd -o name | grep -E 'external-secrets\.io|externalsecrets(configs|managers)\.operator\.openshift\.io'
-```
+- the `external-secrets` namespace, with the External Secrets pods still running and their `eso-sys-*` / `eso-user-*`
+  NetworkPolicies;
+- the `externalsecret-validate` and `secretstore-validate` ValidatingWebhookConfigurations (`failurePolicy: Fail`),
+  which point to the webhook of that namespace;
+- the ClusterRoles and ClusterRoleBindings of External Secrets;
+- the `ExternalSecretsManager` named `cluster`;
+- the CRDs (`*.external-secrets.io`, and the `externalsecretsconfigs` and `externalsecretsmanagers` CRDs of
+  `operator.openshift.io`).
+
+To remove External Secrets for good, follow the uninstall procedure of the
+[External Secrets Operator for Red Hat OpenShift documentation](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/security_and_compliance/external-secrets-operator-for-red-hat-openshift).
+Delete the two ValidatingWebhookConfigurations together with the `external-secrets` namespace, or before it: once the
+webhook is gone, they reject every creation of an `ExternalSecret` or a `SecretStore` in the cluster.
 
 ## Deploy with ArgoCD
 
