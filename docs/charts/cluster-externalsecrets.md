@@ -293,22 +293,35 @@ oc patch installplan <name> -n external-secrets-operator --type merge -p '{"spec
 
 ### Uninstall
 
-Remove the releases in reverse order (sequence prepared on OpenShift 4.22, to be confirmed):
+Delete first the `ExternalSecret` objects that use the stores, then remove the releases in reverse order (tested on
+OpenShift 4.22 with the 1.2 operator):
 
 ```bash
 helm uninstall cluster-externalsecrets-app
 helm uninstall cluster-externalsecrets-operator
+oc delete csv <csv> -n external-secrets-operator
 helm uninstall cluster-externalsecrets-project
 ```
 
-1. App first: the `ExternalSecretsConfig` carries the finalizer
-   `externalsecretsconfigs.operator.openshift.io/external-secrets-controller`, so the operator must still be running
-   when it is deleted.
-2. Operator: the CSV stays and has to be deleted by hand (`oc delete csv <csv> -n external-secrets-operator`). The
-   `ExternalSecretsManager` named `cluster` and the CRDs stay as well.
-3. Project: the `external-secrets-operator` namespace is deleted, with the secret zero and the bridge.
+1. App: the `ExternalSecretsConfig` carries the finalizer
+   `externalsecretsconfigs.operator.openshift.io/external-secrets-controller`, which the operator removes, so the app
+   goes before the operator. The `ExternalSecretsConfig`, the bridge, its BuildConfig and ImageStream and the
+   `ClusterSecretStore` objects are deleted. Deleting the `ExternalSecretsConfig` does not remove External Secrets
+   itself: the `external-secrets` namespace stays, with its controller, webhook and cert-controller pods running and
+   its `eso-sys-*` / `eso-user-*` NetworkPolicies.
+2. Operator: the Subscription and the OperatorGroup are deleted, but OLM keeps the CSV. Delete it by hand to remove the
+   operator.
+3. Project: the `external-secrets-operator` namespace is deleted, with the secret zero.
 
-The `external-secrets` namespace created by the operator may be left behind: check it, and delete it by hand if needed.
+To remove External Secrets for good, delete what is left by hand: the `external-secrets` namespace, the
+`ExternalSecretsManager` named `cluster`, and the CRDs (`*.external-secrets.io`, and the `externalsecretsconfigs` and
+`externalsecretsmanagers` CRDs of `operator.openshift.io`).
+
+```bash
+oc delete project external-secrets
+oc delete externalsecretsmanager cluster
+oc get crd -o name | grep -E 'external-secrets\.io|externalsecrets(configs|managers)\.operator\.openshift\.io'
+```
 
 ## Deploy with ArgoCD
 
