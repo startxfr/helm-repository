@@ -21,7 +21,7 @@ more information on how to use these resources.
 | OpenShift 4.17+ (Kubernetes 1.30+) | `kubeVersion` of the chart, tested on OpenShift 4.22 |
 | External Secrets Operator for Red Hat OpenShift 1.2 | `redhat-operators` catalog, package `openshift-external-secrets-operator`, channel `stable-v1.2`. Installed by the `operator` sub-chart in the `external-secrets-operator` namespace, for all namespaces (the only install mode it supports). The operator deploys External Secrets in the `external-secrets` namespace |
 | API versions | `operator.openshift.io/v1alpha1` for the `ExternalSecretsConfig`, `external-secrets.io/v1` for the stores |
-| Network policies | Without `controllerConfig.networkPolicies` in the `ExternalSecretsConfig`, the operator isolates the External Secrets pods with deny-all policies and no store can reach its provider. The default spec of the chart allows any egress of the core controller (see below) |
+| Network policies | Without `controllerConfig.networkPolicies` in the `ExternalSecretsConfig`, the operator isolates the External Secrets pods with deny-all policies and no store can reach its provider. The default spec of the chart allows any egress of the core controller, to be restricted to the providers in use (see below) |
 | FIPS | The operator CSV declares `features.operators.openshift.io/fips-compliant: "true"`. The Bitwarden bridge does not: the Bitwarden CLI is a Node.js application with no documented FIPS validation, and Vaultwarden is not FIPS validated either |
 | Bitwarden bridge | A Bitwarden or Vaultwarden account with a personal API key, and the Secret zero `bitwarden.secretName` created by hand before the bridge (see the procedure). Vaultwarden 1.37.4 or later needs a Bitwarden CLI 2026.8.0 or later (default `2026.10.1`) |
 | Bridge image | Built in the cluster with `bitwarden.build.enabled`: the build downloads `@bitwarden/cli` from the npm registry (through the cluster proxy if any). By default it pushes to an ImageStreamTag, so the internal registry must be enabled (`managementState: Managed`). Otherwise set `bitwarden.build.outputImage` to push to an external registry, or give an image built elsewhere in `bitwarden.image` |
@@ -131,6 +131,10 @@ of these policies with `eso-user-`.
 | `list[].name`, `enabled` | `mystore`, `true` | Name of the store, and its switch |
 | `list[].spec` | HashiCorp Vault example | `ClusterSecretStore` spec (YAML), see the [providers](https://external-secrets.io/latest/provider/) |
 
+With the Red Hat operator, the `kubernetes` provider cannot use the `auth.serviceAccount` method: the External Secrets
+controller is not allowed to create `serviceaccounts/token`. Use `auth.token` (tested with a Secret of type
+`kubernetes.io/service-account-token`) or `auth.cert` instead.
+
 ### Bitwarden bridge (`bitwarden`)
 
 | Key | Default | Description |
@@ -209,11 +213,12 @@ oc create secret generic bitwarden-cli -n external-secrets-operator --from-env-f
 rm -f bitwarden-cli.env
 ```
 
-The entrypoint of the bridge runs `bw logout`, `bw config server`, `bw login --apikey`, `bw unlock --passwordenv`, then
-`bw serve`. The logout comes first because a restart of the container (not of the pod) keeps the `/tmp` volume and the
-logged in state of the CLI: without it, `bw config server` and `bw login` fail and the container loops in
-`CrashLoopBackOff`. The script never prints the variables, so the logs hold no secret. `bw serve` ignores `SIGTERM`,
-so the pod has a short `terminationGracePeriodSeconds` (5) to stop quickly.
+The entrypoint of the bridge runs `bw config server`, `bw logout`, `bw config server` again, `bw login --apikey`,
+`bw unlock --passwordenv`, then `bw serve`. The logout is needed because a restart of the container (not of the pod)
+keeps the `/tmp` volume and the logged in state of the CLI: without it, `bw config server` and `bw login` fail and the
+container loops in `CrashLoopBackOff`. The first `bw config server`, allowed to fail while the CLI is still logged in,
+makes sure the CLI never calls the default Bitwarden server. The script never prints the variables, so the logs hold
+no secret. `bw serve` ignores `SIGTERM`, so the pod has a short `terminationGracePeriodSeconds` (5) to stop quickly.
 
 ### Order of creation
 
@@ -223,6 +228,17 @@ mechanisms avoid it:
 - the Argo CD sync waves create the stores (20) after the Deployment and the Service of the bridge (10);
 - `bitwarden.stores.refreshInterval` (60 seconds) makes External Secrets validate the stores again on its own, for
   instance after a restart of the bridge or a manual `helm install` of every object at once.
+
+With helm alone, the Deployment of the bridge also starts together with the first in-cluster build, and stays in
+`ImagePullBackOff` until the image exists (1 to 2 minutes), then starts on its own. This is expected.
+
+### Bridge update
+
+The Deployment references the image by its tag (`bitwarden.build.cliVersion`), without any ImageStream trigger: a new
+build on the same tag does not redeploy the bridge. Change `cliVersion` to build a new CLI version and roll it out.
+
+The bridge keeps a single `bw` session, so its Deployment uses the `Recreate` strategy. During a redeployment the
+stores are not `Valid` for about 30 seconds, then recover on their own with `refreshInterval`.
 
 ### Read an item
 
@@ -268,6 +284,25 @@ For a new minor stream, change `operator.subscription.operator.channel` first.
 oc get installplan -n external-secrets-operator
 oc patch installplan <name> -n external-secrets-operator --type merge -p '{"spec":{"approved":true}}'
 ```
+
+### Uninstall
+
+Remove the releases in reverse order (sequence prepared on OpenShift 4.22, to be confirmed):
+
+```bash
+helm uninstall cluster-externalsecrets-app
+helm uninstall cluster-externalsecrets-operator
+helm uninstall cluster-externalsecrets-project
+```
+
+1. App first: the `ExternalSecretsConfig` carries the finalizer
+   `externalsecretsconfigs.operator.openshift.io/external-secrets-controller`, so the operator must still be running
+   when it is deleted.
+2. Operator: the CSV stays and has to be deleted by hand (`oc delete csv <csv> -n external-secrets-operator`). The
+   `ExternalSecretsManager` named `cluster` and the CRDs stay as well.
+3. Project: the `external-secrets-operator` namespace is deleted, with the secret zero and the bridge.
+
+The `external-secrets` namespace created by the operator may be left behind: check it, and delete it by hand if needed.
 
 ## Deploy with ArgoCD
 
