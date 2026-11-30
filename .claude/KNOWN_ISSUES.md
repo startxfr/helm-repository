@@ -31,6 +31,19 @@ Must match the chart name, not `sxapi`. Charts affected: `chaos-*`, `cluster-vau
   operator rewrites : the ArgoCD Application needs `ignoreDifferences` on them (see `examples/argocd/`). The `OAuth`
   resource is cluster-scoped : never set a namespace on it.
 
+## cluster-coo / cluster-prometheus : one operator, cluster-scoped console plugins
+
+- `cluster-coo` replaces `cluster-prometheus`, with the same values for the resources both charts render. Both render the
+  Subscription and the OperatorGroup of the Cluster Observability Operator : only one `operator` block may be enabled on a
+  cluster (ADR-0002). `cluster-prometheus` (packages up to 21.3.418) is deprecated and replaced by `cluster-coo` ; its packages
+  stay published (`.tools/consumer-pins.txt`).
+- `uiPlugins` renders cluster-scoped `UIPlugin` singletons, switched off by default : one per type, with the name the operator
+  requires (`monitoring`, `logging`, `distributed-tracing`, `troubleshooting-panel`, `dashboards`), the template refuses another
+  name. The operator adds the console plugin to `consoles.operator.openshift.io/cluster` : a non empty `console.plugins` of
+  `cluster-console` must list these plugins, or each of its syncs disables them.
+- The Perses resources use `perses.dev/v1alpha2`, storage version of the operator 1.5 (`v1alpha1` is still served).
+  `ObservabilityInstaller` is a Technology Preview feature of the operator.
+
 ## unifai : files copied from the UnifAI operator, hand-written schema
 
 - `charts/unifai/crds/*.yaml` and `charts/unifai/files/manager-rules.yaml` are copied from `startxfr/UnifAI`

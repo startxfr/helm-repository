@@ -1,0 +1,29 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: cluster-coo
+  namespace: openshift-gitops
+spec:
+  description: Deploy the Cluster Observability Operator, its monitoring stacks, console plugins, Perses dashboards and observability installers
+  sourceRepos:
+    - 'https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/*'
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: default-coo
+    - server: https://kubernetes.default.svc
+      namespace: openshift-cluster-observability-operator
+    - server: https://kubernetes.default.svc
+      namespace: '*'
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+    - group: operators.coreos.com
+      kind: OperatorGroup
+    - group: operators.coreos.com
+      kind: Subscription
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    - group: observability.openshift.io
+      kind: UIPlugin
+    - group: perses.dev
+      kind: PersesGlobalDatasource
