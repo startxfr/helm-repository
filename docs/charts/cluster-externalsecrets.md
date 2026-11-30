@@ -24,7 +24,7 @@ more information on how to use these resources.
 | Network policies | Without `controllerConfig.networkPolicies` in the `ExternalSecretsConfig`, the operator isolates the External Secrets pods with deny-all policies and no store can reach its provider. The default spec of the chart allows any egress of the core controller, to be restricted to the providers in use (see below) |
 | FIPS | The operator CSV declares `features.operators.openshift.io/fips-compliant: "true"`. The Bitwarden bridge does not: the Bitwarden CLI is a Node.js application with no documented FIPS validation, and Vaultwarden is not FIPS validated either |
 | Bitwarden bridge | A Bitwarden or Vaultwarden account with a personal API key, and the Secret zero `bitwarden.secretName` created by hand before the bridge (see the procedure). Vaultwarden 1.37.4 or later needs a Bitwarden CLI 2026.8.0 or later (default `2026.10.1`) |
-| Bridge image | Built in the cluster with `bitwarden.build.enabled`: the build downloads `@bitwarden/cli` from the npm registry (through the cluster proxy if any). By default it pushes to an ImageStreamTag, so the internal registry must be enabled (`managementState: Managed`). Otherwise set `bitwarden.build.outputImage` to push to an external registry, or give an image built elsewhere in `bitwarden.image` |
+| Bridge image | No default image: set `bitwarden.image` or `bitwarden.build.enabled`. The image needs the Bitwarden CLI (`bw`), `/bin/sh` and `curl` (liveness probe). See [Bridge image](#bridge-image) |
 
 ## Deploy this helm chart on openshift
 
@@ -76,7 +76,7 @@ oc patch installplan $(oc get installplan -n external-secrets-operator -o jsonpa
 helm install cluster-externalsecrets-app startx/cluster-externalsecrets -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-externalsecrets/values-startx.yaml --set externalsecrets_config.enabled=true,externalsecrets_stores.enabled=true
 ```
 
-## Other available values
+## Values files
 
 - **startx** : operator on infra nodes, External Secrets, no store, and the in-cluster build of the Bitwarden CLI image ready for the bridge (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-externalsecrets/values-startx.yaml))
 - **startx_noinfra** : the same without the infra node placement of the operator (see [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-externalsecrets/values-startx_noinfra.yaml))
@@ -86,7 +86,7 @@ helm install cluster-externalsecrets-app startx/cluster-externalsecrets -f https
 helm install cluster-externalsecrets startx/cluster-externalsecrets -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-externalsecrets/values-startx.yaml
 ```
 
-## Values
+## Values dictionary
 
 ### Chart level
 
@@ -183,6 +183,25 @@ items through it:
 | `bitwarden-fields` | same URL | `$.data.fields[?@.name=="{{ .remoteRef.property }}"].value` |
 | `bitwarden-notes` | same URL | `$.data.notes` |
 
+Other endpoints of `bw serve` are read with a store of `externalsecrets_stores.list`. For instance the attachments of
+an item (`remoteRef.key`: id of the item, `remoteRef.property`: id of the attachment):
+
+```yaml
+externalsecrets_stores:
+  enabled: true
+  list:
+    - name: bitwarden-attachments
+      enabled: true
+      spec: |
+        provider:
+          webhook:
+            url: "http://bitwarden-cli.external-secrets-operator.svc:8087/object/attachment/{{ .remoteRef.property }}?itemid={{ .remoteRef.key }}"
+            result: {}
+```
+
+The `{{ .remoteRef.* }}` expressions of the store specs are rendered as they are: they are read by External Secrets,
+not by Helm.
+
 `bw serve` has no authentication, and the traffic between External Secrets and the bridge is plain HTTP inside the
 cluster. The NetworkPolicy of the bridge only lets the core controller in, and the egress rule added to the
 `ExternalSecretsConfig` only lets the core controller out to the bridge: keep `bitwarden.networkPolicy.enabled`.
@@ -194,6 +213,23 @@ cluster. The NetworkPolicy of the bridge only lets the core controller in, and t
 3. Deploy the bridge, with `bitwarden.build.enabled` or your own image in `bitwarden.image`, and the CA of the vault in
    `bitwarden.ca` when its certificate is not signed by a public CA.
 4. Check that the stores are `Valid`, then reference them in an `ExternalSecret` (example below).
+
+### Bridge image
+
+There is no official image of the Bitwarden CLI, and the chart sets no default image. Whatever its origin, the image
+must provide the `bw` command, `/bin/sh` (entrypoint) and `curl` (liveness probe), and a CLI version supported by the
+vault (Vaultwarden 1.37.4 or later needs a Bitwarden CLI 2026.8.0 or later).
+
+- **Cluster with internet access**: the [Bitwarden example](https://external-secrets.io/latest/examples/bitwarden/) of
+  External Secrets suggests a community image (`ghcr.io/charlesthomas/bitwarden-cli`) or a Dockerfile to build your
+  own. Set it in `bitwarden.image`, after checking that it ships `curl` and a recent enough CLI. Community images are
+  not tested with this chart.
+- **Disconnected or FIPS cluster**: build the image yourself on a Red Hat UBI Node.js image. With
+  `bitwarden.build.enabled`, the chart renders a BuildConfig that installs `@bitwarden/cli` (`build.cliVersion`) from
+  the npm registry (through the cluster proxy, or an npm mirror) on `build.baseImage` (`ubi9/nodejs-22-minimal`). By
+  default the build pushes to an ImageStreamTag, so the internal registry must be enabled (`managementState:
+  Managed`); set `build.outputImage` to push to another registry. You can also build the same image in your own
+  pipeline and give it in `bitwarden.image`. The image is not FIPS validated (see the requirements).
 
 ### Secret zero
 
@@ -291,6 +327,72 @@ oc get installplan -n external-secrets-operator
 oc patch installplan <name> -n external-secrets-operator --type merge -p '{"spec":{"approved":true}}'
 ```
 
+### Adopting an existing installation
+
+The chart can take over an External Secrets Operator installed by hand or from the console, without recreating the
+operator, its configuration or any Secret produced by External Secrets. Tested on OpenShift 4.22 with OpenShift GitOps
+(Argo CD 3) and the 1.2 operator: the synchronized Secrets kept their UID, creation timestamp and resource version,
+the CSV and the operator pod were not touched, and a second sync changed nothing.
+
+Values reproducing the existing objects:
+
+- `project.enabled: false` when the operator namespace already exists. When the chart manages it, the `project`
+  sub-chart adds its labels and annotations, including `openshift.io/cluster-monitoring: "true"`: the platform
+  monitoring then scrapes the namespace.
+- `operator.operatorGroup.name`: the exact name of the existing OperatorGroup, with `operator.operatorGroup.enabled:
+  true`. The console generates a name such as `external-secrets-operator-xxxxx`. Never let a second OperatorGroup be
+  created in the namespace: the CSV fails with `TooManyOperatorGroups`.
+- `operator.subscription`: the channel, approval, catalog source and version of the existing Subscription. The chart
+  renders `startingCSV` as `<csv>.<version>`, for example `openshift-external-secrets-operator.v1.2.1`.
+- `externalsecrets_config.spec`: the exact spec of the existing `ExternalSecretsConfig`.
+- `externalsecrets_stores.list`: the existing stores with their exact spec. A webhook store that the bridge section
+  does not render (attachments for instance) goes in this list.
+- The bridge: adopt it last, or keep `bitwarden.enabled: false` and leave it out of the chart. See below.
+
+Argo CD Applications for the adoption. They differ from the examples of [Deploy with ArgoCD](#deploy-with-argocd),
+which are meant for a new installation:
+
+- `syncOptions`: `ServerSideApply=true` (objects created from the console or with `oc create` have no
+  `last-applied-configuration`), `RespectIgnoreDifferences=true` and `SkipDryRunOnMissingResource=true`;
+- `ignoreDifferences` on `/metadata/annotations/olm.providedAPIs` of the OperatorGroup: the `operator` sub-chart
+  renders it empty and OLM fills it. With `RespectIgnoreDifferences=true`, Argo CD keeps the live value;
+- no `resources-finalizer.argocd.argoproj.io` finalizer: deleting an Application then leaves every object in place,
+  which is the rollback. A cascade deletion would delete the `ExternalSecretsConfig` and the stores;
+- no automated sync and no prune during the adoption. Sync by hand in the order project, operator, app, and wait for
+  `Synced` and `Healthy` before the next one. Once the adoption is validated, switch to `automated` with
+  `selfHeal: true` and `prune: false`.
+
+Before the first sync, read the diff of each Application. Only metadata is expected: the labels and annotations of the
+chart, the sync waves and the Argo CD tracking annotation. Stop if a line of the spec of the Subscription, the
+OperatorGroup, the `ExternalSecretsConfig` or a store changes, or if a second OperatorGroup appears, and fix the values
+first. To prove that no Secret was recreated, compare the list before and after the sync:
+
+```bash
+oc get secret -A -o jsonpath='{range .items[?(@.metadata.ownerReferences[0].kind=="ExternalSecret")]}{.metadata.namespace}/{.metadata.name} {.metadata.uid} {.metadata.creationTimestamp}{"\n"}{end}' | sort > secrets-before.txt
+```
+
+Adoption of the bridge (`bitwarden.enabled: true`):
+
+- set `bitwarden.name`, `namespace`, `image`, `secretName`, `port` and `resources` to the existing values. The
+  Deployment selector of the chart is `app.kubernetes.io/name: <bitwarden.name>`: it must match the existing one, which
+  is immutable. Reference an existing CA ConfigMap with `bitwarden.ca.configMap` only if the bridge mounts one;
+  ConfigMaps owned by other operators must not be adopted;
+- the chart applies its own entrypoint, environment, termination grace period and `checksum/entrypoint` annotation,
+  so the adoption restarts the bridge once. With the `Recreate` strategy the bridge is unavailable for 30 to 40
+  seconds. The stores become `Valid` again on their own and the synchronized Secrets stay in place: a bridge that does
+  not answer is a connection error for External Secrets, which keeps the Secret;
+- the chart appends the egress rule `allow-egress-to-<bitwarden.name>` to the `ExternalSecretsConfig`: the operator
+  creates the NetworkPolicy `eso-user-allow-egress-to-<bitwarden.name>` in the `external-secrets` namespace;
+- sync it in a maintenance window, after the operator and the configuration are adopted.
+
+Check the `deletionPolicy` of the `ExternalSecret` objects before any change of the bridge or of its vault account.
+The webhook provider treats an HTTP 404 of the bridge (an item no longer visible to its account) as a deleted secret:
+with `deletionPolicy: Delete` or `Merge`, the data of the Secret is removed. `Retain`, the default, keeps the Secret.
+
+With helm alone, `helm install` refuses an existing object that does not carry the `meta.helm.sh/release-name` and
+`meta.helm.sh/release-namespace` annotations and the `app.kubernetes.io/managed-by: Helm` label: add them to the
+existing objects first.
+
 ### Uninstall
 
 Delete first the `ExternalSecret` objects that use the stores, then remove the releases in reverse order (tested on
@@ -351,15 +453,19 @@ pattern. The project and operator Applications use `values-startx_noinfra.yaml`,
 | `cluster-externalsecrets-operator` | `"5"`  | `operator.enabled: true`, all others `false`                                | `external-secrets-operator` |
 | `cluster-externalsecrets-app`      | `"10"` | `externalsecrets_config`, `bitwarden` enabled, `project`/`operator` `false` | `external-secrets-operator` |
 
-The `-operator` and `-app` Applications carry the `resources-finalizer.argocd.argoproj.io` finalizer, the `-project`
-Application has none and creates the namespace (`CreateNamespace=true`). The first install plan of the operator has to
+The Helm sources use the range `targetRevision: 21.3.x`: pin an exact version in production. The `-operator` and `-app`
+Applications carry the `resources-finalizer.argocd.argoproj.io` finalizer, the `-project` Application has none and
+creates the namespace (`CreateNamespace=true`). The `-operator` Application ignores the `olm.providedAPIs` annotation
+of the OperatorGroup, which OLM fills (`RespectIgnoreDifferences=true`), and the `-app` Application ignores the
+finalizer the operator sets on the `ExternalSecretsConfig`. To take over an installation made by hand, see
+[Adopting an existing installation](#adopting-an-existing-installation). The first install plan of the operator has to
 be approved (see Operator update), and the secret zero has to exist, before `cluster-externalsecrets-app` can sync.
-Without the Bitwarden bridge, use `values-startx_noinfra.yaml` for the app Application and enable
-`externalsecrets_config` and `externalsecrets_stores`. Delete the Applications in reverse order (`-app`, then
+Without the Bitwarden bridge, use `values-startx_noinfra.yaml` for the app Application, set `bitwarden.enabled: false`
+and `externalsecrets_stores.enabled: true`, and list your stores. Delete the Applications in reverse order (`-app`, then
 `-operator`, then `-project`).
 
 ## History
 
 | Release  | Date       | Description                                            |
 | -------- | ---------- | ------------------------------------------------------ |
-| 21.3.370 | 2026-11-18 | Initial chart creation |
+| 21.3.419 | 2026-11-30 | Initial chart creation |

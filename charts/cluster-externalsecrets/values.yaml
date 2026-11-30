@@ -74,8 +74,9 @@ bitwarden:
   name: bitwarden-cli
   # Namespace of the bridge (default: the project namespace). It must exist
   namespace: ""
-  # Image of the Bitwarden CLI (there is no official image): @bitwarden/cli installed on a Node.js image, with curl
-  # (liveness probe). Required unless build.enabled, where the image of the build is used
+  # Image of the Bitwarden CLI (there is no official image and no default): bw, /bin/sh and curl (liveness probe).
+  # A community image on a connected cluster, or an image built on UBI for a disconnected or FIPS cluster (see the
+  # README, Bridge image). Required unless build.enabled, where the image of the build is used
   image: ""
   # Pull secret of the image (existing Secret, optional)
   imagePullSecret: ""
