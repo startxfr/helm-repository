@@ -26,9 +26,8 @@ externalsecrets_config:
   apiVersion: operator.openshift.io/v1alpha1
   # ExternalSecretsConfig specifications. Without controllerConfig.networkPolicies, the operator isolates the External
   # Secrets pods with deny-all policies: the default lets the core controller reach any endpoint (narrow it to the API
-  # server and to the providers if needed). When bitwarden.enabled, the chart appends to
-  # controllerConfig.networkPolicies an egress rule from the core controller to the bridge. The operator prefixes the
-  # policy names with eso-user-
+  # server and to the providers if needed, a Bitwarden bridge of the cluster-bitwarden chart included). The operator
+  # prefixes the policy names with eso-user-
   spec: |
     appConfig:
       logLevel: 1
@@ -43,7 +42,7 @@ externalsecrets_config:
 externalsecrets_stores:
   # Enable the stores
   enabled: false
-  # API version of the ClusterSecretStore CRD, also used by the stores of the Bitwarden bridge
+  # API version of the ClusterSecretStore CRD
   apiVersion: external-secrets.io/v1
   # List of stores
   list:
@@ -62,87 +61,6 @@ externalsecrets_stores:
               kubernetes:
                 mountPath: "kubernetes"
                 role: "external-secrets"
-
-# Bridge between External Secrets and a Bitwarden or Vaultwarden vault: the Bitwarden CLI in `bw serve` mode, read by
-# webhook ClusterSecretStores (see https://external-secrets.io/latest/examples/bitwarden/). `bw serve` has no
-# authentication: the NetworkPolicy only lets the External Secrets controller reach it. The Bitwarden CLI is not
-# FIPS validated
-bitwarden:
-  # Enable the bridge (ConfigMap, Deployment, Service, NetworkPolicy)
-  enabled: false
-  # Name of the bridge objects
-  name: bitwarden-cli
-  # Namespace of the bridge (default: the project namespace). It must exist
-  namespace: ""
-  # Image of the Bitwarden CLI (there is no official image and no default): bw, /bin/sh and curl (liveness probe).
-  # A community image on a connected cluster, or an image built on UBI for a disconnected or FIPS cluster (see the
-  # README, Bridge image). Required unless build.enabled, where the image of the build is used
-  image: ""
-  # Pull secret of the image (existing Secret, optional)
-  imagePullSecret: ""
-  # Build the image in the cluster (BuildConfig, Docker strategy with an inline Dockerfile). The build downloads
-  # @bitwarden/cli from the npm registry
-  build:
-    # Enable the BuildConfig
-    enabled: false
-    # Base image (Node.js 22 or later)
-    baseImage: registry.access.redhat.com/ubi9/nodejs-22-minimal:1-1794500978
-    # Version of the @bitwarden/cli npm package. Vaultwarden 1.37.4 or later needs a 2026.8.0 or later CLI, and
-    # `bw serve --hostname all` needs 2026.6.0 or later
-    cliVersion: "2026.10.1"
-    # Image pushed by the build (registry/repository:tag). Empty: ImageStreamTag <bitwarden.name>:<cliVersion> in
-    # the internal registry, which must be enabled
-    outputImage: ""
-    # Push secret of outputImage (existing Secret, optional)
-    pushSecret: ""
-    # Pull secret of baseImage (existing Secret, optional)
-    pullSecret: ""
-  # Existing Secret holding the vault credentials, loaded as environment variables (secret zero, never rendered by the
-  # chart). Keys: BW_HOST (vault URL), BW_CLIENTID and BW_CLIENTSECRET (personal API key), BW_PASSWORD (master password)
-  secretName: bitwarden-cli
-  # Port of bw serve and of the Service
-  port: 8087
-  # CA bundle the CLI trusts to reach BW_HOST (NODE_EXTRA_CA_CERTS). Set only one of:
-  ca:
-    # Inline PEM certificate(s), rendered in the ConfigMap <bitwarden.name>-ca
-    certificate: ""
-    # Inject the cluster trusted CA bundle (system CAs and proxy trustedCA) in the ConfigMap <bitwarden.name>-ca
-    injectTrustedBundle: false
-    # Name of an existing ConfigMap holding the CA bundle
-    configMap: ""
-    # Key of the CA bundle in the ConfigMap (always ca-bundle.crt with injectTrustedBundle)
-    key: ca-bundle.crt
-  # Resources of the bridge container
-  resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-    limits:
-      memory: 256Mi
-  # Ingress NetworkPolicy of the bridge: only the External Secrets core controller can reach bw serve
-  networkPolicy:
-    # Enable the NetworkPolicy
-    enabled: true
-    # Namespace of the External Secrets controller (operand namespace of the operator)
-    controllerNamespace: external-secrets
-    # Labels of the External Secrets core controller pod
-    controllerPodLabels:
-      app.kubernetes.io/name: external-secrets
-  # Webhook ClusterSecretStores reading the vault through the bridge. remoteRef.key is the id (UUID) of the item, and
-  # the item must be visible to the account (personal vault or collection of an organization). An empty name skips
-  # the store
-  stores:
-    # Enable the stores
-    enabled: true
-    # Revalidation period of the stores in seconds, so that a store created before the bridge is ready, or after a
-    # restart of the bridge, becomes Valid again on its own
-    refreshInterval: 60
-    # Store reading the login of an item (remoteRef.property: username, password, totp...)
-    login: bitwarden-login
-    # Store reading a custom field of an item (remoteRef.property: name of the field)
-    fields: bitwarden-fields
-    # Store reading the notes of an item (remoteRef.property is not used)
-    notes: bitwarden-notes
 
 # Project (namespace of the operator)
 project:

@@ -2,7 +2,7 @@ apiVersion: v2
 # Name of this Helm chart
 name: cluster-externalsecrets
 # Description of this Helm chart
-description: Helm chart used to configure the External Secrets Operator for Red Hat OpenShift at the cluster level, with cluster secret stores and an optional Bitwarden/Vaultwarden bridge
+description: Helm chart used to configure the External Secrets Operator for Red Hat OpenShift at the cluster level, with its cluster secret stores
 # Helm chart application
 type: application
 # Version of this helm chart (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release guidelines)
@@ -25,8 +25,6 @@ keywords:
   - secrets
   - external secrets
   - ESO
-  - bitwarden
-  - vaultwarden
 # STARTX helm chart repository homepage
 home: https://helm-repository.readthedocs.io/en/latest
 # Sources and documentation for this chart
@@ -70,6 +68,8 @@ annotations:
       url: https://helm-repository.readthedocs.io/en/latest/charts/project
     - name: Startx basic chart - Operator
       url: https://helm-repository.readthedocs.io/en/latest/charts/operator
+    - name: Startx cluster chart - Bitwarden bridge
+      url: https://helm-repository.readthedocs.io/en/latest/charts/cluster-bitwarden
     - name: Startx cluster chart - Vault (HashiCorp Vault)
       url: https://helm-repository.readthedocs.io/en/latest/charts/cluster-vault
     - name: Startx cluster chart - Vault config
