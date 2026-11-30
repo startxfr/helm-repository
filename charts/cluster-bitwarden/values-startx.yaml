@@ -1,0 +1,84 @@
+# Default values for configuration of a STARTX cluster
+# see values.yaml for explanation on each params
+# Bridge built in the cluster and its four webhook stores. The Secret bitwarden-cli (BW_HOST, BW_CLIENTID,
+# BW_CLIENTSECRET, BW_PASSWORD) must exist in default-bitwarden
+context: &context
+  scope: startx
+  cluster: default
+  environment: infra
+  component: bitwarden
+  app: startx-bitwarden
+  version: "2026.10.1"
+bitwarden:
+  enabled: true
+  name: bitwarden-cli
+  namespace: ""
+  image: ""
+  imagePullSecret: ""
+  build:
+    enabled: true
+    baseImage: registry.access.redhat.com/ubi9/nodejs-22-minimal:1-1794500978
+    cliVersion: "2026.10.1"
+    outputImage: ""
+    pushSecret: ""
+    pullSecret: ""
+  secretName: bitwarden-cli
+  entrypointConfigMap: ""
+  serviceName: ""
+  port: 8087
+  ca:
+    certificate: ""
+    injectTrustedBundle: false
+    configMap: ""
+    key: ca-bundle.crt
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  networkPolicy:
+    enabled: true
+    name: ""
+    controllerNamespace: external-secrets
+    controllerPodLabels:
+      app.kubernetes.io/name: external-secrets
+  stores:
+    enabled: true
+    apiVersion: external-secrets.io/v1
+    refreshInterval: 60
+    list:
+      - name: bitwarden-login
+        enabled: true
+        path: "/object/item/{{ .remoteRef.key }}"
+        jsonPath: "$.data.login.{{ .remoteRef.property }}"
+        headers:
+          Content-Type: application/json
+      - name: bitwarden-fields
+        enabled: true
+        path: "/object/item/{{ .remoteRef.key }}"
+        jsonPath: "$.data.fields[?@.name==\"{{ .remoteRef.property }}\"].value"
+        headers:
+          Content-Type: application/json
+      - name: bitwarden-notes
+        enabled: true
+        path: "/object/item/{{ .remoteRef.key }}"
+        jsonPath: "$.data.notes"
+        headers:
+          Content-Type: application/json
+      - name: bitwarden-attachments
+        enabled: true
+        path: "/object/attachment/{{ .remoteRef.property }}?itemid={{ .remoteRef.key }}"
+        jsonPath: ""
+project:
+  enabled: false
+  context:
+    <<: *context
+  project:
+    enabled: true
+    hooked: false
+    type: namespace
+    name: "default-bitwarden"
+    display_name: "Startx Bitwarden bridge"
+    requester: startx
+    description: Bridge between External Secrets and a Bitwarden or Vaultwarden vault configured by STARTX

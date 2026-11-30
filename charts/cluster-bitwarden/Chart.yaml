@@ -1,0 +1,72 @@
+apiVersion: v2
+# Name of this Helm chart
+name: cluster-bitwarden
+# Description of this Helm chart
+description: Helm chart used to deploy a bridge between the External Secrets Operator and a Bitwarden or Vaultwarden vault, the Bitwarden CLI in bw serve mode read by webhook cluster secret stores
+# Helm chart application
+type: application
+# Version of this helm chart (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release guidelines)
+version: 21.3.419
+# Version name of the Bitwarden CLI built by default (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release history)
+appVersion: "2026.10.1"
+# Icon of this helm-chart
+icon: https://helm-repository.readthedocs.io/en/latest/img/cluster-bitwarden.svg
+# Kube minimum version
+kubeVersion: ">=1.30.0-0"
+# Keyword list for this chart
+keywords:
+  - kubernetes
+  - helm
+  - startx
+  - cluster-chart
+  - cluster
+  - infrastructure
+  - security
+  - secrets
+  - external secrets
+  - ESO
+  - bitwarden
+  - vaultwarden
+# STARTX helm chart repository homepage
+home: https://helm-repository.readthedocs.io/en/latest
+# Sources and documentation for this chart
+sources:
+  - https://helm-repository.readthedocs.io/en/latest/charts/cluster-bitwarden
+  - https://github.com/startxfr/helm-repository/tree/master/charts/cluster-bitwarden
+# Main maintainer contact for this helm chart
+maintainers:
+  - name: "STARTX"
+    email: "dev@startx.fr"
+    url: "https://www.startx.fr"
+
+dependencies:
+  - name: project
+    repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
+    version: "21.3.418"
+    alias: project
+    condition: project.enabled
+
+annotations:
+  # category associated to this package
+  category: cluster
+  # Artifacthub category associated to this package
+  artifacthub.io/category: security
+  # Artifacthub license
+  artifacthub.io/license: "GPL-3.0-or-later"
+  # Artifacthub is this release a pre-release
+  artifacthub.io/prerelease: "true"
+  # Artifacthub chart recommendations
+  startx.io/recommendations: |
+    - name: Startx basic chart - Project
+      url: https://helm-repository.readthedocs.io/en/latest/charts/project
+    - name: Startx cluster chart - External Secrets
+      url: https://helm-repository.readthedocs.io/en/latest/charts/cluster-externalsecrets
+  # Artifacthub signing keys
+  artifacthub.io/signKey: |
+    fingerprint: FAC998719FEFFB2E03E119EE0F36B25015D3A34D
+    url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
+  # Artifacthub changes logs
+  artifacthub.io/changes: |
+    - kind: added
+      description: "[cluster-bitwarden] Initial chart creation"
+  artifacthub.io/containsSecurityUpdates: "false"

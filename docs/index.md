@@ -104,6 +104,7 @@ Helm chart prefixed with `cluster-` are Cluster chart. Cluster charts configure 
 | **[cluster-redis](charts/cluster-redis.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-redis) | configure Redis clusters using the Opstree operator (and optionally redislabs operator) |
 | **[cluster-storage-efs](charts/cluster-storage-efs.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-storage-efs) | configure AWS EFS storage at the cluster level |
 | **[cluster-externalsecrets](charts/cluster-externalsecrets.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-externalsecrets) | configure the External Secrets Operator for Red Hat OpenShift, cluster secret stores and an optional Bitwarden/Vaultwarden bridge |
+| **[cluster-bitwarden](charts/cluster-bitwarden.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-bitwarden) | deploy a bridge between External Secrets and a Bitwarden or Vaultwarden vault |
 
 ### Chaos Charts
 
