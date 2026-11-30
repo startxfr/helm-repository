@@ -215,7 +215,10 @@ Values reproducing the existing objects:
 - `externalsecrets_config.spec`: the exact spec of the existing `ExternalSecretsConfig`.
 - `externalsecrets_stores.list`: the existing stores with their exact spec. The webhook stores of a Bitwarden bridge
   can stay in this list, or move later to cluster-bitwarden with the bridge (see its README, *Adopting an existing
-  bridge*). A store must never be rendered by two Applications.
+  bridge*). A store must never be rendered by two Applications. To move them, remove them from this list and sync
+  without prune, then sync cluster-bitwarden. Until then this Application shows them as `requires pruning`, with a
+  `SharedResourceWarning` once the cluster-bitwarden Application exists: this is expected. Never sync this Application
+  with prune before cluster-bitwarden is synced, it would delete the stores.
 - A Bitwarden bridge is not part of this chart: leave it in place, and adopt it afterwards with cluster-bitwarden.
 
 Argo CD Applications for the adoption. They differ from the examples of [Deploy with ArgoCD](#deploy-with-argocd),

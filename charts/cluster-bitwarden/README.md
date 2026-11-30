@@ -403,16 +403,23 @@ What changes, and what does not:
 - the NetworkPolicy, the Service and the stores keep their spec: the diff only shows metadata (the labels and
   annotations of the chart, the sync waves and the Argo CD tracking annotation);
 - the chart applies its own entrypoint, environment, termination grace period and `checksum/entrypoint` annotation,
-  so the adoption restarts the bridge once. With the `Recreate` strategy the bridge is unavailable for 30 to 40
-  seconds and the stores are not `Valid` meanwhile. They become `Valid` again on their own, and the synchronized
-  Secrets stay in place with the same UID and creation timestamp;
+  so the adoption restarts the bridge once (`Recreate`). The old pod stops with its own grace period, and `bw serve`
+  ignores `SIGTERM`: with the default 30 seconds of a Deployment written by hand, the bridge is unavailable for about
+  65 to 70 seconds (about 33 seconds to stop the old pod, 35 seconds to start the new one). The next restarts use the
+  5 seconds of the chart. Meanwhile the `ExternalSecret` objects that refresh fail with `SecretSyncedError` (a
+  connection error, not a 404) and recover on their own once the bridge is ready. The Secrets are not touched: same
+  UID, creation timestamp and content. Adopt the bridge in a quiet period, and keep the `ExternalSecret` objects in
+  `deletionPolicy: Retain`;
 - the `ExternalSecretsConfig` is not touched: with a narrowed egress, the rule to the bridge must already be in the
   values of cluster-externalsecrets (see [Network policies](#network-policies)).
 
 When the stores were adopted by cluster-externalsecrets (`externalsecrets_stores.list`), move them in two steps so that
 no Application deletes them: remove them from the values of cluster-externalsecrets and sync it without prune (the
-stores stay in place), then sync this chart, which takes them over. Or keep them in cluster-externalsecrets and set
-`bitwarden.stores.enabled: false` here. A store must never be rendered by two Applications.
+stores stay in place), then sync this chart, which takes them over. Between the two syncs, the cluster-externalsecrets
+Application shows the stores as `requires pruning` and Argo CD raises a `SharedResourceWarning` once the Application of
+this chart exists: this is expected and ends with the sync of this chart. Never sync the cluster-externalsecrets
+Application with prune before that sync, it would delete the stores. Or keep the stores in cluster-externalsecrets and
+set `bitwarden.stores.enabled: false` here. A store must never be rendered by two Applications.
 
 Argo CD Applications for the adoption differ from the examples of [Deploy with ArgoCD](#deploy-with-argocd), which are
 meant for a new installation:
