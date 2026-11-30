@@ -1,0 +1,44 @@
+# Creates the external-secrets-operator namespace (no finalizer: avoids a deadlock while the namespace terminates)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-externalsecrets-project
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: cluster-externalsecrets
+  source:
+    repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
+    chart: cluster-externalsecrets
+    # pin an exact version in production (ADR-0004)
+    targetRevision: 21.3.x
+    helm:
+      valueFiles:
+        - values-startx_noinfra.yaml
+      values: |
+        project:
+          enabled: true
+        operator:
+          enabled: false
+        externalsecrets_config:
+          enabled: false
+        externalsecrets_stores:
+          enabled: false
+        bitwarden:
+          enabled: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: external-secrets-operator
+  ignoreDifferences:
+    - group: ""
+      kind: ServiceAccount
+      jsonPointers:
+        - /imagePullSecrets
+        - /secrets
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

@@ -42,6 +42,7 @@ IGNORE = re.compile(r'^\s+(app\.startx\.fr/version|app\.kubernetes\.io/version|h
 # Add an entry only with the reason.
 TOGGLE_NEEDS_VALUES = {
     ('chaos-litmus', 'litmus'): 'no default password: needs litmus.existingSecret or adminConfig.ADMIN_PASSWORD, and litmus.mongodb.auth',
+    ('cluster-externalsecrets', 'bitwarden'): 'no default image for the bridge: needs bitwarden.image or bitwarden.build.enabled',
     ('cluster-gitlab', 'gitlab'): 'the upstream chart requires certmanager-issuer.email',
     ('cluster-loki', 'storageSecret'): 'needs storageSecret.data or storageSecret.externalSecret',
     ('cluster-quay', 'oidc'): 'oidc.enabled requires quay.config.enabled',
