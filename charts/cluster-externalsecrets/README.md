@@ -18,7 +18,7 @@ more information on how to use these resources.
 
 | Requirement | Detail |
 | --- | --- |
-| OpenShift 4.17+ (Kubernetes 1.30+) | `kubeVersion` of the chart, tested on OpenShift 4.22 |
+| OpenShift | Tested on OpenShift 4.22 (FIPS). See the [Red Hat documentation of the External Secrets Operator for Red Hat OpenShift](https://docs.redhat.com/en/documentation/openshift_container_platform/4.22/html/security_and_compliance/external-secrets-operator-for-red-hat-openshift) for the supported versions. The `kubeVersion` of the chart requires Kubernetes 1.30 or later |
 | External Secrets Operator for Red Hat OpenShift 1.2 | `redhat-operators` catalog, package `openshift-external-secrets-operator`, channel `stable-v1.2`. Installed by the `operator` sub-chart in the `external-secrets-operator` namespace, for all namespaces (the only install mode it supports). The operator deploys External Secrets in the `external-secrets` namespace |
 | API versions | `operator.openshift.io/v1alpha1` for the `ExternalSecretsConfig`, `external-secrets.io/v1` for the stores |
 | Network policies | Without `controllerConfig.networkPolicies` in the `ExternalSecretsConfig`, the operator isolates the External Secrets pods with deny-all policies and no store can reach its provider. The default spec of the chart allows any egress of the core controller, to be restricted to the providers in use (see below) |
