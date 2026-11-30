@@ -279,7 +279,9 @@ mechanisms avoid it:
 
 The Deployment of the bridge starts together with the first in-cluster build, with helm as with Argo CD (which does not
 wait for the build), and stays in `ImagePullBackOff` until the image exists (1 to 2 minutes), then starts on its own.
-This is expected.
+This is expected. With helm, the stores created meanwhile are retried by External Secrets with a growing delay: in the
+tests they became `Valid` about 4 minutes after the install, 2 minutes after the bridge was ready. With Argo CD, the
+sync waves create them once the bridge is healthy.
 
 ### Read an item
 
