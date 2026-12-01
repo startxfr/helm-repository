@@ -1,0 +1,147 @@
+# Default values for cluster-bitwarden.
+
+# Application deployment context
+context:  &context
+  # Name of the global scope for this application (organizational tenant)
+  scope: myscope
+  # Name of the cluster running this application (platform tenant)
+  cluster: default
+  # Name of the environment for this application (ex: dev, factory, preprod or prod)
+  environment: myenv
+  # Component name of this application (logical tenant)
+  component: mycomponent
+  # Application name (functional tenant, default use Chart name)
+  app: default-bitwarden
+  # Version name of this application (default use Chart appVersion)
+  version: "2026.10.1"
+
+# Bridge between External Secrets and a Bitwarden or Vaultwarden vault: the Bitwarden CLI in `bw serve` mode, read by
+# webhook ClusterSecretStores (see https://external-secrets.io/latest/examples/bitwarden/). `bw serve` has no
+# authentication: the NetworkPolicy only lets the External Secrets controller reach it. The egress of the External
+# Secrets controller is set by the ExternalSecretsConfig (chart cluster-externalsecrets), never by this chart. The
+# Bitwarden CLI is not FIPS validated
+bitwarden:
+  # Enable the bridge (entrypoint ConfigMap, Deployment, Service, NetworkPolicy and webhook stores)
+  enabled: false
+  # Name of the Deployment, value of its selector label app.kubernetes.io/name, and prefix of the other default names
+  name: bitwarden-cli
+  # Namespace of the bridge (default: the project namespace). It must exist
+  namespace: ""
+  # Image of the Bitwarden CLI (there is no official image and no default): bw, /bin/sh and curl (liveness probe).
+  # A community image on a connected cluster, or an image built on UBI for a disconnected or FIPS cluster (see the
+  # README, Bridge image). Required unless build.enabled, where the image of the build is used
+  image: ""
+  # Pull secret of the image (existing Secret, optional)
+  imagePullSecret: ""
+  # Build the image in the cluster (BuildConfig, Docker strategy with an inline Dockerfile). The build downloads
+  # @bitwarden/cli from the npm registry
+  build:
+    # Enable the BuildConfig
+    enabled: false
+    # Base image (Node.js 22 or later)
+    baseImage: registry.access.redhat.com/ubi9/nodejs-22-minimal:1-1794500978
+    # Version of the @bitwarden/cli npm package. Vaultwarden 1.37.4 or later needs a 2026.8.0 or later CLI, and
+    # `bw serve --hostname all` needs 2026.6.0 or later
+    cliVersion: "2026.10.1"
+    # Image pushed by the build (registry/repository:tag). Empty: ImageStreamTag <bitwarden.name>:<cliVersion> in
+    # the internal registry, which must be enabled
+    outputImage: ""
+    # Push secret of outputImage (existing Secret, optional)
+    pushSecret: ""
+    # Pull secret of baseImage (existing Secret, optional)
+    pullSecret: ""
+  # Existing Secret holding the vault credentials, loaded as environment variables (secret zero, never rendered by the
+  # chart). Keys: BW_HOST (vault URL), BW_CLIENTID and BW_CLIENTSECRET (personal API key), BW_PASSWORD (master password)
+  secretName: bitwarden-cli
+  # Name of the ConfigMap holding the entrypoint script (default: <bitwarden.name>-entrypoint)
+  entrypointConfigMap: ""
+  # Name of the Service, used in the URL of the stores (default: <bitwarden.name>)
+  serviceName: ""
+  # Port of bw serve and of the Service
+  port: 8087
+  # CA bundle the CLI trusts to reach BW_HOST (NODE_EXTRA_CA_CERTS). Set only one of:
+  ca:
+    # Inline PEM certificate(s), rendered in the ConfigMap <bitwarden.name>-ca
+    certificate: ""
+    # Inject the cluster trusted CA bundle (system CAs and proxy trustedCA) in the ConfigMap <bitwarden.name>-ca
+    injectTrustedBundle: false
+    # Name of an existing ConfigMap holding the CA bundle
+    configMap: ""
+    # Key of the CA bundle in the ConfigMap (always ca-bundle.crt with injectTrustedBundle)
+    key: ca-bundle.crt
+  # Resources of the bridge container
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+  # Ingress NetworkPolicy of the bridge: only the External Secrets core controller can reach bw serve
+  networkPolicy:
+    # Enable the NetworkPolicy
+    enabled: true
+    # Name of the NetworkPolicy (default: allow-eso-to-<bitwarden.name>)
+    name: ""
+    # Namespace of the External Secrets controller (operand namespace of the operator)
+    controllerNamespace: external-secrets
+    # Labels of the External Secrets core controller pod
+    controllerPodLabels:
+      app.kubernetes.io/name: external-secrets
+  # Webhook ClusterSecretStores reading the vault through the bridge. remoteRef.key is the id (UUID) of the item, and
+  # the item must be visible to the account (personal vault or collection of an organization)
+  stores:
+    # Enable the stores
+    enabled: true
+    # API version of the ClusterSecretStore CRD
+    apiVersion: external-secrets.io/v1
+    # Revalidation period of the stores in seconds, so that a store created before the bridge is ready, or after a
+    # restart of the bridge, becomes Valid again on its own. 0: not rendered
+    refreshInterval: 60
+    # List of stores. url: http://<service>.<namespace>.svc:<port><path>. Without jsonPath the store returns the raw
+    # body of the answer (result: {}). headers is optional
+    list:
+        # Login of an item (remoteRef.property: username, password, totp...)
+      - name: bitwarden-login
+        # Enable this store
+        enabled: true
+        # Path of the bw serve endpoint, appended to the URL of the Service
+        path: "/object/item/{{ .remoteRef.key }}"
+        # JSONPath of the value in the answer
+        jsonPath: "$.data.login.{{ .remoteRef.property }}"
+        # HTTP headers of the request
+        headers:
+          Content-Type: application/json
+        # Custom field of an item (remoteRef.property: name of the field)
+      - name: bitwarden-fields
+        enabled: true
+        path: "/object/item/{{ .remoteRef.key }}"
+        jsonPath: "$.data.fields[?@.name==\"{{ .remoteRef.property }}\"].value"
+        headers:
+          Content-Type: application/json
+        # Notes of an item (remoteRef.property is not used)
+      - name: bitwarden-notes
+        enabled: true
+        path: "/object/item/{{ .remoteRef.key }}"
+        jsonPath: "$.data.notes"
+        headers:
+          Content-Type: application/json
+        # Attachment of an item (remoteRef.key: id of the item, remoteRef.property: id of the attachment), raw content
+      - name: bitwarden-attachments
+        enabled: true
+        path: "/object/attachment/{{ .remoteRef.property }}?itemid={{ .remoteRef.key }}"
+        jsonPath: ""
+
+# Project (namespace of the bridge)
+project:
+  # Enable the project sub-chart
+  enabled: false
+  context:
+    <<: *context
+  project:
+    enabled: true
+    hooked: false
+    type: namespace
+    name: "default-bitwarden"
+    display_name: "Bitwarden bridge"
+    requester: startx
+    description: Bridge between External Secrets and a Bitwarden or Vaultwarden vault configured by STARTX

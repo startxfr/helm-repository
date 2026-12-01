@@ -15,7 +15,7 @@ cd "$root" || exit 1
 export PATH="$HOME/.local/bin:$PATH"
 old="${1:?usage: render-compare.sh <old-ref> [chart ...]}"; shift
 charts=("$@")
-[[ ${#charts[@]} -eq 0 ]] && charts=(operator project example-imagestreams cluster-rbac cluster-config cluster-auth cluster-ods cluster-certmanager cluster-gpu cluster-nfd cluster-machine cluster-prometheus cluster-istio)
+[[ ${#charts[@]} -eq 0 ]] && charts=(operator project example-imagestreams cluster-rbac cluster-config cluster-auth cluster-ods cluster-certmanager cluster-gpu cluster-nfd cluster-machine cluster-coo cluster-istio)
 tmp=$(mktemp -d) || exit 1
 mkdir -p "$tmp/old" "$tmp/new" "$tmp/out" || exit 1
 git archive "$old" charts | tar -x -C "$tmp/old" || exit 1

@@ -1,0 +1,42 @@
+{{- /*
+Webhook ClusterSecretStores reading the vault through the bridge. The URL is http://<service>.<namespace>.svc:<port>
+followed by the path of the store. The remoteRef expressions of the values are rendered as they are: they are
+read by External Secrets, not by Helm. A store without jsonPath returns the raw body (result: {}).
+*/ -}}
+{{- if and .Values.bitwarden.enabled .Values.bitwarden.stores.enabled -}}
+{{- $bw := .Values.bitwarden -}}
+{{- $base := printf "http://%s.%s.svc:%d" (include "cluster-bitwarden.serviceName" .) (include "cluster-bitwarden.namespace" .) (int $bw.port) -}}
+{{- range $bw.stores.list }}
+{{- if .enabled }}
+---
+apiVersion: {{ $bw.stores.apiVersion | default "external-secrets.io/v1" | quote }}
+kind: ClusterSecretStore
+metadata:
+  name: {{ required "bitwarden.stores.list[].name is required" .name | quote }}
+  labels:
+    {{- include "cluster-bitwarden.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: {{ printf "%s-clustersecretstore" .name | quote }}
+  annotations:
+    {{- include "cluster-bitwarden.annotations" $ | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "20"
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  {{- with $bw.stores.refreshInterval }}
+  refreshInterval: {{ int . }}
+  {{- end }}
+  provider:
+    webhook:
+      url: {{ printf "%s%s" $base (required (printf "bitwarden.stores.list[%s].path is required" .name) .path) | quote }}
+      {{- with .headers }}
+      headers:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .jsonPath }}
+      result:
+        jsonPath: {{ .jsonPath | quote }}
+      {{- else }}
+      result: {}
+      {{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}

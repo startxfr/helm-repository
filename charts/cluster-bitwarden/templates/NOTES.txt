@@ -1,0 +1,22 @@
+
+Bitwarden bridge for the External Secrets Operator is enabled, at the cluster level, with the following characteristics :
+
+-- Context -------------------------
+        scope : {{ include "startx.appScope" . }}
+      cluster : {{ include "startx.appCluster" . }}
+  environment : {{ include "startx.appEnvironment" . }}
+    component : {{ include "startx.appComponent" . }}
+          app : {{ include "startx.appName" . }}
+      version : {{ include "startx.appVersion" . }}
+
+{{- if .Values.project }}{{- if .Values.project.enabled }}
+{{ include "project.notes" .Values.project }}
+{{- end }}{{- end }}
+
+{{ include "cluster-bitwarden.notes" .Values }}
+{{- if .Values.bitwarden.enabled }}
+
+The bridge expects the Secret {{ .Values.bitwarden.secretName }} in the namespace {{ include "cluster-bitwarden.namespace" . }}
+(keys BW_HOST, BW_CLIENTID, BW_CLIENTSECRET and BW_PASSWORD). Status of the stores :
+  oc get clustersecretstore{{ range .Values.bitwarden.stores.list }}{{ if .enabled }} {{ .name }}{{ end }}{{ end }}
+{{- end }}

@@ -1,0 +1,63 @@
+# Default values for configuration of a STARTX cluster
+# see values.yaml for explanation on each params
+context: &context
+  scope: startx
+  cluster: default
+  environment: infra
+  component: externalsecrets
+  app: startx-externalsecrets
+  version: "1.2.1"
+externalsecrets_config:
+  enabled: false
+  hooked: false
+  apiVersion: operator.openshift.io/v1alpha1
+  spec: |
+    appConfig:
+      logLevel: 1
+    controllerConfig:
+      networkPolicies:
+        - componentName: ExternalSecretsCoreController
+          name: allow-external-secrets-egress
+          egress:
+            - {}
+externalsecrets_stores:
+  enabled: false
+  apiVersion: external-secrets.io/v1
+  list: []
+project:
+  enabled: false
+  context:
+    <<: *context
+  project:
+    enabled: true
+    hooked: false
+    type: namespace
+    name: "external-secrets-operator"
+    display_name: "Startx External Secrets"
+    requester: startx
+    description: External Secrets Operator for Red Hat OpenShift configured by STARTX
+operator:
+  enabled: false
+  context:
+    <<: *context
+  subscription:
+    enabled: true
+    hooked: false
+    name: "openshift-external-secrets-operator"
+    namespace: "external-secrets-operator"
+    version: "v1.2.1"
+    operator:
+      channel: stable-v1.2
+      name: openshift-external-secrets-operator
+      installPlanApproval: Manual
+      csv: openshift-external-secrets-operator
+      source:
+        name: redhat-operators
+        namespace: openshift-marketplace
+  operatorGroup:
+    enabled: true
+    hooked: false
+    name: "external-secrets-operator"
+    namespace: "external-secrets-operator"
+    target: all-ns
+    providedAPIs: ""

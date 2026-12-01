@@ -36,6 +36,7 @@ Helm chart prefixed with `cluster-` are Cluster chart. Cluster charts configure 
 | **[cluster-rbac](charts/cluster-rbac.md)**                   | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-rbac)          | configure various RBAC aspects                                                                                                        |
 | **[cluster-auth](charts/cluster-auth.md)**                   | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-auth)          | configure Auth at the cluster level                                                                                                   |
 | **[cluster-console](charts/cluster-console.md)**             | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-console)       | configure the openshift console at the cluster level                                                                                  |
+| **[cluster-coo](charts/cluster-coo.md)**                     | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-coo)           | Configure the Cluster Observability Operator with the monitoring stacks of the application workloads, the Thanos queriers, the Perses dashboards, the observability console plugins and the observability installers |
 | **[cluster-storage](charts/cluster-storage.md)**             | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-storage)       | enable StoragesClass at the cluster level                                                                                             |
 | **[cluster-localstorage](charts/cluster-localstorage.md)**   | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-localstorage)  | enable local storage at the cluster level                                                                                             |
 | **[cluster-logging](charts/cluster-logging.md)**             | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-logging)       | deploy a EFK (puit de log) at the cluster level                                                                                       |
@@ -93,7 +94,6 @@ Helm chart prefixed with `cluster-` are Cluster chart. Cluster charts configure 
 | **[cluster-loki](charts/cluster-loki.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-loki) | configure the Loki log store (LokiStack) of OpenShift Logging |
 | **[cluster-metallb](charts/cluster-metallb.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-metallb) | configure MetalLB address pools, layer 2 and BGP advertisements on bare metal |
 | **[cluster-network-observability](charts/cluster-network-observability.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-network-observability) | configure Network Observability and its FlowCollector to visualize network flows |
-| **[cluster-prometheus](charts/cluster-prometheus.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-prometheus) | configure the Cluster Observability Operator and Prometheus monitoring stacks |
 | **[cluster-acm](charts/cluster-acm.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-acm) | configure Advanced Cluster Manager at the cluster level |
 | **[cluster-acs](charts/cluster-acs.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-acs) | configure Advanced Cluster Security (ACS/Stackrox) at the cluster level |
 | **[cluster-argocd](charts/cluster-argocd.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-argocd) | configure ArgoCD using the openshift gitops operator at the cluster level |
@@ -103,6 +103,8 @@ Helm chart prefixed with `cluster-` are Cluster chart. Cluster charts configure 
 | **[cluster-percona](charts/cluster-percona.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-percona) | configure highly available PostgreSQL clusters with the Percona Operator for PostgreSQL |
 | **[cluster-redis](charts/cluster-redis.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-redis) | configure Redis clusters using the Opstree operator (and optionally redislabs operator) |
 | **[cluster-storage-efs](charts/cluster-storage-efs.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-storage-efs) | configure AWS EFS storage at the cluster level |
+| **[cluster-externalsecrets](charts/cluster-externalsecrets.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-externalsecrets) | configure the External Secrets Operator for Red Hat OpenShift and its cluster secret stores |
+| **[cluster-bitwarden](charts/cluster-bitwarden.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-bitwarden) | deploy a bridge between External Secrets and a Bitwarden or Vaultwarden vault |
 
 ### Chaos Charts
 
@@ -146,6 +148,7 @@ List of the deprecated helm charts.
 | -------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------------- |
 | **[cluster-metering](charts/cluster-metering.md)** | [source](https://github.com/startxfr/helm-repository/tree/14/charts/cluster-metering) | REPLACED by costManagement |
 | **[cluster-unifai](charts/cluster-unifai.md)**     | [source](https://github.com/startxfr/helm-repository/tree/21.3.361/charts/cluster-unifai) | REPLACED by unifai         |
+| **[cluster-prometheus](charts/cluster-prometheus.md)** | [source](https://github.com/startxfr/helm-repository/tree/21.3.418/charts/cluster-prometheus) | REPLACED by cluster-coo |
 | **[cluster-jenkins](charts/cluster-jenkins.md)**   | [source](https://github.com/startxfr/helm-repository/tree/14/charts/cluster-jenkins)  | NOT used anymore           |  | **[cluster-workspace](charts/cluster-workspace.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-workspace) | REPLACED by cluster-devworkspaces chart |
 
 

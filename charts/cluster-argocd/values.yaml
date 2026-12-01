@@ -134,19 +134,51 @@ argocd_project:
     # - name: "default"
     #   # Namespace of the argocd_project configuration
     #   namespace: "default"
-    #   # the argocd wave number (default: 10)
+    #   # the argocd wave number (default: -20)
     #   wave: "15"
+    #   # Description of the project (optional)
+    #   description: "Applications of the default team"
+    #   # sourceRepos, destinations and clusterResourceWhitelist: when the key is not set, the permissive default
+    #   # below is rendered; an explicit empty list ([]) is rendered as is and allows nothing
     #   # List of source repositories allowed in this project (default: ['*'])
     #   sourceRepos:
     #     - '*'
-    #   # List of allowed destination clusters and namespaces (default: project namespace on any server)
+    #   # List of allowed destination clusters and namespaces (default: project namespace on any server).
+    #   # A namespace starting with ! is denied (ex: '!kube-*')
     #   destinations:
     #     - namespace: "default"
     #       server: '*'
-    #   # List of cluster-scoped resource types this project can manage (default: all groups and kinds)
+    #   # List of cluster-scoped resource types this project can manage (default: all groups and kinds,
+    #   # [] for none)
     #   clusterResourceWhitelist:
     #     - group: '*'
     #       kind: '*'
+    #   # Optional fields of the AppProject spec, rendered as is only when they are set
+    #   # Cluster-scoped resource types this project cannot manage
+    #   clusterResourceBlacklist: []
+    #   # Namespaced resource types this project cannot manage (ex: ResourceQuota, LimitRange, NetworkPolicy)
+    #   namespaceResourceBlacklist:
+    #     - group: ''
+    #       kind: ResourceQuota
+    #   # Namespaced resource types this project can manage (when set, every other kind is denied)
+    #   namespaceResourceWhitelist: []
+    #   # Namespaces where the Applications of this project may live (applications in any namespace)
+    #   sourceNamespaces: []
+    #   # Service account impersonated by the sync of each destination (needs application.sync.impersonation.enabled)
+    #   destinationServiceAccounts:
+    #     - server: https://kubernetes.default.svc
+    #       namespace: "default"
+    #       defaultServiceAccount: argocd-deployer
+    #   # Only allow the clusters scoped to this project
+    #   permitOnlyProjectScopedClusters: false
+    #   # Time windows allowing or denying the syncs
+    #   syncWindows: []
+    #   # Monitoring of the resources of the destination namespaces that no Application manages
+    #   orphanedResources:
+    #     warn: true
+    #   # GnuPG keys required on the commits (signatureKeys), or source integrity policies of recent ArgoCD releases
+    #   signatureKeys: []
+    #   sourceIntegrity: {}
     #   # List of ArgoCD RBAC roles for this project (default: [])
     #   roles: 
     #     # Role short name

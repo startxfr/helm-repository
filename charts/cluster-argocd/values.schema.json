@@ -614,17 +614,25 @@
                                 "maxLength": 5,
                                 "title": "Sync wave",
                                 "description": "ArgoCD sync-wave annotation for deployment order",
-                                "default": "50",
+                                "default": "-20",
                                 "examples": [
                                     "10",
                                     "50",
                                     "100"
                                 ]
                             },
+                            "description": {
+                                "type": "string",
+                                "title": "Project description",
+                                "description": "Description of the ArgoCD project",
+                                "examples": [
+                                    "Applications of the team-a"
+                                ]
+                            },
                             "sourceRepos": {
                                 "type": "array",
                                 "title": "Source repositories",
-                                "description": "List of Git repository URLs allowed in this project",
+                                "description": "List of repository URLs allowed in this project (not set: '*'; an explicit empty list allows none)",
                                 "items": {
                                     "type": "string",
                                     "minLength": 1,
@@ -646,7 +654,7 @@
                             "destinations": {
                                 "type": "array",
                                 "title": "Destinations",
-                                "description": "List of allowed deployment destinations (clusters and namespaces)",
+                                "description": "List of allowed deployment destinations, clusters and namespaces (not set: the project namespace on any server; a namespace starting with ! is denied; an explicit empty list allows none)",
                                 "items": {
                                     "type": "object",
                                     "properties": {
@@ -686,7 +694,7 @@
                             "clusterResourceWhitelist": {
                                 "type": "array",
                                 "title": "Cluster resource whitelist",
-                                "description": "List of cluster-scoped resources this project can manage",
+                                "description": "List of cluster-scoped resources this project can manage (not set: every group and kind; an explicit empty list allows none)",
                                 "items": {
                                     "type": "object",
                                     "properties": {
@@ -720,6 +728,230 @@
                                         }
                                     ]
                                 ]
+                            },
+                            "clusterResourceBlacklist": {
+                                "type": "array",
+                                "title": "Cluster resource blacklist",
+                                "description": "List of cluster-scoped resources this project cannot manage",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "group": {
+                                            "type": "string",
+                                            "title": "API group",
+                                            "description": "Kubernetes API group (use '*' for any)",
+                                            "examples": [
+                                                "*",
+                                                "apps",
+                                                "batch"
+                                            ]
+                                        },
+                                        "kind": {
+                                            "type": "string",
+                                            "title": "Resource kind",
+                                            "description": "Kubernetes resource kind (use '*' for any)",
+                                            "examples": [
+                                                "*",
+                                                "ClusterRole",
+                                                "ClusterRoleBinding"
+                                            ]
+                                        }
+                                    }
+                                }
+                            },
+                            "namespaceResourceBlacklist": {
+                                "type": "array",
+                                "title": "Namespace resource blacklist",
+                                "description": "List of namespaced resources this project cannot manage",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "group": {
+                                            "type": "string",
+                                            "title": "API group",
+                                            "description": "Kubernetes API group (use '*' for any)",
+                                            "examples": [
+                                                "*",
+                                                "apps",
+                                                "batch"
+                                            ]
+                                        },
+                                        "kind": {
+                                            "type": "string",
+                                            "title": "Resource kind",
+                                            "description": "Kubernetes resource kind (use '*' for any)",
+                                            "examples": [
+                                                "*",
+                                                "ClusterRole",
+                                                "ClusterRoleBinding"
+                                            ]
+                                        }
+                                    }
+                                }
+                            },
+                            "namespaceResourceWhitelist": {
+                                "type": "array",
+                                "title": "Namespace resource whitelist",
+                                "description": "List of namespaced resources this project can manage (when set, every other kind is denied)",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "group": {
+                                            "type": "string",
+                                            "title": "API group",
+                                            "description": "Kubernetes API group (use '*' for any)",
+                                            "examples": [
+                                                "*",
+                                                "apps",
+                                                "batch"
+                                            ]
+                                        },
+                                        "kind": {
+                                            "type": "string",
+                                            "title": "Resource kind",
+                                            "description": "Kubernetes resource kind (use '*' for any)",
+                                            "examples": [
+                                                "*",
+                                                "ClusterRole",
+                                                "ClusterRoleBinding"
+                                            ]
+                                        }
+                                    }
+                                }
+                            },
+                            "sourceNamespaces": {
+                                "type": "array",
+                                "title": "Source namespaces",
+                                "description": "Namespaces where the Applications of this project may live (applications in any namespace)",
+                                "items": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "examples": [
+                                        "team-a-gitops",
+                                        "team-*"
+                                    ]
+                                }
+                            },
+                            "destinationServiceAccounts": {
+                                "type": "array",
+                                "title": "Destination service accounts",
+                                "description": "Service account impersonated by the sync operations of each destination (application.sync.impersonation.enabled)",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "server": {
+                                            "type": "string",
+                                            "title": "Server",
+                                            "description": "Kubernetes API server URL of the destination"
+                                        },
+                                        "namespace": {
+                                            "type": "string",
+                                            "title": "Namespace",
+                                            "description": "Namespace of the destination (glob)"
+                                        },
+                                        "defaultServiceAccount": {
+                                            "type": "string",
+                                            "title": "Service account",
+                                            "description": "Service account used for the sync, namespace/name or name"
+                                        }
+                                    }
+                                }
+                            },
+                            "permitOnlyProjectScopedClusters": {
+                                "type": "boolean",
+                                "title": "Only project scoped clusters",
+                                "description": "Only allow the clusters scoped to this project",
+                                "examples": [
+                                    false,
+                                    true
+                                ]
+                            },
+                            "syncWindows": {
+                                "type": "array",
+                                "title": "Sync windows",
+                                "description": "Time windows allowing or denying the syncs of the Applications of this project",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "kind": {
+                                            "type": "string",
+                                            "enum": [
+                                                "allow",
+                                                "deny"
+                                            ]
+                                        },
+                                        "schedule": {
+                                            "type": "string",
+                                            "examples": [
+                                                "0 22 * * *"
+                                            ]
+                                        },
+                                        "duration": {
+                                            "type": "string",
+                                            "examples": [
+                                                "8h"
+                                            ]
+                                        },
+                                        "applications": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        },
+                                        "namespaces": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        },
+                                        "clusters": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        },
+                                        "manualSync": {
+                                            "type": "boolean"
+                                        },
+                                        "timeZone": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "orphanedResources": {
+                                "type": "object",
+                                "title": "Orphaned resources",
+                                "description": "Monitoring of the resources of the destination namespaces that no Application manages",
+                                "properties": {
+                                    "warn": {
+                                        "type": "boolean"
+                                    },
+                                    "ignore": {
+                                        "type": "array",
+                                        "items": {
+                                            "type": "object"
+                                        }
+                                    }
+                                }
+                            },
+                            "signatureKeys": {
+                                "type": "array",
+                                "title": "Signature keys",
+                                "description": "GnuPG keys required on the commits synced by this project",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "keyID": {
+                                            "type": "string"
+                                        }
+                                    }
+                                }
+                            },
+                            "sourceIntegrity": {
+                                "type": "object",
+                                "title": "Source integrity",
+                                "description": "Source integrity policies of the recent ArgoCD releases (replaces signatureKeys)"
                             },
                             "roles": {
                                 "type": "array",

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Contract tests of the charts that zuno-demo consumes: project, cluster-ods, cluster-certmanager, cluster-gpu, cluster-nfd,
-# cluster-machine, cluster-prometheus, cluster-istio and operator, plus the krkn based chaos charts (chaos-cerberus,
+# cluster-machine, cluster-coo, cluster-istio and operator, plus the krkn based chaos charts (chaos-cerberus,
 # chaos-kraken, chaos-pipeline). Each check renders a chart with helm template and
 # asserts a few expected facts with yq. Plain bash, helm, yq (mikefarah v4): no other dependency.
 #
@@ -179,7 +179,7 @@ YAML
     }
 }
 
-test_cluster-prometheus() {
+test_cluster-coo() {
     render default && assert_empty "nothing is rendered by default"
     values <<'YAML'
 monitoringStacks:
@@ -360,7 +360,7 @@ YAML
 }
 
 # ---------------------------------------------------------------------------------------------------------------
-ALL=(operator project cluster-ods cluster-certmanager cluster-gpu cluster-nfd cluster-machine cluster-prometheus cluster-istio chaos-cerberus chaos-kraken chaos-pipeline)
+ALL=(operator project cluster-ods cluster-certmanager cluster-gpu cluster-nfd cluster-machine cluster-coo cluster-istio chaos-cerberus chaos-kraken chaos-pipeline)
 SELECTED=("$@"); [[ ${#SELECTED[@]} -eq 0 ]] && SELECTED=("${ALL[@]}")
 command -v yq >/dev/null || { echo "yq (mikefarah v4) is required"; exit 2; }
 for c in "${SELECTED[@]}"; do

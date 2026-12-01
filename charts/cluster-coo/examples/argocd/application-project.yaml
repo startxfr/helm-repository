@@ -1,0 +1,67 @@
+# Creates the default-coo namespace of the stacks (standard namespace, default pod network) and the
+# openshift-cluster-observability-operator namespace of the operator.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-coo-project
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  destination:
+    namespace: default-coo
+    server: https://kubernetes.default.svc
+  project: cluster-coo
+  source:
+    chart: cluster-coo
+    helm:
+      valueFiles:
+        - values-startx_noinfra.yaml
+      values: |
+        project:
+          enabled: true
+        operatorNamespace:
+          enabled: true
+        operator:
+          enabled: false
+        monitoringStacks:
+          enabled: false
+        thanosQueriers:
+          enabled: false
+        serviceMonitors:
+          enabled: false
+        podMonitors:
+          enabled: false
+        scrapeConfigs:
+          enabled: false
+        probes:
+          enabled: false
+        prometheusRules:
+          enabled: false
+        alertmanagerConfigs:
+          enabled: false
+        uiPlugins:
+          enabled: false
+        persesDatasources:
+          enabled: false
+        persesGlobalDatasources:
+          enabled: false
+        persesDashboards:
+          enabled: false
+        observabilityInstallers:
+          enabled: false
+        networkPolicies:
+          enabled: false
+        routes:
+          enabled: false
+        secrets:
+          enabled: false
+    repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
+    # pin an exact version in production (ADR-0004)
+    targetRevision: 21.3.x
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
