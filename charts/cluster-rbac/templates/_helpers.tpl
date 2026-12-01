@@ -19,7 +19,7 @@ app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
 {{- if and .groups .groups.enabled }}
         group : enabled
         {{- range .groups.list }}
-              - group {{ .id }}
+              - group {{ .id }}{{ if .namespaces }} ({{ .role }} in {{ join ", " .namespaces }}){{ end }}
         {{- end -}}
 {{- else }}
  - Cluster RBAC group disabled
