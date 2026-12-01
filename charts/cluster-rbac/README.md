@@ -158,3 +158,4 @@ oc apply -k .
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.419 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.420 | 2026-12-01 | publish stable update for the full repository |
+| 21.3.421 | 2026-12-01 | publish stable update for the full repository |
