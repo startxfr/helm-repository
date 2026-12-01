@@ -321,3 +321,6 @@ the Applications of cluster-bitwarden after this one. Delete the Applications in
 | Release  | Date       | Description                                            |
 | -------- | ---------- | ------------------------------------------------------ |
 | 21.3.419 | 2026-11-30 | Initial chart creation |
+| 21.3.420 | 2026-12-01 | publish stable update for the full repository |
+| 21.3.423 | 2026-12-01 | publish stable update for the full repository |
+| 21.3.425 | 2026-12-01 | publish stable update for the full repository |
