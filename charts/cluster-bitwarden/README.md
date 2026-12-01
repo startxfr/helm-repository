@@ -494,3 +494,4 @@ must exist in `default-bitwarden`, before `cluster-bitwarden-app` can sync. To t
 | -------- | ---------- | ------------------------------------------------------ |
 | 21.3.419 | 2026-11-30 | Initial chart creation |
 | 21.3.420 | 2026-12-01 | publish stable update for the full repository |
+| 21.3.423 | 2026-12-01 | publish stable update for the full repository |
