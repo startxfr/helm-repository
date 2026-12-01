@@ -193,3 +193,4 @@ and the revision from `rev` (or its alias `targetRevision`, default `master`). T
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.419 | 2026-11-23 | values-app-chaos.yaml regenerated from the chaos examples: names and sync policies kept, AppProject chaos-all narrowed (1 repository, 9 cluster kinds); README sentence on targetRevision restored |
 | 21.3.423 | 2026-12-01 | publish stable update for the full repository |
+| 21.3.425 | 2026-12-01 | publish stable update for the full repository |
