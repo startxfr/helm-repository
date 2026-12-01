@@ -1,0 +1,37 @@
+{{- if .Values.groups -}}{{- if .Values.groups.enabled -}}
+{{- $scope := .Values.context.scope -}}
+{{ range .Values.groups.list }}
+{{- if .namespaces -}}
+{{- if not (kindIs "slice" .namespaces) -}}
+{{- fail (printf "cluster-rbac: groups.list %s: namespaces must be a list of namespace names" .id) -}}
+{{- end -}}
+{{- if and (hasKey . "enableCRB") .enableCRB -}}
+{{- fail (printf "cluster-rbac: groups.list %s: namespaces cannot be combined with enableCRB: true, use one entry for the cluster scope and one for the namespaces" .id) -}}
+{{- end -}}
+{{- $group := . -}}
+{{ range $ns := .namespaces }}
+---
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: "{{ $group.id }}-{{ $group.role }}"
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "cluster-rbac.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: "{{ include "startx.appScope" $ }}-{{ $group.id }}-rb"
+  annotations:
+    {{- include "cluster-rbac.annotations" $ | nindent 4 }}
+    rbac.authorization.kubernetes.io/autoupdate: "true"
+subjects:
+  - kind: Group
+    apiGroup: rbac.authorization.k8s.io
+    name: {{ $group.name | quote }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ $group.role | quote }}
+{{ end }}
+{{ end }}
+{{ end }}
+{{ end }}
+{{ end }}

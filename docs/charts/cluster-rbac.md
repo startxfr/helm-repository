@@ -65,6 +65,58 @@ Values files without a detailed section above (each one is a complete set of val
 - [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-rbac/values-startx_noinfra.yaml) : context `startx/default/infra`; same values as `values-startx.yaml`
 - [values-ubisoft.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-rbac/values-ubisoft.yaml) : against `values-startx.yaml`: differ on `groups.list`, `roles.list`
 
+## Values dictionary
+
+### context
+
+| Key                   | Default       | Description                                                       |
+| --------------------- | ------------- | ----------------------------------------------------------------- |
+| `context.scope`       | `myscope`     | Name of the global scope for this application (organizational tenant) |
+| `context.cluster`     | `default`     | Name of the cluster running this application (platform tenant)    |
+| `context.environment` | `myenv`       | Name of the environment (dev, factory, preprod or prod)           |
+| `context.component`   | `mycomponent` | Component name of this application (logical tenant)               |
+| `context.app`         | `startx-rbac` | Application name (functional tenant)                              |
+| `context.version`     | `4.18.11`     | Version name of this application                                  |
+
+### groups
+
+| Key                         | Default | Description |
+| --------------------------- | ------- | ----------- |
+| `groups.enabled`            | `false` | Create the groups of the list and their bindings |
+| `groups.list[].id`          |         | Identifier of the entry, used in the names of the generated objects (`<id>-<role>`) |
+| `groups.list[].name`        |         | Name of the OpenShift group |
+| `groups.list[].users`       |         | Users of the group, when the chart creates it |
+| `groups.list[].enableGroup` | `true`  | Create the `Group` object. Set it to `false` for a group created by the OAuth server from the groups claim of an identity provider, or by an LDAP sync |
+| `groups.list[].role`        |         | Cluster role granted to the group |
+| `groups.list[].enableCRB`   | `true`  | Create a `ClusterRoleBinding`: the role applies to the whole cluster. Never created when `namespaces` is set |
+| `groups.list[].namespaces`  |         | Namespaces where the role is granted, with one `RoleBinding` named `<id>-<role>` in each of them. The role then applies to these namespaces only. Cannot be combined with `enableCRB: true` |
+
+Example: a group created by the OAuth server from the groups claim, editor in two namespaces only.
+
+```yaml
+groups:
+  enabled: true
+  list:
+    - id: myteam-edit
+      name: myteam
+      enableGroup: false
+      role: edit
+      namespaces:
+        - myproject-dev
+        - myproject-prod
+```
+
+### roles
+
+| Key                      | Default   | Description |
+| ------------------------ | --------- | ----------- |
+| `roles.enabled`          | `false`   | Create the roles of the list |
+| `roles.list[].id`        |           | Identifier of the role |
+| `roles.list[].name`      |           | Name of the role |
+| `roles.list[].scope`     | `local`   | `cluster` or `global` creates a `ClusterRole`, any other value a `Role` |
+| `roles.list[].namespace` | `default` | Namespace of the `Role` |
+| `roles.list[].rules`     |           | RBAC rules of the role, as a YAML string |
+
 ## Deploy with ArgoCD
 
 ### AppProject
