@@ -766,3 +766,4 @@ Rendering fails when no store is set or when no key source is provided.
 | Release  | Date       | Description            |
 | -------- | ---------- | ---------------------- |
 | 21.3.418 | 2026-11-30 | Initial chart creation |
+| 21.3.419 | 2026-12-01 | publish stable update for the full repository |
