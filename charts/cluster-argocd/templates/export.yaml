@@ -5,7 +5,7 @@
 {{- $namespace := .namespace | default $defaultns -}}
 {{- $argocd := .argocd | default $.Values.argocd.name -}}
 {{- $schedule := .schedule | default "0 * * * *" -}}
-{{- $storageclass := .storageclass | default "gp3-csi" -}}
+{{- $storageclass := .storageclass | default "gp3-csi" }}
 
 ---
 apiVersion: argoproj.io/v1alpha1

@@ -1,0 +1,43 @@
+{{- if .Values.uiPlugins.enabled -}}
+{{- /* the operator accepts one UIPlugin per type, with a fixed name (validation of the CRD) */ -}}
+{{- $names := dict "Dashboards" "dashboards" "DistributedTracing" "distributed-tracing" "Logging" "logging" "Monitoring" "monitoring" "TroubleshootingPanel" "troubleshooting-panel" -}}
+{{- range .Values.uiPlugins.list }}
+{{- $type := required "uiPlugins.list: every item needs a type (Dashboards, DistributedTracing, Logging, Monitoring or TroubleshootingPanel)" .type }}
+{{- $expected := get $names $type }}
+{{- $name := .name | default $expected }}
+{{- if not $name }}
+{{- fail (printf "uiPlugins.list: the type %s is not known by this chart, set the name of the UIPlugin" $type) }}
+{{- end }}
+{{- if and $expected (ne $name $expected) }}
+{{- fail (printf "uiPlugins.list: a UIPlugin of type %s must be named %s (not %s)" $type $expected $name) }}
+{{- end }}
+{{- $spec := deepCopy (.spec | default dict) }}
+{{- if not (kindIs "map" $spec) }}
+{{- fail (printf "UIPlugin %s: spec must be a YAML map, not a text block" $name) }}
+{{- end }}
+{{- $_ := set $spec "type" $type }}
+---
+apiVersion: observability.openshift.io/v1alpha1
+kind: UIPlugin
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "cluster-coo.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: "{{- $name -}}-uiplugin"
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  annotations:
+    {{- include "cluster-coo.annotations" $ | nindent 4 }}
+    {{- if $.Values.uiPlugins.hooked }}
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "15"
+    helm.sh/hook-delete-policy: hook-failed
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: HookFailed
+    {{- end }}
+    {{- toYaml (mergeOverwrite (dict "argocd.argoproj.io/sync-wave" "15") (.annotations | default dict)) | nindent 4 }}
+spec:
+  {{- toYaml $spec | nindent 2 }}
+{{- end }}
+{{- end -}}

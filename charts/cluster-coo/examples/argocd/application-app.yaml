@@ -1,0 +1,84 @@
+# Creates the startx MonitoringStack in default-coo. The ServiceMonitor, PodMonitor, Probe, PrometheusRule and
+# AlertmanagerConfig resources of the workloads, the console plugins (UIPlugin, cluster singletons), the Perses
+# dashboards and the observability installers are specific to each cluster: declare them in your own values
+# (serviceMonitors.list, uiPlugins.list...) and switch the matching block to enabled: true.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-coo-app
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "10"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  destination:
+    namespace: default-coo
+    server: https://kubernetes.default.svc
+  project: cluster-coo
+  source:
+    chart: cluster-coo
+    helm:
+      valueFiles:
+        - values-startx_noinfra.yaml
+      values: |
+        project:
+          enabled: false
+        operatorNamespace:
+          enabled: false
+        operator:
+          enabled: false
+        monitoringStacks:
+          enabled: true
+        thanosQueriers:
+          enabled: false
+        serviceMonitors:
+          enabled: false
+        podMonitors:
+          enabled: false
+        scrapeConfigs:
+          enabled: false
+        probes:
+          enabled: false
+        prometheusRules:
+          enabled: false
+        alertmanagerConfigs:
+          enabled: false
+        uiPlugins:
+          enabled: false
+        persesDatasources:
+          enabled: false
+        persesGlobalDatasources:
+          enabled: false
+        persesDashboards:
+          enabled: false
+        observabilityInstallers:
+          enabled: false
+        networkPolicies:
+          enabled: false
+        routes:
+          enabled: false
+        secrets:
+          enabled: false
+    repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
+    # pin an exact version in production (ADR-0004)
+    targetRevision: 21.3.x
+  ignoreDifferences:
+    - group: monitoring.rhobs
+      kind: MonitoringStack
+      jsonPointers:
+        - /metadata/finalizers
+    - group: monitoring.rhobs
+      kind: ThanosQuerier
+      jsonPointers:
+        - /metadata/finalizers
+    - group: observability.openshift.io
+      kind: ObservabilityInstaller
+      jsonPointers:
+        - /metadata/finalizers
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - SkipDryRunOnMissingResource=true

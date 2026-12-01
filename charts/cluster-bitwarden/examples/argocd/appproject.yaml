@@ -1,0 +1,20 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: cluster-bitwarden
+  namespace: openshift-gitops
+spec:
+  description: Configure the bridge between the External Secrets Operator and a Bitwarden or Vaultwarden vault
+  sourceRepos:
+    - https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
+  destinations:
+    - namespace: openshift-gitops
+      server: https://kubernetes.default.svc
+    - namespace: default-bitwarden
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: '*'
+      kind: '*'
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'

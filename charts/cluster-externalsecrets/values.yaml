@@ -1,0 +1,107 @@
+# Default values for cluster-externalsecrets.
+
+# Application deployment context
+context:  &context
+  # Name of the global scope for this application (organizational tenant)
+  scope: myscope
+  # Name of the cluster running this application (platform tenant)
+  cluster: default
+  # Name of the environment for this application (ex: dev, factory, preprod or prod)
+  environment: myenv
+  # Component name of this application (logical tenant)
+  component: mycomponent
+  # Application name (functional tenant, default use Chart name)
+  app: default-externalsecrets
+  # Version name of this application (default use Chart appVersion)
+  version: "1.2.1"
+
+# ExternalSecretsConfig "cluster": asks the operator to deploy External Secrets (operand namespace external-secrets).
+# Cluster scoped. The CRD comes with the operator, so this object must be applied once the operator CSV is Succeeded
+externalsecrets_config:
+  # Enable the ExternalSecretsConfig
+  enabled: false
+  # Activate the ExternalSecretsConfig as a helm hook
+  hooked: false
+  # API version of the ExternalSecretsConfig CRD
+  apiVersion: operator.openshift.io/v1alpha1
+  # ExternalSecretsConfig specifications. Without controllerConfig.networkPolicies, the operator isolates the External
+  # Secrets pods with deny-all policies: the default lets the core controller reach any endpoint (narrow it to the API
+  # server and to the providers if needed, a Bitwarden bridge of the cluster-bitwarden chart included). The operator
+  # prefixes the policy names with eso-user-
+  spec: |
+    appConfig:
+      logLevel: 1
+    controllerConfig:
+      networkPolicies:
+        - componentName: ExternalSecretsCoreController
+          name: allow-external-secrets-egress
+          egress:
+            - {}
+
+# Cluster secret stores (ClusterSecretStore), one per entry of the list
+externalsecrets_stores:
+  # Enable the stores
+  enabled: false
+  # API version of the ClusterSecretStore CRD
+  apiVersion: external-secrets.io/v1
+  # List of stores
+  list:
+      # Name of the ClusterSecretStore
+    - name: "mystore"
+      # Enable this store
+      enabled: true
+      # ClusterSecretStore spec (provider and conditions), see https://external-secrets.io/latest/provider/
+      spec: |
+        provider:
+          vault:
+            server: "https://vault.example.com"
+            path: "secret"
+            version: "v2"
+            auth:
+              kubernetes:
+                mountPath: "kubernetes"
+                role: "external-secrets"
+
+# Project (namespace of the operator)
+project:
+  # Enable the project sub-chart
+  enabled: false
+  context:
+    <<: *context
+  project:
+    enabled: true
+    hooked: false
+    type: namespace
+    name: "external-secrets-operator"
+    display_name: "External Secrets Operator"
+    requester: startx
+    description: External Secrets Operator for Red Hat OpenShift configured by STARTX
+
+# Operator (OperatorGroup for all namespaces and Subscription)
+operator:
+  # Enable the operator sub-chart
+  enabled: false
+  context:
+    <<: *context
+  subscription:
+    enabled: true
+    hooked: false
+    name: "openshift-external-secrets-operator"
+    namespace: "external-secrets-operator"
+    version: "v1.2.1"
+    operator:
+      channel: stable-v1.2
+      name: openshift-external-secrets-operator
+      installPlanApproval: Manual
+      csv: openshift-external-secrets-operator
+      source:
+        name: redhat-operators
+        namespace: openshift-marketplace
+  operatorGroup:
+    enabled: true
+    hooked: false
+    name: "external-secrets-operator"
+    namespace: "external-secrets-operator"
+    # The operator only supports the AllNamespaces install mode
+    target: all-ns
+    providedAPIs: ""

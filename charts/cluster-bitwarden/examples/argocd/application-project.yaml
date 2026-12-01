@@ -1,0 +1,38 @@
+# Creates the default-bitwarden namespace (no finalizer: avoids a deadlock while the namespace terminates). Pin an
+# exact chart version in production (ADR-0004)
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-bitwarden-project
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  project: cluster-bitwarden
+  source:
+    repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
+    chart: cluster-bitwarden
+    targetRevision: 21.3.x
+    helm:
+      valueFiles:
+        - values-startx.yaml
+      values: |
+        project:
+          enabled: true
+        bitwarden:
+          enabled: false
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: default-bitwarden
+  ignoreDifferences:
+    - group: ""
+      kind: ServiceAccount
+      jsonPointers:
+        - /imagePullSecrets
+        - /secrets
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

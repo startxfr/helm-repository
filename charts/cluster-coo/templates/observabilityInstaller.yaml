@@ -1,0 +1,30 @@
+{{- if .Values.observabilityInstallers.enabled -}}
+{{- $namespace := .Values.project.project.name | default "default-coo" -}}
+{{- range .Values.observabilityInstallers.list }}
+{{- $name := required "observabilityInstallers.list: every item needs a name" .name }}
+---
+apiVersion: observability.openshift.io/v1alpha1
+kind: ObservabilityInstaller
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ .namespace | default $namespace | quote }}
+  labels:
+    {{- include "cluster-coo.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: "{{- $name -}}-observabilityinstaller"
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  annotations:
+    {{- include "cluster-coo.annotations" $ | nindent 4 }}
+    {{- if $.Values.observabilityInstallers.hooked }}
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "15"
+    helm.sh/hook-delete-policy: hook-failed
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: HookFailed
+    {{- end }}
+    {{- toYaml (mergeOverwrite (dict "argocd.argoproj.io/sync-wave" "15") (.annotations | default dict)) | nindent 4 }}
+spec:
+  {{- include "cluster-coo.spec" (dict "kind" "ObservabilityInstaller" "name" $name "spec" .spec "required" true) | nindent 2 }}
+{{- end }}
+{{- end -}}

@@ -1,0 +1,26 @@
+{{- if .Values.serviceMonitors.enabled -}}
+{{- $namespace := .Values.project.project.name | default "default-coo" -}}
+{{- range .Values.serviceMonitors.list }}
+{{- $name := required "serviceMonitors.list: every item needs a name" .name }}
+---
+apiVersion: monitoring.rhobs/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ .namespace | default $namespace | quote }}
+  labels:
+    {{- include "cluster-coo.labels" $ | nindent 4 }}
+    app.kubernetes.io/name: "{{- $name -}}-servicemonitor"
+    {{- with .stack }}
+    monitoring.rhobs/stack: {{ . | quote }}
+    {{- end }}
+    {{- with .labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  annotations:
+    {{- include "cluster-coo.annotations" $ | nindent 4 }}
+    {{- toYaml (mergeOverwrite (dict "argocd.argoproj.io/sync-wave" "30") (.annotations | default dict)) | nindent 4 }}
+spec:
+  {{- include "cluster-coo.spec" (dict "kind" "ServiceMonitor" "name" $name "spec" .spec "required" true) | nindent 2 }}
+{{- end }}
+{{- end -}}

@@ -3,7 +3,9 @@
 {{ range .Values.argocd_project.list }}
 {{- $name := .name | default "default" -}}
 {{- $namespace := .namespace | default $defaultns }}
-{{- $wave := .wave | default "-20" -}}
+{{- $wave := .wave | default "-20" }}
+{{- $project := . }}
+{{- /* no right trim before the separator: it must start on its own line, after the previous AppProject */}}
 ---
 kind: AppProject
 apiVersion: argoproj.io/v1alpha1
@@ -19,12 +21,24 @@ metadata:
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
+{{- with .description }}
+  description: {{ . | quote }}
+{{- end }}
+{{- /* sourceRepos, destinations and clusterResourceWhitelist: a key that is not set keeps the permissive default
+       below, an explicit empty list ([]) is rendered as is and allows nothing */}}
+{{- if and (kindIs "slice" .sourceRepos) (empty .sourceRepos) }}
+  sourceRepos: []
+{{- else }}
   sourceRepos:
 {{- if .sourceRepos }}
     {{- toYaml .sourceRepos | nindent 4 }}
 {{- else }}
     - '*'
 {{- end }}
+{{- end }}
+{{- if and (kindIs "slice" .destinations) (empty .destinations) }}
+  destinations: []
+{{- else }}
   destinations:
 {{- if .destinations }}
     {{- toYaml .destinations | nindent 4 }}
@@ -32,12 +46,29 @@ spec:
     - namespace: {{ $namespace | quote }}
       server: '*'
 {{- end }}
+{{- end }}
+{{- if and (kindIs "slice" .clusterResourceWhitelist) (empty .clusterResourceWhitelist) }}
+  clusterResourceWhitelist: []
+{{- else }}
   clusterResourceWhitelist:
 {{- if .clusterResourceWhitelist }}
     {{- toYaml .clusterResourceWhitelist | nindent 4 }}
 {{- else }}
     - group: '*'
       kind: '*'
+{{- end }}
+{{- end }}
+{{- /* optional AppProject fields, rendered as is only when they are set */}}
+{{- range $key := list "clusterResourceBlacklist" "namespaceResourceBlacklist" "namespaceResourceWhitelist" "sourceNamespaces" "destinationServiceAccounts" "permitOnlyProjectScopedClusters" "syncWindows" "orphanedResources" "signatureKeys" "sourceIntegrity" }}
+{{- if hasKey $project $key }}
+{{- $value := get $project $key }}
+{{- if and (or (kindIs "slice" $value) (kindIs "map" $value)) (not (empty $value)) }}
+  {{ $key }}:
+    {{- toYaml $value | nindent 4 }}
+{{- else }}
+  {{ $key }}: {{ toYaml $value }}
+{{- end }}
+{{- end }}
 {{- end }}
 {{- if .roles }}
   roles:
