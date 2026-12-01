@@ -1,5 +1,4 @@
-# Deploys the ExternalSecretsConfig, the Bitwarden bridge (in-cluster build) and its ClusterSecretStores.
-# The Secret bitwarden-cli (BW_HOST, BW_CLIENTID, BW_CLIENTSECRET, BW_PASSWORD) must exist in external-secrets-operator
+# Deploys the ExternalSecretsConfig. Set externalsecrets_stores.enabled and list the stores to add ClusterSecretStores
 apiVersion: argoproj.io/v1alpha1
 kind: Application
 metadata:
@@ -18,7 +17,7 @@ spec:
     targetRevision: 21.3.x
     helm:
       valueFiles:
-        - values-startx_noinfra-bitwarden.yaml
+        - values-startx_noinfra.yaml
       values: |
         project:
           enabled: false
@@ -28,8 +27,6 @@ spec:
           enabled: true
         externalsecrets_stores:
           enabled: false
-        bitwarden:
-          enabled: true
   destination:
     server: https://kubernetes.default.svc
     namespace: external-secrets-operator

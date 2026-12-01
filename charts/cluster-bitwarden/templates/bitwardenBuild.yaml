@@ -1,7 +1,12 @@
+{{- /*
+Build of the Bitwarden CLI image in the cluster: Docker strategy with an inline Dockerfile that installs @bitwarden/cli
+from the npm registry on a Red Hat UBI Node.js image. Without build.outputImage the image goes to an ImageStreamTag of
+the internal registry, which must be enabled.
+*/ -}}
 {{- if and .Values.bitwarden.enabled .Values.bitwarden.build.enabled -}}
 {{- $bw := .Values.bitwarden -}}
 {{- $name := $bw.name -}}
-{{- $namespace := include "cluster-externalsecrets.bitwardenNamespace" . -}}
+{{- $namespace := include "cluster-bitwarden.namespace" . -}}
 {{- $version := required "bitwarden.build.cliVersion is required when bitwarden.build.enabled" $bw.build.cliVersion | toString -}}
 {{- if not $bw.build.outputImage }}
 ---
@@ -11,10 +16,10 @@ metadata:
   name: {{ $name | quote }}
   namespace: {{ $namespace | quote }}
   labels:
-    {{- include "cluster-externalsecrets.labels" . | nindent 4 }}
+    {{- include "cluster-bitwarden.labels" . | nindent 4 }}
     app.kubernetes.io/name: {{ printf "%s-imagestream" $name | quote }}
   annotations:
-    {{- include "cluster-externalsecrets.annotations" . | nindent 4 }}
+    {{- include "cluster-bitwarden.annotations" . | nindent 4 }}
     argocd.argoproj.io/sync-wave: "5"
 spec:
   lookupPolicy:
@@ -27,10 +32,10 @@ metadata:
   name: {{ $name | quote }}
   namespace: {{ $namespace | quote }}
   labels:
-    {{- include "cluster-externalsecrets.labels" . | nindent 4 }}
+    {{- include "cluster-bitwarden.labels" . | nindent 4 }}
     app.kubernetes.io/name: {{ printf "%s-buildconfig" $name | quote }}
   annotations:
-    {{- include "cluster-externalsecrets.annotations" . | nindent 4 }}
+    {{- include "cluster-bitwarden.annotations" . | nindent 4 }}
     argocd.argoproj.io/sync-wave: "5"
 spec:
   runPolicy: Serial

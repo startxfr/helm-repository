@@ -1,7 +1,18 @@
+{{- /*
+Bridge between External Secrets and a Bitwarden or Vaultwarden vault: the Bitwarden CLI in `bw serve` mode.
+
+The entrypoint never runs `set -x` and never prints the variables: the logs must never contain a secret.
+A restart of the container keeps /tmp (emptyDir) and the logged in state: the script logs out first, otherwise
+`bw config server` and `bw login` fail and the container loops in CrashLoopBackOff. The server is set before the
+logout too (it fails while logged in), so that the CLI never calls the default Bitwarden server.
+The pod template carries checksum annotations so that a change of the script or of the inline CA (both read at startup)
+restarts the bridge. `bw serve` ignores SIGTERM, hence the short termination grace period.
+*/ -}}
 {{- if .Values.bitwarden.enabled -}}
 {{- $bw := .Values.bitwarden -}}
 {{- $name := $bw.name -}}
-{{- $namespace := include "cluster-externalsecrets.bitwardenNamespace" . -}}
+{{- $namespace := include "cluster-bitwarden.namespace" . -}}
+{{- $port := int $bw.port -}}
 {{- $caSources := list -}}
 {{- if $bw.ca.certificate }}
 {{- $caSources = append $caSources "bitwarden.ca.certificate" -}}
@@ -16,19 +27,19 @@
 {{- fail (printf "bitwarden.ca.certificate, bitwarden.ca.injectTrustedBundle and bitwarden.ca.configMap are mutually exclusive (set: %s)" (join ", " $caSources)) -}}
 {{- end }}
 {{- $caKey := ternary "ca-bundle.crt" ($bw.ca.key | default "ca-bundle.crt") (and $bw.ca.injectTrustedBundle (not $bw.ca.configMap)) -}}
-{{- $script := list "set -eu" "mkdir -p \"${BITWARDENCLI_APPDATA_DIR}\"" "bw config server \"${BW_HOST}\" >/dev/null 2>&1 || true" "bw logout >/dev/null 2>&1 || true" "bw config server \"${BW_HOST}\" >/dev/null" "bw login --apikey >/dev/null" "BW_SESSION=\"$(bw unlock --passwordenv BW_PASSWORD --raw)\"" "export BW_SESSION" "bw unlock --check >/dev/null" (printf "exec bw serve --hostname all --port %d" (int $bw.port)) | join "\n" -}}
+{{- $script := list "set -eu" "mkdir -p \"${BITWARDENCLI_APPDATA_DIR}\"" "bw config server \"${BW_HOST}\" >/dev/null 2>&1 || true" "bw logout >/dev/null 2>&1 || true" "bw config server \"${BW_HOST}\" >/dev/null" "bw login --apikey >/dev/null" "BW_SESSION=\"$(bw unlock --passwordenv BW_PASSWORD --raw)\"" "export BW_SESSION" "bw unlock --check >/dev/null" (printf "exec bw serve --hostname all --port %d" $port) | join "\n" -}}
 {{- if $bw.networkPolicy.enabled }}
 ---
 kind: NetworkPolicy
 apiVersion: networking.k8s.io/v1
 metadata:
-  name: {{ printf "allow-eso-to-%s" $name | quote }}
+  name: {{ include "cluster-bitwarden.networkPolicyName" . | quote }}
   namespace: {{ $namespace | quote }}
   labels:
-    {{- include "cluster-externalsecrets.labels" . | nindent 4 }}
+    {{- include "cluster-bitwarden.labels" . | nindent 4 }}
     app.kubernetes.io/name: {{ printf "%s-networkpolicy" $name | quote }}
   annotations:
-    {{- include "cluster-externalsecrets.annotations" . | nindent 4 }}
+    {{- include "cluster-bitwarden.annotations" . | nindent 4 }}
     argocd.argoproj.io/sync-wave: "5"
 spec:
   podSelector:
@@ -46,23 +57,23 @@ spec:
               {{- toYaml $bw.networkPolicy.controllerPodLabels | nindent 14 }}
       ports:
         - protocol: TCP
-          port: {{ int $bw.port }}
+          port: {{ $port }}
 {{- end }}
 {{- if and (not $bw.ca.configMap) (or $bw.ca.certificate $bw.ca.injectTrustedBundle) }}
 ---
 kind: ConfigMap
 apiVersion: v1
 metadata:
-  name: {{ include "cluster-externalsecrets.bitwardenCaName" . | quote }}
+  name: {{ include "cluster-bitwarden.caName" . | quote }}
   namespace: {{ $namespace | quote }}
   labels:
-    {{- include "cluster-externalsecrets.labels" . | nindent 4 }}
+    {{- include "cluster-bitwarden.labels" . | nindent 4 }}
     app.kubernetes.io/name: {{ printf "%s-ca" $name | quote }}
     {{- if $bw.ca.injectTrustedBundle }}
     config.openshift.io/inject-trusted-cabundle: "true"
     {{- end }}
   annotations:
-    {{- include "cluster-externalsecrets.annotations" . | nindent 4 }}
+    {{- include "cluster-bitwarden.annotations" . | nindent 4 }}
     argocd.argoproj.io/sync-wave: "5"
 {{- if not $bw.ca.injectTrustedBundle }}
 data:
@@ -74,19 +85,15 @@ data:
 kind: ConfigMap
 apiVersion: v1
 metadata:
-  name: {{ printf "%s-entrypoint" $name | quote }}
+  name: {{ include "cluster-bitwarden.entrypointName" . | quote }}
   namespace: {{ $namespace | quote }}
   labels:
-    {{- include "cluster-externalsecrets.labels" . | nindent 4 }}
+    {{- include "cluster-bitwarden.labels" . | nindent 4 }}
     app.kubernetes.io/name: {{ printf "%s-entrypoint" $name | quote }}
   annotations:
-    {{- include "cluster-externalsecrets.annotations" . | nindent 4 }}
+    {{- include "cluster-bitwarden.annotations" . | nindent 4 }}
     argocd.argoproj.io/sync-wave: "5"
 data:
-  # No set -x and no echo of the variables: the logs must never contain a secret.
-  # A restart of the container keeps /tmp (emptyDir) and the logged in state: log out first, otherwise
-  # "bw config server" and "bw login" fail and the container loops in CrashLoopBackOff. The server is set
-  # before the logout too (it fails while logged in), so that the CLI never calls the default Bitwarden server
   entrypoint.sh: |
     {{- $script | nindent 4 }}
 ---
@@ -96,10 +103,10 @@ metadata:
   name: {{ $name | quote }}
   namespace: {{ $namespace | quote }}
   labels:
-    {{- include "cluster-externalsecrets.labels" . | nindent 4 }}
+    {{- include "cluster-bitwarden.labels" . | nindent 4 }}
     app.kubernetes.io/name: {{ $name | quote }}
   annotations:
-    {{- include "cluster-externalsecrets.annotations" . | nindent 4 }}
+    {{- include "cluster-bitwarden.annotations" . | nindent 4 }}
     argocd.argoproj.io/sync-wave: "10"
 spec:
   replicas: 1
@@ -113,13 +120,11 @@ spec:
       labels:
         app.kubernetes.io/name: {{ $name | quote }}
       annotations:
-        # Restart the bridge when the script or the inline CA changes (both are read at startup)
         checksum/entrypoint: {{ $script | sha256sum | quote }}
         {{- with $bw.ca.certificate }}
         checksum/ca: {{ . | trim | sha256sum | quote }}
         {{- end }}
     spec:
-      # bw serve ignores SIGTERM
       terminationGracePeriodSeconds: 5
       {{- with $bw.imagePullSecret }}
       imagePullSecrets:
@@ -131,7 +136,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: bw
-          image: {{ include "cluster-externalsecrets.bitwardenImage" . | quote }}
+          image: {{ include "cluster-bitwarden.image" . | quote }}
           command: ["/bin/sh", "/scripts/entrypoint.sh"]
           envFrom:
             - secretRef:
@@ -149,7 +154,7 @@ spec:
             {{- end }}
           ports:
             - name: http
-              containerPort: {{ int $bw.port }}
+              containerPort: {{ $port }}
               protocol: TCP
           startupProbe:
             tcpSocket:
@@ -174,7 +179,7 @@ spec:
                 - /dev/null
                 - -X
                 - POST
-                - {{ printf "http://127.0.0.1:%d/sync?force=true" (int $bw.port) | quote }}
+                - {{ printf "http://127.0.0.1:%d/sync?force=true" $port | quote }}
             initialDelaySeconds: 20
             periodSeconds: 120
             timeoutSeconds: 10
@@ -202,25 +207,25 @@ spec:
       volumes:
         - name: scripts
           configMap:
-            name: {{ printf "%s-entrypoint" $name | quote }}
+            name: {{ include "cluster-bitwarden.entrypointName" . | quote }}
         - name: tmp
           emptyDir: {}
         {{- if $caSources }}
         - name: ca
           configMap:
-            name: {{ include "cluster-externalsecrets.bitwardenCaName" . | quote }}
+            name: {{ include "cluster-bitwarden.caName" . | quote }}
         {{- end }}
 ---
 kind: Service
 apiVersion: v1
 metadata:
-  name: {{ $name | quote }}
+  name: {{ include "cluster-bitwarden.serviceName" . | quote }}
   namespace: {{ $namespace | quote }}
   labels:
-    {{- include "cluster-externalsecrets.labels" . | nindent 4 }}
+    {{- include "cluster-bitwarden.labels" . | nindent 4 }}
     app.kubernetes.io/name: {{ printf "%s-service" $name | quote }}
   annotations:
-    {{- include "cluster-externalsecrets.annotations" . | nindent 4 }}
+    {{- include "cluster-bitwarden.annotations" . | nindent 4 }}
     argocd.argoproj.io/sync-wave: "10"
 spec:
   type: ClusterIP
@@ -228,6 +233,6 @@ spec:
     app.kubernetes.io/name: {{ $name | quote }}
   ports:
     - name: http
-      port: {{ int $bw.port }}
+      port: {{ $port }}
       targetPort: http
 {{- end -}}

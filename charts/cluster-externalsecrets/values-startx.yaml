@@ -24,43 +24,6 @@ externalsecrets_stores:
   enabled: false
   apiVersion: external-secrets.io/v1
   list: []
-bitwarden:
-  enabled: false
-  name: bitwarden-cli
-  namespace: ""
-  image: ""
-  imagePullSecret: ""
-  build:
-    enabled: true
-    baseImage: registry.access.redhat.com/ubi9/nodejs-22-minimal:1-1794500978
-    cliVersion: "2026.10.1"
-    outputImage: ""
-    pushSecret: ""
-    pullSecret: ""
-  secretName: bitwarden-cli
-  port: 8087
-  ca:
-    certificate: ""
-    injectTrustedBundle: false
-    configMap: ""
-    key: ca-bundle.crt
-  resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-    limits:
-      memory: 256Mi
-  networkPolicy:
-    enabled: true
-    controllerNamespace: external-secrets
-    controllerPodLabels:
-      app.kubernetes.io/name: external-secrets
-  stores:
-    enabled: true
-    refreshInterval: 60
-    login: bitwarden-login
-    fields: bitwarden-fields
-    notes: bitwarden-notes
 project:
   enabled: false
   context:
