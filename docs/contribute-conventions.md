@@ -169,7 +169,7 @@ A chart split by feature uses one suffix per feature (`-monitoring`, `-registry`
 - Only the charts that changed are released (ADR-0001); only the repository lead releases, publishes, tags and pushes (ADR-0004).
 - A change to a chart a consumer uses is announced before the push and its rendered manifests are compared with the
   last tag (`.tools/render-compare.sh`, ADR-0004). Consumed charts: `operator`, `project`, `cluster-rbac`,
-  `cluster-ods`, `cluster-istio`, `cluster-prometheus`, `cluster-certmanager`, `cluster-gpu`, `cluster-machine`,
+  `cluster-ods`, `cluster-istio`, `cluster-coo`, `cluster-certmanager`, `cluster-gpu`, `cluster-machine`,
   `cluster-nfd` (pinned versions in `.tools/consumer-pins.txt`).
 - Roles: the author changes a chart, the reviewer checks it, the repository lead releases it, and the projects that
   consume the charts are listed in ADR-0004. Review findings go to the author of the change, blocking ones also to
