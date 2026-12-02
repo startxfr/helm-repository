@@ -27,13 +27,26 @@ context:
 #     name: mygroup-example
 #     # Enable creation of the group (default true)
 #     enableGroup: true
-#     # Enable creation of the clusterroleBinding (default true)
+#     # Enable creation of the clusterroleBinding (default true, never created when namespaces is set)
 #     enableCRB: true
 #     # Developper cluster role
 #     role: myclusterrole
 #     # user enrolled in this group
-#     users: 
+#     users:
 #     - myuser-example
+#   # Group managed by the identity provider, with its role limited to some namespaces
+#   - id: myteam-edit
+#     # Name of the group, as created by the OAuth server from the groups claim
+#     name: myteam
+#     # Do not create the group: the OAuth server creates it and manages its members
+#     enableGroup: false
+#     # Cluster role granted in each namespace of the list
+#     role: edit
+#     # Namespaces where the role is granted, with one roleBinding each (optional).
+#     # When set, no clusterroleBinding is created for this entry: the role applies to these namespaces only
+#     namespaces:
+#     - myproject-dev
+#     - myproject-prod
 
 # # Create role or clusterrole if enabled
 # roles:
