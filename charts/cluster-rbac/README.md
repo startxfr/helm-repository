@@ -159,3 +159,4 @@ oc apply -k .
 | 21.3.419 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.420 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.421 | 2026-12-01 | publish stable update for the full repository |
+| 21.3.427 | 2026-12-02 | publish stable update for the full repository |
