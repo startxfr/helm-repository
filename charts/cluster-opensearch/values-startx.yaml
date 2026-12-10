@@ -1,0 +1,30 @@
+# STARTX values for cluster-opensearch : the OpenSearch operator in an "opensearch-operator" namespace, with the SCC and the node tuning
+
+context: &context
+  scope: startx
+  cluster: default
+  environment: infra
+  component: opensearch
+  app: default-opensearch
+  version: "3.0.14"
+
+operator:
+  enabled: true
+
+scc:
+  enabled: true
+
+tuned:
+  enabled: true
+
+project:
+  enabled: true
+  context:
+    <<: *context
+  project:
+    enabled: true
+    hooked: false
+    type: namespace
+    name: "opensearch-operator"
+    display_name: "OpenSearch operator"
+    description: OpenSearch operator configured by STARTX

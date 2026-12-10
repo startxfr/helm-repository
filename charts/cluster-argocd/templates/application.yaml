@@ -8,6 +8,9 @@
 {{- $server := .server | default "https://kubernetes.default.svc" -}}
 {{- $project := .project | default "cluster-admin" -}}
 {{- $wave := .wave | default "10" -}}
+{{- /* templated: true runs destinationNamespace and helm through tpl with {vars, Values}; unset, the strings are rendered as they are */ -}}
+{{- $ctx := dict "vars" ($.Values.application.vars | default dict) "Values" $.Values -}}
+{{- if .templated }}{{- $destinationNamespace = tpl $destinationNamespace $ctx -}}{{- end -}}
 ---
 kind: Application
 apiVersion: argoproj.io/v1alpha1
@@ -33,14 +36,25 @@ spec:
       value: dev@startx.fr
   project: {{ $project | quote }}
   source:
-    {{- with .source }} 
+    {{- with .source }}{{ " " }}
+    {{- if .chart }}
+    {{- /* Helm repository source: repoURL is the index of the repository, targetRevision the exact chart version */}}
+    chart: {{ .chart | quote }}
+    repoURL: {{ .repo | default .repoURL | default "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable" | quote }}
+    targetRevision: {{ required (printf "application %s: source.chart needs source.rev, the chart version" $name) (.rev | default .targetRevision) | quote }}
+    {{- else }}
     path: {{ .path | default "charts/example-html/" | quote }}
     repoURL: {{ .repo | default .repoURL | default "https://gitlab.com/startx1/helm.git" | quote }}
     targetRevision: {{ .rev | default .targetRevision | default "master" | quote }}
     {{- end }}
+    {{- end }}
     {{- if .helm }}
     helm:
+      {{- if .templated }}
+      {{- tpl .helm $ctx | nindent 6 }}
+      {{- else }}
       {{- .helm | nindent 6 }}
+      {{- end }}
     {{- end }}
   {{- if .syncPolicy }}
   syncPolicy:

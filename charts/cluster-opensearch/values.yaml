@@ -1,0 +1,117 @@
+# Default values for cluster-opensearch.
+
+# Application deployment context
+context: &context
+  # Name of the global scope for this application (organizational tenant)
+  scope: myscope
+  # Name of the cluster running this application (platform tenant)
+  cluster: default
+  # Name of the environment for this application (ex: dev, factory, preprod or prod)
+  environment: myenv
+  # Component name of this application (logical tenant)
+  component: mycomponent
+  # Application name (functional tenant, default use Chart name)
+  app: default-opensearch
+  # Version name of this application (default use Chart appVersion)
+  version: "3.0.14"
+
+# SecurityContextConstraints for OpenSearch on OpenShift. The official OpenSearch image only runs as the UID 1000, so the
+# SCC pins the UID and the fsGroup to it and grants nothing else (no privilege, no host access, all capabilities dropped).
+# It is not granted to any user or group here: serviceAccountBindings binds it to one ServiceAccount of each namespace.
+scc:
+  # Enable the creation of the SecurityContextConstraints (cluster scoped)
+  enabled: false
+  # Activate the manager as a helm hook
+  hooked: false
+  # Name of the SCC. The operator that creates the OpenSearch clusters (lsn-operator) looks for this name: keep the default
+  name: lsn-opensearch
+  # UID, fsGroup and supplemental group the OpenSearch image runs with
+  uid: 1000
+
+# Tuned profile (Node Tuning Operator) setting vm.max_map_count, which OpenSearch needs at 262144 or more on its node.
+# The sysctl is set at runtime: no MachineConfig, no reboot, no node drain. The profile only applies to the nodes that carry
+# the label below, and each node keeps the profile it has today (openshift-control-plane or openshift-node) and adds the sysctl.
+tuned:
+  # Enable the creation of the Tuned resource
+  enabled: false
+  # Activate the manager as a helm hook
+  hooked: false
+  # Name of the Tuned resource and prefix of its two profiles
+  name: lsn-opensearch
+  # Label of the nodes that run OpenSearch (the node is labelled before the OpenSearch cluster is created)
+  nodeLabel: lsn.startx.fr/opensearch
+  # Value of vm.max_map_count
+  maxMapCount: 262144
+
+# Binds the SCC to a fixed ServiceAccount of each listed namespace: the ServiceAccount, a Role with the use verb on that SCC
+# only, and a RoleBinding to that ServiceAccount only (never to a group nor to the whole namespace). The OpenSearch cluster
+# created in the namespace must set general.serviceAccount to this name. The namespaces are not created by this chart.
+serviceAccountBindings:
+  # Enable the creation of the ServiceAccount, Role and RoleBinding of each namespace
+  enabled: false
+  # Activate the manager as a helm hook
+  hooked: false
+  # Name of the ServiceAccount created in every namespace
+  serviceAccount: opensearch
+  # Name of the SCC the Role gives access to (default: the name of the scc block)
+  sccName: ""
+  # Namespaces that will hold an OpenSearch cluster (ex: the platform namespace of the La Suite numerique)
+  namespaces: []
+
+# Configuration of the project (see https://helm-repository.readthedocs.io/en/latest/charts/project)
+project:
+  enabled: false
+  context:
+    <<: *context
+  project:
+    enabled: true
+    hooked: false
+    type: namespace
+    name: "opensearch-operator"
+    display_name: "OpenSearch operator"
+    description: OpenSearch operator configured by STARTX
+
+# OpenSearch operator (opensearch-k8s-operator), installed by its own Helm chart: there is no OLM package. Every key of this
+# block is a value of the upstream chart (https://github.com/opensearch-project/opensearch-k8s-operator/tree/main/charts/opensearch-operator).
+# The operator watches every namespace: the OpenSearch cluster of each platform is created by the application that needs it.
+operator:
+  # Enable the deployment of the OpenSearch operator
+  enabled: false
+  # Fixed name of the operator objects (otherwise they carry the name of the Helm release, so of the ArgoCD Application)
+  fullnameOverride: opensearch-operator
+  # Fixed value of the label app.kubernetes.io/name of the operator objects (otherwise the alias of the dependency, operator)
+  nameOverride: opensearch-operator
+  # Install the OpenSearch custom resource definitions with the operator
+  installCRDs: true
+  # Only the opensearch.org/v1 API: opensearch.opster.io is deprecated
+  legacyAPI:
+    # Support the deprecated opensearch.opster.io/v1 API
+    enabled: false
+  manager:
+    image:
+      # The image is pinned by the version of the chart: pull it only when it is not on the node
+      pullPolicy: IfNotPresent
+    # Log level of the operator (debug, info, warn, error)
+    loglevel: info
+    # Environment of the operator
+    extraEnv:
+      # On OpenShift the operator must NOT add its root init container (busybox:latest, chown on the data volume): the restricted-v2
+      # SCC refuses it. Without that container restricted-v2 assigns the fsGroup, which makes the data volume writable.
+      - name: SKIP_INIT_CONTAINER
+        value: "true"
+    # Resources of the operator pod
+    resources:
+      requests:
+        cpu: 200m
+        memory: 350Mi
+      limits:
+        memory: 500Mi
+  webhook:
+    # Enable the validation webhooks
+    enabled: true
+    certManager:
+      # The certificate of the webhook is issued by cert-manager (installed on the cluster before this chart)
+      enabled: true
+  # Security context of the operator pod: no fixed UID, the restricted-v2 SCC assigns one
+  securityContext:
+    runAsNonRoot: true
