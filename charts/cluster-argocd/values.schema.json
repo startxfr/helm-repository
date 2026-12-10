@@ -233,6 +233,15 @@
                                             "k8s/",
                                             "."
                                         ]
+                                    },
+                                    "chart": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "title": "Helm chart",
+                                        "description": "Name of a chart of a Helm repository. When set, repo is the URL of the repository index (default: the stable index of the STARTX repository), rev is the exact chart version (required) and path is not rendered.",
+                                        "examples": [
+                                            "cluster-lasuite"
+                                        ]
                                     }
                                 }
                             },
@@ -262,9 +271,22 @@
                                 "examples": [
                                     "- group: \"apps\"\n  kind: Secret\n  namespace: \"default\"\n  jsonPointers:\n    - /"
                                 ]
+                            },
+                            "templated": {
+                                "type": "boolean",
+                                "title": "Template the strings",
+                                "description": "Run destinationNamespace and helm through the Helm tpl function with {vars: application.vars, Values}. Default false: the strings are rendered as they are, a literal {{ stays literal.",
+                                "default": false
                             }
                         }
                     }
+                },
+                "vars": {
+                    "type": "object",
+                    "title": "Template variables",
+                    "description": "Variables (application.vars.<name>) available as {{ .vars.<name> }} in the destinationNamespace and helm strings of the Applications, and in the destinations of the AppProjects, that have templated: true",
+                    "default": {},
+                    "additionalProperties": true
                 }
             }
         },
@@ -473,6 +495,49 @@
                     "type": "string",
                     "title": "ArgoCD spec",
                     "description": "ArgoCD cluster specification as YAML (server config, HA, redis, dex, grafana, prometheus, repo settings)"
+                },
+                "resourceTrackingMethod": {
+                    "type": "string",
+                    "enum": [
+                        "",
+                        "label",
+                        "annotation",
+                        "annotation+label"
+                    ],
+                    "title": "Resource tracking method",
+                    "description": "spec.resourceTrackingMethod of the ArgoCD resource. Empty (default) leaves the operator default (label). With annotation, an Application never claims an object by its labels: use it when Applications and the objects of an operator share labels.",
+                    "default": "",
+                    "examples": [
+                        "",
+                        "annotation"
+                    ]
+                },
+                "resourceHealthChecks": {
+                    "type": "array",
+                    "title": "Custom health checks",
+                    "description": "spec.resourceHealthChecks of the ArgoCD resource: Lua health checks of resources Argo CD has no built-in check for (an Application of an app of apps, a custom resource of an operator)",
+                    "default": [],
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "group": {
+                                "type": "string",
+                                "description": "API group of the resource ('' for the core group)"
+                            },
+                            "kind": {
+                                "type": "string",
+                                "description": "Kind of the resource"
+                            },
+                            "check": {
+                                "type": "string",
+                                "description": "Lua script returning the health table (status, message)"
+                            }
+                        },
+                        "required": [
+                            "kind",
+                            "check"
+                        ]
+                    }
                 }
             }
         },
@@ -995,6 +1060,12 @@
                                         }
                                     }
                                 }
+                            },
+                            "templated": {
+                                "type": "boolean",
+                                "title": "Template the destinations",
+                                "description": "Run the destinations through the Helm tpl function with {vars: application.vars, Values}. Default false.",
+                                "default": false
                             }
                         }
                     }

@@ -129,6 +129,36 @@ argocd_project:
             - team-a
 ```
 
+## Application, tracking and health check options
+
+**Helm repository source.** An Application reads a git path by default (`source.path`, `source.repo`, `source.rev`). With
+`source.chart` it reads a chart of a Helm repository instead: `source.repo` is the URL of the repository index (default: the
+`stable` index of the STARTX repository), `source.rev` the **exact chart version** (required, the chart is the version
+published at that time) and `path` is not rendered. A git tag stays possible: keep `source.path` and set `source.rev` to the tag.
+
+```yaml
+application:
+  enabled: true
+  list:
+    - name: lasuite-operator
+      source:
+        chart: cluster-lasuite
+        rev: 21.3.428
+```
+
+**Templated strings.** `application.vars` is a map of parameters. An Application that sets `templated: true` runs its
+`destinationNamespace` and `helm` strings through the Helm `tpl` function, with `{{ .vars.<name> }}` replaced by
+`application.vars.<name>`; an AppProject entry that sets `templated: true` does the same for its `destinations`. Without
+`templated` the strings are rendered as they are, a literal `{{` stays a literal `{{`. One value can then be given once
+(`--set application.vars.domain=example.org`, or an ArgoCD Application parameter) and reach every Application.
+
+**ArgoCD resource.** `argocd.resourceTrackingMethod` (empty by default) is rendered as `spec.resourceTrackingMethod`; `annotation`
+stops Argo CD from claiming an object by its labels, which is needed when the objects of an operator carry the same labels as
+an Application. `argocd.resourceHealthChecks` (empty list by default) is rendered as `spec.resourceHealthChecks`: a list of
+`{group, kind, check}` where `check` is a Lua script. Argo CD has no built-in health check for an `Application` since 1.8, so an
+app of apps needs one to order its sync waves, and the custom resources of an operator have none either. Both keys are added
+to the spec after `argocd.spec`; when `argocd.spec` is set it replaces the whole default spec, do not repeat them in it.
+
 ## Deploy with ArgoCD
 
 ### Deploy via ArgoCD Application
