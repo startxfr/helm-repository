@@ -133,10 +133,12 @@ helm install cluster-bitwarden startx/cluster-bitwarden -f https://raw.githubuse
 | `networkPolicy.controllerNamespace`, `controllerPodLabels` | `external-secrets`, `app.kubernetes.io/name: external-secrets` | Namespace and labels of the core controller pods |
 | `stores.enabled`, `apiVersion` | `true`, `external-secrets.io/v1` | Render the webhook stores of the list, and their API version |
 | `stores.refreshInterval` | `60` | Revalidation period of the stores in seconds. `0` leaves it out of the spec |
+| `stores.conditions` | `[]` | `spec.conditions` of every store: the namespaces allowed to use it (`namespaceSelector`, `namespaces`, `namespaceRegexes`). Empty: every namespace |
 | `stores.list[].name`, `enabled` | see below | Name of the `ClusterSecretStore` (cluster scoped), and its switch |
 | `stores.list[].path` | see below | Path of the `bw serve` endpoint: the URL is `http://<serviceName>.<namespace>.svc:<port><path>` |
 | `stores.list[].jsonPath` | see below | JSONPath of the value in the answer. Empty: `result: {}`, the raw body of the answer |
 | `stores.list[].headers` | `Content-Type: application/json` | HTTP headers of the request (optional) |
+| `stores.list[].conditions` | `[]` | Conditions of this store, used instead of `stores.conditions` (not merged). Empty: `stores.conditions` |
 
 The CA sources are mutually exclusive: the chart fails when more than one of `ca.certificate`, `ca.injectTrustedBundle`
 and `ca.configMap` is set. The selected bundle is given to the CLI with `NODE_EXTRA_CA_CERTS`.
@@ -321,6 +323,29 @@ Check the `deletionPolicy` of the `ExternalSecret` objects before any change of 
 The webhook provider treats an HTTP 404 of the bridge (an item no longer visible to its account) as a deleted secret:
 with `deletionPolicy: Delete` or `Merge`, the data of the Secret is removed. `Retain`, the default, keeps the Secret.
 
+### Restrict the stores to some namespaces
+
+By default every namespace can use the stores. `bitwarden.stores.conditions` restricts every store of the bridge, and
+`bitwarden.stores.list[].conditions` one store, in place of `stores.conditions`. The list is rendered as it is in the
+`spec.conditions` of the `ClusterSecretStore`: a namespace is allowed when it matches one of its entries
+(`namespaceSelector`, `namespaces` or `namespaceRegexes`). Elsewhere the `ExternalSecret` fails with
+`denied by spec.condition` and no Secret is created.
+
+For instance, stores reserved to the namespaces of a zone, labelled `zone: zone-a`:
+
+```yaml
+bitwarden:
+  stores:
+    conditions:
+      - namespaceSelector:
+          matchLabels:
+            zone: zone-a
+```
+
+The conditions only apply to these stores. A `SecretStore` or a webhook generator created in a namespace can still
+reach the bridge, as the calls come from the External Secrets controller: keep the right to create them, and to label
+namespaces, to the platform administrators.
+
 ### Bridge update
 
 The Deployment references the image by its tag (`bitwarden.build.cliVersion`), without any ImageStream trigger: a new
@@ -496,3 +521,4 @@ must exist in `default-bitwarden`, before `cluster-bitwarden-app` can sync. To t
 | 21.3.420 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.423 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.425 | 2026-12-01 | publish stable update for the full repository |
+| 21.3.428 | 2026-12-10 | webhook stores can be restricted to some namespaces: stores.conditions and list[].conditions (empty by default) |

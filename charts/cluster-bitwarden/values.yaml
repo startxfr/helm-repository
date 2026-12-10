@@ -97,8 +97,11 @@ bitwarden:
     # Revalidation period of the stores in seconds, so that a store created before the bridge is ready, or after a
     # restart of the bridge, becomes Valid again on its own. 0: not rendered
     refreshInterval: 60
+    # Conditions of every store (spec.conditions of the ClusterSecretStore): the namespaces allowed to use it, by
+    # namespaceSelector, namespaces or namespaceRegexes. Empty: every namespace
+    conditions: []
     # List of stores. url: http://<service>.<namespace>.svc:<port><path>. Without jsonPath the store returns the raw
-    # body of the answer (result: {}). headers is optional
+    # body of the answer (result: {}). headers and conditions are optional
     list:
         # Login of an item (remoteRef.property: username, password, totp...)
       - name: bitwarden-login
@@ -111,6 +114,8 @@ bitwarden:
         # HTTP headers of the request
         headers:
           Content-Type: application/json
+        # Conditions of this store, used instead of stores.conditions (empty: stores.conditions)
+        conditions: []
         # Custom field of an item (remoteRef.property: name of the field)
       - name: bitwarden-fields
         enabled: true
