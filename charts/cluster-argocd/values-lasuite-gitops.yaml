@@ -1,9 +1,19 @@
 # Values of cluster-argocd for the OpenShift GitOps of a cluster that runs La Suite numerique (root: values-aoa-lasuite.yaml).
-# Two passes, in this order, with the same file and one switch each (the ArgoCD resource needs the CRD of the operator):
-#   1. operator.enabled=true : OperatorGroup (all namespaces) and Subscription of OpenShift GitOps in openshift-gitops-operator.
-#      The namespace openshift-gitops-operator must exist (this file does not create it: project.enabled is false).
-#   2. argocd.enabled=true   : the ArgoCD resource openshift-gitops/openshift-gitops (singleton, ADR-0002) with annotation tracking
-#      and the health checks that the sync waves of the root need. It must be in place before the first Application of the root.
+# Two passes, in this order, with this file (never the chart defaults alone: they render the Subscription in openshift-operators
+# and the ConsolePlugin, not the OperatorGroup and the namespace openshift-gitops-operator below). The ArgoCD resource needs the CRD
+# of the operator, so it comes second. The switch of pass 1 stays on in pass 2: turning it off would delete the OperatorGroup and
+# the Subscription.
+#   1. operator.enabled=true                        : OperatorGroup (all namespaces) and Subscription of OpenShift GitOps in
+#      openshift-gitops-operator. The namespace openshift-gitops-operator must exist (this file does not create it: project.enabled
+#      is false).
+#   2. operator.enabled=true AND argocd.enabled=true : the same OperatorGroup and Subscription, plus the ArgoCD resource
+#      openshift-gitops/openshift-gitops (singleton, ADR-0002) with annotation tracking and the health checks that the sync waves
+#      of the root need. It must be in place before the first Application of the root.
+# Before pass 2: the operator creates openshift-gitops/openshift-gitops itself, without Helm ownership, and Helm refuses to take
+# over an object it does not own. Adopt it first, with the release name and namespace of pass 1:
+#   oc label argocd.argoproj.io/openshift-gitops -n openshift-gitops app.kubernetes.io/managed-by=Helm --overwrite
+#   oc annotate argocd.argoproj.io/openshift-gitops -n openshift-gitops \
+#     meta.helm.sh/release-name=<release of pass 1> meta.helm.sh/release-namespace=<namespace of the release of pass 1> --overwrite
 # Annotation tracking: the operators of La Suite create objects whose app.kubernetes.io/instance label is the name of an app
 # (docs, drive...), which the default label tracking of Argo CD would take for an Application of that name and prune.
 # The health checks are the ones of charts/cluster-lasuite/examples/argocd-health.yaml (tests/lasuite/root.sh checks that they are the same).
