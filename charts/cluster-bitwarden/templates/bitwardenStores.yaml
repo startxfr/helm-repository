@@ -1,7 +1,8 @@
 {{- /*
 Webhook ClusterSecretStores reading the vault through the bridge. The URL is http://<service>.<namespace>.svc:<port>
 followed by the path of the store. The remoteRef expressions of the values are rendered as they are: they are
-read by External Secrets, not by Helm. A store without jsonPath returns the raw body (result: {}).
+read by External Secrets, not by Helm. A store without jsonPath returns the raw body (result: {}). The conditions of a
+store (list[].conditions, else stores.conditions) are rendered as they are in spec.conditions.
 */ -}}
 {{- if and .Values.bitwarden.enabled .Values.bitwarden.stores.enabled -}}
 {{- $bw := .Values.bitwarden -}}
@@ -21,6 +22,10 @@ metadata:
     argocd.argoproj.io/sync-wave: "20"
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
+  {{- with (.conditions | default $bw.stores.conditions) }}
+  conditions:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   {{- with $bw.stores.refreshInterval }}
   refreshInterval: {{ int . }}
   {{- end }}
