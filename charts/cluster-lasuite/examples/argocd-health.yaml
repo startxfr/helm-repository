@@ -1,0 +1,180 @@
+# Health checks to add to the ArgoCD custom resource of OpenShift GitOps (spec.resourceHealthChecks), or to the argocd-cm
+# ConfigMap of a vanilla Argo CD (resource.customizations.health.<group>_<kind>). The same list is the value
+# argocd.resourceHealthChecks of the cluster-argocd chart (values-lasuite-gitops.yaml of that chart).
+#   SuitePlatform (lasuite.startx.fr): Healthy when Available=True. Degraded when the operator reports Degraded=True (a namespace
+#     conflict, a missing provider, an invalid spec...); otherwise Progressing, with the reason of the first condition that is False.
+#     A condition written for an older generation (observedGeneration behind metadata.generation) is ignored: Progressing.
+#   Suite (lasuite.startx.fr): Healthy when Available=True AND AppsReady=True. Degraded when Degraded=True; otherwise Progressing.
+#   Subscription (OLM): the rule of Argo CD 3.5, for earlier versions: an InstallPlan waiting for manual approval on an operator that
+#     is already installed is Healthy; failed resolution, failed InstallPlan or unhealthy catalog -> Degraded. Without it the sync
+#     waves "operator installed, then its custom resources" depend on the retries only.
+#   Application: the rule of the Argo CD documentation for an Application that generates other Applications. Argo CD has had no
+#     built-in health check for an Application since 1.8: without it an app of apps does not wait for the health of a wave.
+# Custom checks run without the Lua string and math libraries (no useOpenLibs in the ArgoCD CR): these scripts only use the base library.
+apiVersion: argoproj.io/v1beta1
+kind: ArgoCD
+metadata:
+  name: openshift-gitops
+  namespace: openshift-gitops
+spec:
+  resourceTrackingMethod: annotation
+  resourceHealthChecks:
+    - group: lasuite.startx.fr
+      kind: SuitePlatform
+      check: |
+        hs = {}
+        if obj.status == nil or obj.status.conditions == nil then
+          hs.status = "Progressing"
+          hs.message = "waiting for the La Suite numerique operator"
+          return hs
+        end
+        local generation = nil
+        if obj.metadata ~= nil then generation = obj.metadata.generation end
+        local available, appsReady, degraded = nil, nil, nil
+        local pending = ""
+        for _, c in ipairs(obj.status.conditions) do
+          -- a condition written for an older generation describes a previous spec
+          local current = (c.observedGeneration == nil or generation == nil or c.observedGeneration >= generation)
+          if current then
+            if c.type == "Available" then available = c end
+            if c.type == "AppsReady" then appsReady = c end
+            if c.type == "Degraded" and c.status == "True" then degraded = c end
+            if c.status == "False" and c.type ~= "Degraded" and pending == "" then
+              pending = c.type .. " " .. (c.reason or "") .. ": " .. (c.message or "")
+            end
+          end
+        end
+        if degraded ~= nil then
+          hs.status = "Degraded"
+          hs.message = (degraded.reason or "Degraded") .. ": " .. (degraded.message or "")
+          return hs
+        end
+        if available ~= nil and available.status == "True" then
+          hs.status = "Healthy"
+          hs.message = available.message or "available"
+          return hs
+        end
+        hs.status = "Progressing"
+        if pending ~= "" then
+          hs.message = pending
+        else
+          hs.message = "waiting for the La Suite numerique operator"
+        end
+        return hs
+    - group: lasuite.startx.fr
+      kind: Suite
+      check: |
+        hs = {}
+        if obj.status == nil or obj.status.conditions == nil then
+          hs.status = "Progressing"
+          hs.message = "waiting for the La Suite numerique operator"
+          return hs
+        end
+        local generation = nil
+        if obj.metadata ~= nil then generation = obj.metadata.generation end
+        local available, appsReady, degraded = nil, nil, nil
+        local pending = ""
+        for _, c in ipairs(obj.status.conditions) do
+          -- a condition written for an older generation describes a previous spec
+          local current = (c.observedGeneration == nil or generation == nil or c.observedGeneration >= generation)
+          if current then
+            if c.type == "Available" then available = c end
+            if c.type == "AppsReady" then appsReady = c end
+            if c.type == "Degraded" and c.status == "True" then degraded = c end
+            if c.status == "False" and c.type ~= "Degraded" and pending == "" then
+              pending = c.type .. " " .. (c.reason or "") .. ": " .. (c.message or "")
+            end
+          end
+        end
+        if degraded ~= nil then
+          hs.status = "Degraded"
+          hs.message = (degraded.reason or "Degraded") .. ": " .. (degraded.message or "")
+          return hs
+        end
+        if available ~= nil and available.status == "True" and appsReady ~= nil and appsReady.status == "True" then
+          hs.status = "Healthy"
+          hs.message = "available, apps ready"
+          return hs
+        end
+        hs.status = "Progressing"
+        if pending ~= "" then
+          hs.message = pending
+        else
+          hs.message = "waiting for the La Suite numerique operator"
+        end
+        return hs
+    - group: operators.coreos.com
+      kind: Subscription
+      check: |
+        hs = {}
+        if obj.status == nil or obj.status.conditions == nil then
+          hs.status = "Progressing"
+          hs.message = "an install plan for the subscription is pending installation"
+          return hs
+        end
+        -- an InstallPlan waiting for manual approval on an operator that is already installed is a policy state,
+        -- not a problem (Argo CD 3.5 and later behave the same; this rule makes earlier versions do so too)
+        local manualPending = false
+        if obj.spec ~= nil and obj.spec.installPlanApproval == "Manual" and obj.status.installedCSV ~= nil then
+          for _, c in ipairs(obj.status.conditions) do
+            if c.type == "InstallPlanPending" and c.status == "True" and c.reason == "RequiresApproval" then
+              manualPending = true
+            end
+          end
+        end
+        local pending, degraded, msg = 0, 0, ""
+        for i, c in ipairs(obj.status.conditions) do
+          if manualPending and c.type == "InstallPlanPending" then
+            msg = msg .. i .. ": " .. c.type .. " | " .. c.status .. " (manual approval pending, operator installed)\n"
+          else
+            msg = msg .. i .. ": " .. c.type .. " | " .. c.status .. "\n"
+            if c.type == "InstallPlanPending" and c.status == "True" then
+              pending = pending + 1
+            elseif c.type == "InstallPlanMissing" and c.reason ~= "ReferencedInstallPlanNotFound" then
+              degraded = degraded + 1
+            elseif (c.type == "CatalogSourcesUnhealthy" or c.type == "InstallPlanFailed" or c.type == "ResolutionFailed") and c.status == "True" then
+              degraded = degraded + 1
+            end
+          end
+        end
+        local state = obj.status.state
+        if state == nil or state == "" or state == "UpgradeAvailable" then
+          pending = pending + 1
+          msg = msg .. ".status.state not yet known\n"
+        elseif state == "UpgradePending" then
+          if manualPending then
+            msg = msg .. ".status.state is 'UpgradePending' (manual InstallPlan approval pending; treated as healthy)\n"
+          else
+            pending = pending + 1
+            msg = msg .. ".status.state is 'UpgradePending'\n"
+          end
+        elseif state == "UpgradeFailed" then
+          degraded = degraded + 1
+          msg = msg .. ".status.state is 'UpgradeFailed'\n"
+        else
+          msg = msg .. ".status.state is '" .. state .. "'\n"
+        end
+        if degraded > 0 then
+          hs.status = "Degraded"
+        elseif pending > 0 then
+          hs.status = "Progressing"
+        else
+          hs.status = "Healthy"
+        end
+        hs.message = msg
+        return hs
+    - group: argoproj.io
+      kind: Application
+      check: |
+        hs = {}
+        hs.status = "Progressing"
+        hs.message = ""
+        if obj.status ~= nil then
+          if obj.status.health ~= nil then
+            hs.status = obj.status.health.status
+            if obj.status.health.message ~= nil then
+              hs.message = obj.status.health.message
+            end
+          end
+        end
+        return hs

@@ -1,0 +1,23 @@
+
+La Suite numerique operator (lsn-operator) at the cluster level, with the following characteristics :
+NOTE: the operator needs cert-manager, CloudNativePG, the OpenSearch operator and, for a managed Keycloak, the RHBK operator in the
+platform namespace. This chart installs none of them. It never creates the S3 Secret of a Suite.
+
+-- Context -------------------------
+        scope : {{ include "startx.appScope" . }}
+      cluster : {{ include "startx.appCluster" . }}
+  environment : {{ include "startx.appEnvironment" . }}
+    component : {{ include "startx.appComponent" . }}
+          app : {{ include "startx.appName" . }}
+      version : {{ include "startx.appVersion" . }}
+
+{{- if .Values.project }}{{- if .Values.project.enabled }}
+{{ include "project.notes" .Values.project }}
+{{- end }}{{- end }}
+
+{{ include "cluster-lasuite.notes" .Values }}
+{{- if .Values.suite.enabled }}
+
+Follow the Suite with :
+  oc get suite {{ .Values.suite.name }} -n {{ .Values.suite.namespace | default .Release.Namespace }} -o jsonpath='{.status.conditions}'
+{{- end }}

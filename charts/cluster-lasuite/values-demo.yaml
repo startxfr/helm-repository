@@ -1,0 +1,67 @@
+# Demo values for cluster-lasuite : a platform and one Suite (Docs, Drive and Messages in one realm) with neutral placeholders
+# The operator, cert-manager, CloudNativePG, the OpenSearch operator (and its SCC) and the RHBK operator must be installed first.
+# Replace example.com, the endpoint and the bucket names. The Secret lasuite-s3 (access key of the buckets) is created in the
+# namespace of the Suite before the sync: it is never part of this chart.
+#   helm install lasuite-demo startx/cluster-lasuite -f values-demo.yaml -n lasuite-demo-suite
+
+suitePlatform:
+  enabled: true
+  name: demo
+  spec:
+    namespace: lasuite-demo
+    identity:
+      keycloak:
+        managed: true
+        hostname: auth-demo.example.com
+        instances: 1
+
+suite:
+  enabled: true
+  name: demo
+  spec:
+    platformRef:
+      name: demo
+    version: "2027.1.0-alpha.5"
+    domain: example.com
+    deletionPolicy: Delete
+    identity:
+      mode: private
+      realm: demo
+    apps:
+      docs:
+        enabled: true
+        hostname: docs-demo.example.com
+        values:
+          backend: {replicas: 1}
+          frontend: {replicas: 1}
+          yProvider: {replicas: 1}
+          yhub: {replicas: 1}
+      drive:
+        enabled: true
+        hostname: drive-demo.example.com
+        values:
+          backend: {replicas: 1}
+          frontend: {replicas: 1}
+      messages:
+        enabled: true
+        hostname: messages-demo.example.com
+        values:
+          config: {technicalDomain: mail-demo.example.com}
+          backend: {replicas: 1}
+          frontend: {replicas: 1}
+          workers:
+            pools:
+              default: {concurrency: 2}
+              imports: {concurrency: 1}
+              reindex: {concurrency: 1}
+    components:
+      - kind: objectStorage
+        managed: false
+        external:
+          endpoint: https://s3.example.com
+          credentialsSecretRef: {name: lasuite-s3}
+          settings:
+            region: us-east-1
+            bucket.docs: lasuite-demo-docs
+            bucket.drive: lasuite-demo-drive
+            bucket.messages: lasuite-demo-messages
