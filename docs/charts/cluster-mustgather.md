@@ -14,7 +14,7 @@ more information on how to use these resources.
 - The operator is the community **must-gather-operator** 1.1.2 (package `must-gather-operator`, channel `alpha`, catalog `community-operators`). It supports the `AllNamespaces` mode only: its `Subscription` goes into `openshift-operators`, which already has a global `OperatorGroup`.
 - A report (`MustGather`, API `redhatcop.redhat.io/v1alpha1`) runs in its own namespace (`report.namespace`, default `default-mustgather`) with a ServiceAccount (`report.serviceAccount`) and reads the Red Hat support credentials from a Secret (`report.rhnCreds`) **in that same namespace**. The Secret has two keys, `username` and `password`.
   Create it yourself (the usual way: the password does not belong in Git), or let the chart create it with `redhatCreds.enabled: true` and real values passed from a values file kept out of Git.
-- The ServiceAccount and its rights are rendered by the `project` dependency (`project.enabled: true`) in `project.project.name`, which is `default-mustgather` as the namespace of the report.
+- The ServiceAccount (`mustgather-admin`) is rendered by the `project` dependency (`project.enabled: true`) in `project.project.name`, which is `default-mustgather` as the namespace of the report. Its **cluster-admin** right is a **ClusterRoleBinding** named `startx-mustgather-admin` (`project.rbac.sa[].type: cluster`, no namespace): a report gathers cluster resources, which a `RoleBinding` in `default-mustgather` would not allow.
 
 ## Deploy this helm chart on openshift
 
@@ -47,7 +47,7 @@ helm install cluster-mustgather startx/cluster-mustgather
 Complete deployment of a MustGather configuration with the following characteristics:
 
 - 1 **operator** subscription named **must-gather-operator** in **openshift-operators** (no `OperatorGroup`: the global one is used, the operator works in `AllNamespaces` mode only)
-- Nothing else: the **MustGather** report (`report.enabled`), the Secret with the Red Hat credentials (`redhatCreds.enabled`) and the ServiceAccount of the report (`project.enabled`) are off
+- Nothing else: the **MustGather** report (`report.enabled`), the Secret with the Red Hat credentials (`redhatCreds.enabled`) and the ServiceAccount of the report with its cluster-wide `cluster-admin` ClusterRoleBinding `startx-mustgather-admin` (`project.enabled`) are off
 - A report is named `startx-mustgather-<caseID>` (plus `-<report.suffix>` when set), the same name at every render. The operator 1.1.2 has no `audit` option, the chart does not render it
 
 ```bash
@@ -57,7 +57,7 @@ helm install cluster-mustgather startx/cluster-mustgather
 
 ## Values files
 
-- **startx** : mustgather cluster wide service configuration using mustgather operator (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-mustgather/values-startx.yaml))
+- **startx** : mustgather cluster wide service configuration using mustgather operator; with `project.enabled: true` the ServiceAccount `mustgather-admin` is bound to `cluster-admin` by the ClusterRoleBinding `startx-mustgather-admin` (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-mustgather/values-startx.yaml))
 
 ```bash
 helm install cluster-mustgather startx/cluster-mustgather -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-mustgather/values-startx.yaml
@@ -73,7 +73,7 @@ Values files without a detailed section above (each one is a complete set of val
 
 ### Deploy via ArgoCD Application
 
-Deploy `cluster-mustgather` using two dedicated ArgoCD Applications sharing the same AppProject: `cluster-mustgather-operator` (wave 5, the subscription) and `cluster-mustgather-app` (wave 10, the ServiceAccount of the report and the `MustGather`, which ignores the finalizers the operator adds: `ignoreDifferences` on `redhatcop.redhat.io` `MustGather`).
+Deploy `cluster-mustgather` using two dedicated ArgoCD Applications sharing the same AppProject: `cluster-mustgather-operator` (wave 5, the subscription) and `cluster-mustgather-app` (wave 10, the ServiceAccount of the report, its cluster-wide `cluster-admin` ClusterRoleBinding `startx-mustgather-admin` and the `MustGather`, which ignores the finalizers the operator adds: `ignoreDifferences` on `redhatcop.redhat.io` `MustGather`).
 The Secret with the Red Hat credentials is not part of the examples: create it in `default-mustgather` before the sync of `cluster-mustgather-app` (keys `username` and `password`, name `startx-rhsupport-creds` with `values-startx_noinfra.yaml`).
 The must-gather operator installs in `openshift-operators` (AllNamespaces); MustGather report instances run in `default-mustgather`:
 
