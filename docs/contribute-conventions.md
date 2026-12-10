@@ -126,6 +126,11 @@ Titles not to use any more, and their replacement:
   wave 5, `-app` wave 10) and how to apply them, in the form used by 72 READMEs: `git clone` the repository, `cd helm-repository/charts/<name>/examples/argocd/`, `oc apply -k .`.
 - Helm sources use the range `targetRevision: 21.3.x` in the examples, with a sentence telling production users to
   pin an exact version (ADR-0004). **[CI]** (`ci-check.sh argocd`)
+- Every file of `examples/argocd/` is a well formed Application, AppProject or Kustomization: an Application has a `spec` with
+  `project`, `destination` (server or name, and namespace) and one `source` (`repoURL`, `targetRevision`, `chart` or `path`),
+  only known keys in `metadata` and `spec`, finalizers that are names, `syncOptions` written `Option=value`, a `helm.values`
+  that parses; an AppProject has `sourceRepos` and `destinations`; a Kustomization lists files that exist; the file ends with a
+  line break. **[CI]** (`ci-check.sh argocd`)
 - The full pattern (flags set to `false` in every Application, finalizers, deletion order, `ignoreDifferences`,
   sync waves) is in `CLAUDE.md`, *ArgoCD deployment pattern*. **[review]**
 
