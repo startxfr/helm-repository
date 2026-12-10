@@ -257,8 +257,8 @@ chart version in `rev`), see [Application, tracking and health check options](#a
 | 21.3.416 | 2026-11-23 | stable update: chart fixes (project, cluster-mongo, cluster-oadp, cluster-pipeline, cluster-machine, example-catalog); cluster-dvo accepts the grafana keys next to its historical keys, which keep priority |
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.419 | 2026-11-23 | values-app-chaos.yaml regenerated from the chaos examples: names and sync policies kept, AppProject chaos-all narrowed (1 repository, 9 cluster kinds); README sentence on targetRevision restored |
-| 21.3.423 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.425 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.430 | 2026-12-10 | Helm repository sources, tracking and health check options, templated Applications, La Suite numerique root values |
 | 21.3.438 | 2026-12-10 | Package the 21.3.430 content, 21.3.438 had been bumped in git without a package |
 | 21.3.439 | 2026-12-10 | OpenShift GitOps defaults move to gitops-1.22 / v1.22.6, two passes of values-lasuite-gitops.yaml documented |
+| 21.3.440 | 2026-12-11 | The La Suite numerique root installs cluster-lasuite 21.3.439 (lsn-operator v0.8.0), Artifact Hub changes updated |
