@@ -1,0 +1,784 @@
+# Root of La Suite numerique on OpenShift (app of apps), deployed with the cluster-argocd chart:
+#   helm template lasuite cluster-argocd -f values-aoa-lasuite.yaml --set application.vars.domain=apps.example.com ...
+# It renders ONE AppProject (lasuite) and the Applications below, all in openshift-gitops: no ArgoCD resource, no repository
+# credential, no namespace, nothing cluster scoped, nothing in another namespace. Every other switch of the chart is false.
+# The ArgoCD resource of the cluster (annotation tracking, the health checks of Application, Subscription, SuitePlatform and Suite)
+# comes from values-lasuite-gitops.yaml, in place before the first Application of this file exists.
+#
+# Parameters, set with application.vars (a values object, an Argo CD parameter or an override file). The first six are the
+# short list; the three last ones are optional and only describe the object storage of the Suite:
+#   domain             router domain under which the apps are published (auth.<domain>, docs.<domain>, drive.<domain>, messages.<domain>)
+#   platformNamespace  namespace of the platform (RHBK operator, Keycloak, PostgreSQL, Valkey, OpenSearch of the SuitePlatform)
+#   suiteNamespace     namespace of the Suite; it holds the S3 Secret
+#   platformName       name of the SuitePlatform (label lasuite.startx.fr/platform of the platform namespace, platformRef of the Suite)
+#   s3SecretName       name of the Secret with the access key of the buckets, created outside Git in suiteNamespace
+#   cnpgSource         catalog of CloudNativePG: certified-operators (OpenShift), community-operators (OKD)
+#   s3Endpoint, s3Region, bucketPrefix   endpoint, region and bucket prefix of the object storage (buckets <prefix>-docs, -drive, -messages)
+# The values below are neutral placeholders.
+#
+# Waves (-project: no finalizer, the other Applications: finalizer; delete in the reverse order):
+#    1 lasuite-certmanager-project        2 lasuite-certmanager-operator
+#    3 lasuite-cloudnativedb-project      4 lasuite-cloudnativedb-operator
+#    5 lasuite-opensearch-project         6 lasuite-opensearch-operator      7 lasuite-opensearch-app
+#    8 lasuite-project                    9 lasuite-operator
+#   10 lasuite-rhbk-project              11 lasuite-rhbk-operator           12 lasuite-opensearch-bindings-app
+#   15 lasuite-platform-app              20 lasuite-suite-project           30 lasuite-suite-app
+# A wave waits for the health of the previous one only with the Application health check of values-lasuite-gitops.yaml.
+# Chart versions are pins: cluster-certmanager, cluster-cloudnativedb and cluster-rhbk at the latest 21.3 version tested with this
+# file, cluster-opensearch and cluster-lasuite at the release that brought them. Move them on purpose, never with a range.
+
+context: &context
+  scope: startx
+  cluster: default
+  environment: infra
+  component: lasuite
+  app: aoa-lasuite
+  version: "0.1.0"
+
+# Nothing else than the AppProject and the Applications below is rendered
+project:
+  enabled: false
+operator:
+  enabled: false
+argocd:
+  enabled: false
+argocd_repocreds:
+  enabled: false
+argocd_export:
+  enabled: false
+
+argocd_project:
+  enabled: true
+  list:
+    - name: "lasuite"
+      namespace: "openshift-gitops"
+      description: "La Suite numerique: operators, platform and suite"
+      templated: true
+      sourceRepos:
+        - 'https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/*'
+      destinations:
+        - namespace: rhcertmanager-operator
+          server: https://kubernetes.default.svc
+        - namespace: default-cloudnativedb
+          server: https://kubernetes.default.svc
+        - namespace: opensearch-operator
+          server: https://kubernetes.default.svc
+        - namespace: openshift-cluster-node-tuning-operator
+          server: https://kubernetes.default.svc
+        - namespace: lasuite-operator
+          server: https://kubernetes.default.svc
+        - namespace: openshift-marketplace
+          server: https://kubernetes.default.svc
+        - namespace: "{{ .vars.platformNamespace }}"
+          server: https://kubernetes.default.svc
+        - namespace: "{{ .vars.suiteNamespace }}"
+          server: https://kubernetes.default.svc
+        - namespace: openshift-gitops
+          server: https://kubernetes.default.svc
+      # The cluster scoped kinds the charts below render, and nothing else: Namespace (the -project Applications), SCC, ClusterRole,
+      # ClusterRoleBinding, CustomResourceDefinition and ValidatingWebhookConfiguration (OpenSearch operator), SuitePlatform
+      clusterResourceWhitelist:
+        - group: ''
+          kind: Namespace
+        - group: security.openshift.io
+          kind: SecurityContextConstraints
+        - group: rbac.authorization.k8s.io
+          kind: ClusterRole
+        - group: rbac.authorization.k8s.io
+          kind: ClusterRoleBinding
+        - group: apiextensions.k8s.io
+          kind: CustomResourceDefinition
+        - group: admissionregistration.k8s.io
+          kind: ValidatingWebhookConfiguration
+        - group: lasuite.startx.fr
+          kind: SuitePlatform
+      roles:
+        - name: admin
+          description: All privileges to group admin in project
+          policies:
+            - p, proj:lasuite:admin, *, *, */*, allow
+            - g, system:cluster-admins, role:admin
+          groups:
+            - system:cluster-admins
+            - admin
+
+application:
+  enabled: true
+  vars:
+    domain: example.com
+    platformNamespace: lasuite-platform
+    suiteNamespace: lasuite-suite
+    platformName: platform
+    s3SecretName: lasuite-s3
+    cnpgSource: certified-operators
+    s3Endpoint: https://s3.example.com
+    s3Region: us-east-1
+    bucketPrefix: lasuite
+  list:
+    # cert-manager: the namespace of the operator (the webhook of the OpenSearch operator needs cert-manager)
+    - name: 'lasuite-certmanager-project'
+      namespace: 'openshift-gitops'
+      finalizer: false
+      wave: "1"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: 'rhcertmanager-operator'
+      project: 'lasuite'
+      source:
+        chart: 'cluster-certmanager'
+        rev: '21.3.418'
+      helm: |
+        values: |
+          project:
+            enabled: true
+          operator:
+            enabled: false
+          certmanager:
+            enabled: false
+          clusterIssuer:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+
+    - name: 'lasuite-certmanager-operator'
+      namespace: 'openshift-gitops'
+      finalizer: true
+      wave: "2"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: 'rhcertmanager-operator'
+      project: 'lasuite'
+      source:
+        chart: 'cluster-certmanager'
+        rev: '21.3.418'
+      helm: |
+        values: |
+          project:
+            enabled: false
+          operator:
+            enabled: true
+            operatorGroup:
+              enabled: true
+            subscription:
+              version: v1.21.0
+              operator:
+                channel: stable-v1
+                csv: cert-manager-operator
+                installPlanApproval: Automatic
+          certmanager:
+            enabled: false
+          clusterIssuer:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+      ignoreDifferences: |
+        - group: operators.coreos.com
+          kind: OperatorGroup
+          jsonPointers:
+            - /metadata/annotations/olm.providedAPIs
+            - /spec/upgradeStrategy
+    # CloudNativePG: AllNamespaces operator in default-cloudnativedb (a PostgreSQL cluster per Suite, one per platform for Keycloak)
+    - name: 'lasuite-cloudnativedb-project'
+      namespace: 'openshift-gitops'
+      finalizer: false
+      wave: "3"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: 'default-cloudnativedb'
+      project: 'lasuite'
+      source:
+        chart: 'cluster-cloudnativedb'
+        rev: '21.3.418'
+      helm: |
+        values: |
+          project:
+            enabled: true
+          operator:
+            enabled: false
+          cluster:
+            enabled: false
+          loader:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+
+    - name: 'lasuite-cloudnativedb-operator'
+      namespace: 'openshift-gitops'
+      finalizer: true
+      wave: "4"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: 'default-cloudnativedb'
+      project: 'lasuite'
+      source:
+        chart: 'cluster-cloudnativedb'
+        rev: '21.3.418'
+      helm: |
+        values: |
+          project:
+            enabled: false
+          operator:
+            enabled: true
+            operatorGroup:
+              target: all-ns
+            subscription:
+              version: v1.30.2
+              operator:
+                channel: stable-v1
+                installPlanApproval: Automatic
+                source:
+                  name: '{{ .vars.cnpgSource }}'
+          cluster:
+            enabled: false
+          loader:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+      ignoreDifferences: |
+        - group: operators.coreos.com
+          kind: OperatorGroup
+          jsonPointers:
+            - /metadata/annotations/olm.providedAPIs
+            - /spec/upgradeStrategy
+    # OpenSearch: operator (Helm chart, webhook through cert-manager), SCC and node tuning
+    - name: 'lasuite-opensearch-project'
+      namespace: 'openshift-gitops'
+      finalizer: false
+      wave: "5"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: 'opensearch-operator'
+      project: 'lasuite'
+      source:
+        chart: 'cluster-opensearch'
+        rev: '21.3.430'
+      helm: |
+        values: |
+          project:
+            enabled: true
+          operator:
+            enabled: false
+          scc:
+            enabled: false
+          tuned:
+            enabled: false
+          serviceAccountBindings:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+
+    - name: 'lasuite-opensearch-operator'
+      namespace: 'openshift-gitops'
+      finalizer: true
+      wave: "6"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: 'opensearch-operator'
+      project: 'lasuite'
+      source:
+        chart: 'cluster-opensearch'
+        rev: '21.3.430'
+      helm: |
+        values: |
+          project:
+            enabled: false
+          operator:
+            enabled: true
+          scc:
+            enabled: false
+          tuned:
+            enabled: false
+          serviceAccountBindings:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+          - ServerSideApply=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+      ignoreDifferences: |
+        - group: admissionregistration.k8s.io
+          kind: ValidatingWebhookConfiguration
+          jqPathExpressions:
+            - .webhooks[].clientConfig.caBundle
+
+    - name: 'lasuite-opensearch-app'
+      namespace: 'openshift-gitops'
+      finalizer: true
+      wave: "7"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: 'opensearch-operator'
+      project: 'lasuite'
+      source:
+        chart: 'cluster-opensearch'
+        rev: '21.3.430'
+      helm: |
+        values: |
+          project:
+            enabled: false
+          operator:
+            enabled: false
+          scc:
+            enabled: true
+          tuned:
+            enabled: true
+          serviceAccountBindings:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+    # La Suite numerique operator: CatalogSource, then Subscription (AllNamespaces)
+    - name: 'lasuite-project'
+      namespace: 'openshift-gitops'
+      finalizer: false
+      wave: "8"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: 'lasuite-operator'
+      project: 'lasuite'
+      source:
+        chart: 'cluster-lasuite'
+        rev: '21.3.430'
+      helm: |
+        values: |
+          project:
+            enabled: true
+          catalogSource:
+            enabled: false
+          operator:
+            enabled: false
+          suitePlatform:
+            enabled: false
+          suite:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+
+    - name: 'lasuite-operator'
+      namespace: 'openshift-gitops'
+      finalizer: true
+      wave: "9"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: 'lasuite-operator'
+      project: 'lasuite'
+      source:
+        chart: 'cluster-lasuite'
+        rev: '21.3.430'
+      helm: |
+        values: |
+          project:
+            enabled: false
+          catalogSource:
+            enabled: true
+          operator:
+            enabled: true
+          suitePlatform:
+            enabled: false
+          suite:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+      ignoreDifferences: |
+        - group: operators.coreos.com
+          kind: OperatorGroup
+          jsonPointers:
+            - /metadata/annotations/olm.providedAPIs
+            - /spec/upgradeStrategy
+    # Red Hat build of Keycloak: operator in the platform namespace (OperatorGroup targeting that namespace). The Keycloak itself is created by the SuitePlatform
+    - name: 'lasuite-rhbk-project'
+      namespace: 'openshift-gitops'
+      finalizer: false
+      wave: "10"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: "{{ .vars.platformNamespace }}"
+      project: 'lasuite'
+      source:
+        chart: 'cluster-rhbk'
+        rev: '21.3.418'
+      helm: |
+        values: |
+          project:
+            enabled: true
+            project:
+              name: '{{ .vars.platformNamespace }}'
+              display_name: La Suite numerique platform
+              description: Platform namespace of La Suite numerique (managed by the SuitePlatform)
+              additionalLabels: 'lasuite.startx.fr/platform: {{ .vars.platformName }}'
+              additionalAnnotations: 'argocd.argoproj.io/sync-options: Prune=false'
+          operator:
+            enabled: false
+          database:
+            enabled: false
+          rhbk:
+            enabled: false
+          route:
+            enabled: false
+          rhbk_realms:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+
+    - name: 'lasuite-rhbk-operator'
+      namespace: 'openshift-gitops'
+      finalizer: true
+      wave: "11"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: "{{ .vars.platformNamespace }}"
+      project: 'lasuite'
+      source:
+        chart: 'cluster-rhbk'
+        rev: '21.3.418'
+      helm: |
+        values: |
+          project:
+            enabled: false
+          operator:
+            enabled: true
+            subscription:
+              namespace: '{{ .vars.platformNamespace }}'
+              version: v26.6.9-opr.2
+              operator:
+                channel: stable-v26.6
+                installPlanApproval: Automatic
+            operatorGroup:
+              namespace: '{{ .vars.platformNamespace }}'
+          database:
+            enabled: false
+          rhbk:
+            enabled: false
+          route:
+            enabled: false
+          rhbk_realms:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+      ignoreDifferences: |
+        - group: operators.coreos.com
+          kind: OperatorGroup
+          jsonPointers:
+            - /metadata/annotations/olm.providedAPIs
+            - /spec/upgradeStrategy
+    # ServiceAccount opensearch + Role use on the SCC + RoleBinding in the platform namespace (the namespace comes with the RHBK project)
+    - name: 'lasuite-opensearch-bindings-app'
+      namespace: 'openshift-gitops'
+      finalizer: true
+      wave: "12"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: "{{ .vars.platformNamespace }}"
+      project: 'lasuite'
+      source:
+        chart: 'cluster-opensearch'
+        rev: '21.3.430'
+      helm: |
+        values: |
+          project:
+            enabled: false
+          operator:
+            enabled: false
+          scc:
+            enabled: false
+          tuned:
+            enabled: false
+          serviceAccountBindings:
+            enabled: true
+            namespaces:
+            - '{{ .vars.platformNamespace }}'
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+    # SuitePlatform (cluster scoped): managed Keycloak, PostgreSQL, Valkey and OpenSearch of the platform
+    - name: 'lasuite-platform-app'
+      namespace: 'openshift-gitops'
+      finalizer: true
+      wave: "15"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: "{{ .vars.platformNamespace }}"
+      project: 'lasuite'
+      source:
+        chart: 'cluster-lasuite'
+        rev: '21.3.430'
+      helm: |
+        values: |
+          project:
+            enabled: false
+          catalogSource:
+            enabled: false
+          operator:
+            enabled: false
+          suitePlatform:
+            enabled: true
+            name: '{{ .vars.platformName }}'
+            spec:
+              namespace: '{{ .vars.platformNamespace }}'
+              identity:
+                keycloak:
+                  hostname: auth.{{ .vars.domain }}
+          suite:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+      ignoreDifferences: |
+        - group: lasuite.startx.fr
+          kind: SuitePlatform
+          jsonPointers:
+            - /metadata/finalizers
+        - group: lasuite.startx.fr
+          kind: Suite
+          jsonPointers:
+            - /metadata/finalizers
+    # Suite namespace (adopts the namespace that already holds the S3 Secret)
+    - name: 'lasuite-suite-project'
+      namespace: 'openshift-gitops'
+      finalizer: false
+      wave: "20"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: "{{ .vars.suiteNamespace }}"
+      project: 'lasuite'
+      source:
+        chart: 'cluster-lasuite'
+        rev: '21.3.430'
+      helm: |
+        values: |
+          project:
+            enabled: true
+            project:
+              name: '{{ .vars.suiteNamespace }}'
+              display_name: La Suite numerique
+              description: Namespace of the Suite (Docs, Drive and Messages)
+              additionalAnnotations: 'argocd.argoproj.io/sync-options: Prune=false'
+          catalogSource:
+            enabled: false
+          operator:
+            enabled: false
+          suitePlatform:
+            enabled: false
+          suite:
+            enabled: false
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+    # Suite: Docs, Drive and Messages in one realm. The S3 Secret is created outside Git in the Suite namespace
+    - name: 'lasuite-suite-app'
+      namespace: 'openshift-gitops'
+      finalizer: true
+      wave: "30"
+      templated: true
+      server: 'https://kubernetes.default.svc'
+      destinationNamespace: "{{ .vars.suiteNamespace }}"
+      project: 'lasuite'
+      source:
+        chart: 'cluster-lasuite'
+        rev: '21.3.430'
+      helm: |
+        values: |
+          project:
+            enabled: false
+          catalogSource:
+            enabled: false
+          operator:
+            enabled: false
+          suitePlatform:
+            enabled: false
+          suite:
+            enabled: true
+            namespace: '{{ .vars.suiteNamespace }}'
+            spec:
+              platformRef:
+                name: '{{ .vars.platformName }}'
+              domain: '{{ .vars.domain }}'
+              apps:
+                docs:
+                  hostname: docs.{{ .vars.domain }}
+                drive:
+                  hostname: drive.{{ .vars.domain }}
+                messages:
+                  hostname: messages.{{ .vars.domain }}
+              components:
+              - kind: objectStorage
+                managed: false
+                external:
+                  endpoint: '{{ .vars.s3Endpoint | default "https://s3.example.com" }}'
+                  credentialsSecretRef:
+                    name: '{{ .vars.s3SecretName }}'
+                  settings:
+                    region: '{{ .vars.s3Region | default "us-east-1" }}'
+                    bucket.docs: '{{ .vars.bucketPrefix | default "lasuite" }}-docs'
+                    bucket.drive: '{{ .vars.bucketPrefix | default "lasuite" }}-drive'
+                    bucket.messages: '{{ .vars.bucketPrefix | default "lasuite" }}-messages'
+      syncPolicy: |
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=false
+          - RespectIgnoreDifferences=true
+        retry:
+          limit: 10
+          backoff:
+            duration: 30s
+            factor: 2
+            maxDuration: 5m
+      ignoreDifferences: |
+        - group: lasuite.startx.fr
+          kind: SuitePlatform
+          jsonPointers:
+            - /metadata/finalizers
+        - group: lasuite.startx.fr
+          kind: Suite
+          jsonPointers:
+            - /metadata/finalizers

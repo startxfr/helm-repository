@@ -323,9 +323,6 @@
         "report": {
             "type": "object",
             "properties": {
-                "audit": {
-                    "type": "boolean"
-                },
                 "caseID": {
                     "type": "string"
                 },
@@ -346,6 +343,10 @@
                 },
                 "serviceAccount": {
                     "type": "string"
+                },
+                "suffix": {
+                    "type": "string",
+                    "description": "Optional suffix of the name of the report (startx-mustgather-<caseID>-<suffix>); change it to run the gathering again for the same case"
                 }
             }
         }

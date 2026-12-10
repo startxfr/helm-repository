@@ -11,6 +11,11 @@ This chart is part of the [cluster-xxx startx helm chart series](https://helm-re
 Read the [startx helm-repository homepage](https://helm-repository.readthedocs.io) for
 more information on how to use these resources.
 
+- The operator is the community **must-gather-operator** 1.1.2 (package `must-gather-operator`, channel `alpha`, catalog `community-operators`). It supports the `AllNamespaces` mode only: its `Subscription` goes into `openshift-operators`, which already has a global `OperatorGroup`.
+- A report (`MustGather`, API `redhatcop.redhat.io/v1alpha1`) runs in its own namespace (`report.namespace`, default `default-mustgather`) with a ServiceAccount (`report.serviceAccount`) and reads the Red Hat support credentials from a Secret (`report.rhnCreds`) **in that same namespace**. The Secret has two keys, `username` and `password`.
+  Create it yourself (the usual way: the password does not belong in Git), or let the chart create it with `redhatCreds.enabled: true` and real values passed from a values file kept out of Git.
+- The ServiceAccount and its rights are rendered by the `project` dependency (`project.enabled: true`) in `project.project.name`, which is `default-mustgather` as the namespace of the report.
+
 ## Deploy this helm chart on openshift
 
 ### 1. Connect to your Openshift cluster
@@ -41,9 +46,9 @@ helm install cluster-mustgather startx/cluster-mustgather
 
 Complete deployment of a MustGather configuration with the following characteristics:
 
-- 1 **operator** named **must-gather-operator** deployed under **openshift-must-gather-operator**
-- 1 **MustGather** report instance configured for a given support case ID
-- Optional Red Hat credentials for uploading gathered data
+- 1 **operator** subscription named **must-gather-operator** in **openshift-operators** (no `OperatorGroup`: the global one is used, the operator works in `AllNamespaces` mode only)
+- Nothing else: the **MustGather** report (`report.enabled`), the Secret with the Red Hat credentials (`redhatCreds.enabled`) and the ServiceAccount of the report (`project.enabled`) are off
+- A report is named `startx-mustgather-<caseID>` (plus `-<report.suffix>` when set), the same name at every render. The operator 1.1.2 has no `audit` option, the chart does not render it
 
 ```bash
 # base configuration running default configuration
@@ -68,13 +73,14 @@ Values files without a detailed section above (each one is a complete set of val
 
 ### Deploy via ArgoCD Application
 
-Deploy `cluster-mustgather` using two dedicated ArgoCD Applications sharing the same AppProject.
+Deploy `cluster-mustgather` using two dedicated ArgoCD Applications sharing the same AppProject: `cluster-mustgather-operator` (wave 5, the subscription) and `cluster-mustgather-app` (wave 10, the ServiceAccount of the report and the `MustGather`, which ignores the finalizers the operator adds: `ignoreDifferences` on `redhatcop.redhat.io` `MustGather`).
+The Secret with the Red Hat credentials is not part of the examples: create it in `default-mustgather` before the sync of `cluster-mustgather-app` (keys `username` and `password`, name `startx-rhsupport-creds` with `values-startx_noinfra.yaml`).
 The must-gather operator installs in `openshift-operators` (AllNamespaces); MustGather report instances run in `default-mustgather`:
 
 > The must-gather operator requires AllNamespaces scope to trigger must-gather on any namespace. No dedicated operator namespace is created — the subscription goes into `openshift-operators`.
 
 ```bash
-git clone https://gitlab.com/startx1/helm.git
+git clone https://github.com/startxfr/helm-repository.git
 cd helm-repository/charts/cluster-mustgather/examples/argocd/
 oc apply -k .
 ```
@@ -109,3 +115,4 @@ The automated sync policy ensures ArgoCD reconciles each concern independently w
 | 21.3.412 | 2026-11-22 | full repository release: internal pins on the previous published version (ADR-0006) |
 | 21.3.416 | 2026-11-23 | stable update: chart fixes (project, cluster-mongo, cluster-oadp, cluster-pipeline, cluster-machine, example-catalog); cluster-dvo accepts the grafana keys next to its historical keys, which keep priority |
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
+| 21.3.430 | 2026-12-10 | ArgoCD example ignores the real MustGather group, no placeholder credentials by default, deterministic report name, no audit field |

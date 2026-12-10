@@ -1,0 +1,177 @@
+# Default values for cluster-lasuite.
+
+# Application deployment context
+context: &context
+  # Name of the global scope for this application (organizational tenant)
+  scope: myscope
+  # Name of the cluster running this application (platform tenant)
+  cluster: default
+  # Name of the environment for this application (ex: dev, factory, preprod or prod)
+  environment: myenv
+  # Component name of this application (logical tenant)
+  component: mycomponent
+  # Application name (functional tenant, default use Chart name)
+  app: default-lasuite
+  # Version name of this application (default use Chart appVersion)
+  version: "v0.7.0"
+
+# Catalog of the operator. lsn-operator is not in the Red Hat catalogs: its own file based catalog is added to OLM. The image is
+# pinned by digest (v0.7.0 of lsn-operator): the catalog never moves under the Subscription.
+catalogSource:
+  # Enable the creation of the CatalogSource
+  enabled: false
+  # Activate the manager as a helm hook
+  hooked: false
+  # Name of the CatalogSource (the source of the Subscription below)
+  name: lsn-operator
+  # Namespace of the CatalogSource (the global catalog namespace of OLM)
+  namespace: openshift-marketplace
+  # Name shown in the OperatorHub
+  displayName: "La Suite numérique (STARTX)"
+  # Publisher shown in the OperatorHub
+  publisher: STARTX
+  # Image of the catalog, pinned by digest (lsn-operator v0.7.0)
+  image: quay.io/startx_lsn/lsn-operator-catalog@sha256:f0e279bc6d1734780f4af99b4c603b0cecdff4becfba129dfbbede23f91ba630
+
+# The platform of La Suite numerique: the namespace that holds the shared services of the suites (managed Keycloak, PostgreSQL,
+# Valkey, OpenSearch). Cluster scoped, one per platform. The operator and its CRDs must be installed first. Neutral placeholders
+# below: replace the namespace and the hostname. The RHBK operator and the CloudNativePG operator are cluster prerequisites.
+suitePlatform:
+  # Enable the creation of the SuitePlatform
+  enabled: false
+  # Activate the manager as a helm hook
+  hooked: false
+  # Name of the SuitePlatform (the platform namespace takes the label lasuite.startx.fr/platform=<name>)
+  name: platform
+  # Sync wave of the SuitePlatform
+  wave: "15"
+  # spec of the SuitePlatform, passed as is to the operator and validated by its CRD
+  spec:
+    # Namespace of the platform: the operator creates it if it does not exist
+    namespace: lasuite-platform
+    identity:
+      keycloak:
+        # Keycloak managed by the operator (needs the RHBK operator in the platform namespace)
+        managed: true
+        # Public host name of the Keycloak
+        hostname: auth.example.com
+        instances: 1
+    # Shared services of the platform
+    components:
+      - kind: postgresql
+        managed: true
+        provider: cnpg
+        instances: 1
+        storage:
+          size: 5Gi
+      - kind: valkey
+        managed: true
+        provider: builtin
+        storage:
+          size: 1Gi
+      - kind: opensearch
+        managed: true
+        instances: 1
+        storage:
+          size: 10Gi
+        resources:
+          requests:
+            cpu: 500m
+            memory: 2Gi
+          limits:
+            memory: 2Gi
+
+# A suite of apps (Docs, Drive and Messages) on a platform. Namespaced: it is created in its namespace (default: the namespace of
+# the release). The S3 Secret named below is never created by this chart: it comes from outside Git.
+suite:
+  # Enable the creation of the Suite
+  enabled: false
+  # Activate the manager as a helm hook
+  hooked: false
+  # Name of the Suite
+  name: suite
+  # Namespace of the Suite (default: the namespace of the release)
+  namespace: ""
+  # Sync wave of the Suite
+  wave: "30"
+  # spec of the Suite, passed as is to the operator and validated by its CRD
+  spec:
+    # Platform of the suite (name of the SuitePlatform)
+    platformRef:
+      name: platform
+    # Release of the suite (the charts and the images of the apps)
+    version: "2027.1.0-alpha.5"
+    # Domain of the host names of the apps
+    domain: example.com
+    # What happens to the realm of the suite when the Suite is deleted
+    deletionPolicy: Delete
+    identity:
+      mode: private
+      realm: suite
+    apps:
+      docs:
+        enabled: true
+        hostname: docs.example.com
+      drive:
+        enabled: true
+        hostname: drive.example.com
+      messages:
+        enabled: true
+        hostname: messages.example.com
+    components:
+      - kind: objectStorage
+        managed: false
+        external:
+          endpoint: https://s3.example.com
+          # Secret holding the access key of the buckets, created outside Git in the namespace of the Suite
+          credentialsSecretRef:
+            name: lasuite-s3
+          settings:
+            region: us-east-1
+            bucket.docs: lasuite-docs
+            bucket.drive: lasuite-drive
+            bucket.messages: lasuite-messages
+
+# Configuration of the project (see https://helm-repository.readthedocs.io/en/latest/charts/project)
+project:
+  enabled: false
+  context:
+    <<: *context
+  project:
+    enabled: true
+    hooked: false
+    type: namespace
+    name: "lasuite-operator"
+    display_name: "La Suite numérique operator"
+    description: La Suite numérique operator configured by STARTX
+
+# Configuration of the operator (see https://helm-repository.readthedocs.io/en/latest/charts/operator).
+# lsn-operator supports AllNamespaces only: its OperatorGroup has no target namespace. It installs the latest bundle of the channel
+# candidate-v0 and starts at the tested CSV (installPlanApproval Automatic: a catalog that moves is followed).
+operator:
+  enabled: false
+  context:
+    <<: *context
+  subscription:
+    enabled: true
+    hooked: false
+    name: "lsn-operator"
+    namespace: "lasuite-operator"
+    version: "v0.7.0"
+    operator:
+      channel: candidate-v0
+      name: lsn-operator
+      installPlanApproval: Automatic
+      csv: lsn-operator
+      source:
+        name: lsn-operator
+        namespace: openshift-marketplace
+      config:
+        infra: false
+  operatorGroup:
+    enabled: true
+    hooked: false
+    name: "lasuite-operator"
+    namespace: "lasuite-operator"
+    target: all-ns
+    providedAPIs: "Suite.v1alpha1.lasuite.startx.fr,SuitePlatform.v1alpha1.lasuite.startx.fr,Docs.v1alpha1.lasuite.startx.fr,Drive.v1alpha1.lasuite.startx.fr,Messages.v1alpha1.lasuite.startx.fr,FileScanner.v1alpha1.lasuite.startx.fr"

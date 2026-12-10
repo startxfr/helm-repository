@@ -11,7 +11,7 @@ context: &context
 redhatCreds:
   enabled: false
   name: "startx-rhsupport-creds"
-  namespace: "startx-mustgather"
+  namespace: "default-mustgather"
   username: startx_info_mco
   password: mypassword
 
@@ -20,7 +20,6 @@ report:
   caseID: "02527285"
   rhnCreds: "startx-rhsupport-creds"
   serviceAccount: "mustgather-admin"
-  audit: true
   # mustGatherImages: |-
   #   - registry.redhat.io/migration-toolkit-virtualization/mtv-must-gather-rhel8:2.6.2
   #   - quay.io/kubevirt/must-gather:latest
@@ -35,7 +34,7 @@ project:
     enabled: false
     hooked: false
     type: namespace
-    name: "openshift-mustgather-operator"
+    name: "default-mustgather"
     display_name: "Startx MustGather"
     requester: startx
     description: Startx Must Gather area

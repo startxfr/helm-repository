@@ -2,7 +2,7 @@
 {{- $ns := .Values.project.project.name | default "default-mustgather" -}}
 {{- with .Values.redhatCreds -}}
 {{- $namespace := .namespace | default $ns -}}
-{{- $name := .name | default "redhat-creds"  -}}
+{{- $name := .name | default "rhsupport-creds"  -}}
 ---
 kind: Secret
 apiVersion: v1

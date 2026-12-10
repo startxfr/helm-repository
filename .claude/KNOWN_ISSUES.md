@@ -15,7 +15,7 @@ Must match the chart name, not `sxapi`. Charts affected: `chaos-*`, `cluster-vau
 ## README placeholders not yet filled
 
 - `description` still `"This helm chart must have a description"`: `cluster-acm`, `cluster-acs`
-- `## Default values` body still `"xxxx to do xxxxxx"`: `cluster-console`, `cluster-knative`, `cluster-kubevirt`, `cluster-localstorage`, `cluster-logging`, `cluster-mustgather`, `cluster-oadp` *(partial)*, `cluster-odf`, `cluster-ods`, `cluster-storage-efs`
+- `## Default values` body still `"xxxx to do xxxxxx"`: `cluster-console`, `cluster-knative`, `cluster-kubevirt`, `cluster-localstorage`, `cluster-logging`, `cluster-oadp` *(partial)*, `cluster-odf`, `cluster-ods`, `cluster-storage-efs`
 
 ## Duplicate history rows (same release and date twice)
 
