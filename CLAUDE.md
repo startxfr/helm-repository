@@ -263,7 +263,7 @@ ignoreDifferences:
 | cluster-quay       | `quay.redhat.com`                     | `QuayRegistry`            |
 | cluster-crunchy    | `postgres-operator.crunchydata.com`   | `PostgresCluster`         |
 | cluster-mongo      | `mongodb.com`                         | `MongoDB`                 |
-| cluster-mustgather | `managed.openshift.io`                | `MustGather`              |
+| cluster-mustgather | `redhatcop.redhat.io`                 | `MustGather`              |
 | cluster-3scale     | `apps.3scale.net`                     | `APIManager`              |
 | cluster-grafana    | `grafana.integreatly.org`             | `Grafana`                 |
 
@@ -319,7 +319,7 @@ for item in d['items']:
 
 ### Charts with ArgoCD examples (done)
 
-`cluster-nexus` · `cluster-nfd` · `cluster-nmstate` · `cluster-3scale` · `cluster-kubecost` · `cluster-mustgather` · `cluster-acm` · `cluster-acs` · `cluster-ansible` · `cluster-argocd` · `cluster-auth` · `cluster-certmanager` · `cluster-cloudnativedb` · `cluster-compliance` · `cluster-config` · `cluster-console` · `cluster-costs` · `cluster-couchbase` · `cluster-crunchy` · `cluster-descheduler` · `cluster-devworkspaces` · `cluster-dvo` · `cluster-etcdbackup` · `cluster-gitlab` · `cluster-gpu` · `cluster-istio` · `cluster-kafka` · `cluster-kargo` · `cluster-kasten` · `cluster-kepler` · `cluster-knative` · `cluster-kubevirt` · `cluster-localstorage` · `cluster-logging` · `cluster-machine` · `cluster-maintenance` · `cluster-mongo` · `cluster-mtc` · `cluster-mtr` · `cluster-mtv` · `cluster-oadp` · `cluster-odf` · `cluster-ods` · `cluster-pipeline` · `cluster-ptp` · `cluster-quay` · `cluster-rbac` · `cluster-redis` · `cluster-router` · `cluster-sso` · `cluster-storage` · `cluster-storage-efs` · `cluster-trident` · `cluster-vault` · `cluster-vault-config` · `cluster-vpa` · `cluster-coo` · `cluster-cudn` · `cluster-dell-csm` · `cluster-eck` · `cluster-grafana` · `cluster-keepalived` · `cluster-loki` · `cluster-metallb` · `cluster-network-observability` · `cluster-percona` · `cluster-qdrant` · `cluster-rhbk`
+`cluster-nexus` · `cluster-nfd` · `cluster-nmstate` · `cluster-3scale` · `cluster-kubecost` · `cluster-mustgather` · `cluster-acm` · `cluster-acs` · `cluster-ansible` · `cluster-argocd` · `cluster-auth` · `cluster-certmanager` · `cluster-cloudnativedb` · `cluster-compliance` · `cluster-config` · `cluster-console` · `cluster-costs` · `cluster-couchbase` · `cluster-crunchy` · `cluster-descheduler` · `cluster-devworkspaces` · `cluster-dvo` · `cluster-etcdbackup` · `cluster-gitlab` · `cluster-gpu` · `cluster-istio` · `cluster-kafka` · `cluster-kargo` · `cluster-kasten` · `cluster-kepler` · `cluster-knative` · `cluster-kubevirt` · `cluster-localstorage` · `cluster-logging` · `cluster-machine` · `cluster-maintenance` · `cluster-mongo` · `cluster-mtc` · `cluster-mtr` · `cluster-mtv` · `cluster-oadp` · `cluster-odf` · `cluster-ods` · `cluster-pipeline` · `cluster-ptp` · `cluster-quay` · `cluster-rbac` · `cluster-redis` · `cluster-router` · `cluster-sso` · `cluster-storage` · `cluster-storage-efs` · `cluster-trident` · `cluster-vault` · `cluster-vault-config` · `cluster-vpa` · `cluster-coo` · `cluster-cudn` · `cluster-dell-csm` · `cluster-eck` · `cluster-grafana` · `cluster-keepalived` · `cluster-loki` · `cluster-metallb` · `cluster-network-observability` · `cluster-percona` · `cluster-qdrant` · `cluster-rhbk` · `cluster-opensearch` · `cluster-lasuite`
 
 ### Atomic update process per chart
 
@@ -405,9 +405,9 @@ application:
    - Example: `values-app-cluster-quay-sec.yaml` (uses `values-startx_noinfra-secvuln.yaml` instead of `values-startx_noinfra-quay.yaml`)
 5. Add an entry to `values-aoa-infra-min.yaml` / `values-aoa-infra-all.yaml` (or other `values-aoa-infra-*.yaml` files) to test/deploy the chart
 
-### Current coverage (77 values-app files)
+### Current coverage (84 values-app files)
 
-One `values-app-<chart>.yaml` per chart with ArgoCD examples (updated 2026-11): cluster-* charts, chaos and chaos-* (7), and operator, project, sxapi, unifai.
+One `values-app-<chart>.yaml` per chart with ArgoCD examples (updated 2026-12, cluster-opensearch and cluster-lasuite added): cluster-* charts, chaos and chaos-* (7), and operator, project, sxapi, unifai.
 Variants such as `values-app-cluster-quay-sec.yaml` come on top. In `application.list[].source` the template reads `repo` / `rev`
 (aliases `repoURL` / `targetRevision`, default repository `https://gitlab.com/startx1/helm.git` on `master`): set the revision explicitly (`stable`).
 
