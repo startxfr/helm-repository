@@ -2,7 +2,7 @@
 
 [![Artifacthub](https://img.shields.io/badge/ArtifactHub-STARTX_cluster--lasuite-8A2BE2.svg)](https://artifacthub.io/packages/search?ts_query_web=cluster+lasuite+startx)
 
-This helm chart is used to install the operator of [La Suite numerique](https://lasuite.numerique.gouv.fr) (lsn-operator v0.7.0: Docs, Drive and Messages) at the cluster level
+This helm chart is used to install the operator of [La Suite numerique](https://lasuite.numerique.gouv.fr) (lsn-operator v0.8.0: Docs, Drive and Messages, and an opt-in file scanner) at the cluster level
 and, optionally, to declare its `SuitePlatform` and its `Suite`.
 
 This chart is part of the [cluster-xxx startx helm chart series](https://helm-repository.readthedocs.io#cluster-helm-charts) that doesn't necessarily deploy pods but rather represent a cluster configuration state orchestrated by gitops tools like ArgoCD.
@@ -15,7 +15,7 @@ This chart is part of the [cluster-xxx startx helm chart series](https://helm-re
 Read the [startx helm-repository homepage](https://helm-repository.readthedocs.io) for
 more information on how to use these resources.
 
-- OpenShift 4.22 (lsn-operator v0.7.0 is tested on 4.22).
+- OpenShift 4.22 (lsn-operator v0.7.0 was tested on 4.22).
 - The operator does not install its infrastructure. Before a `Suite` or a `SuitePlatform` is created: cert-manager (`cluster-certmanager`), CloudNativePG (`cluster-cloudnativedb`, `AllNamespaces`),
   the OpenSearch operator and its SCC (`cluster-opensearch`) and, for a managed Keycloak, the Red Hat build of Keycloak operator in the platform namespace (`cluster-rhbk`, `OperatorGroup` targeting that namespace).
 - The S3 Secret of a `Suite` (`credentialsSecretRef`, default name `lasuite-s3`) is created outside Git, in the namespace of the `Suite`. This chart only refers to its name.
@@ -32,9 +32,9 @@ more information on how to use these resources.
 | ----------------------- | ------------------------------------------------------------------------------------------------------------ | --------- |
 | `project.enabled`       | the `lasuite-operator` namespace (chart `project`)                                                           | -10       |
 | `catalogSource.enabled` | `CatalogSource` `lsn-operator` in `openshift-marketplace`, image pinned by digest                            | -7        |
-| `operator.enabled`      | `OperatorGroup` (all namespaces) and `Subscription` `lsn-operator` (channel `candidate-v0`, starting CSV `lsn-operator.v0.7.0`, `Automatic`) | -6, -5 |
+| `operator.enabled`      | `OperatorGroup` (all namespaces) and `Subscription` `lsn-operator` (channel `candidate-v0`, starting CSV `lsn-operator.v0.8.0`, `Automatic`) | -6, -5 |
 | `suitePlatform.enabled` | the cluster scoped `SuitePlatform` (`SkipDryRunOnMissingResource`, the CRD comes with the operator)         | 15        |
-| `suite.enabled`         | the `Suite` in `suite.namespace` (default: the namespace of the release), release `2027.1.0-alpha.5`         | 30        |
+| `suite.enabled`         | the `Suite` in `suite.namespace` (default: the namespace of the release), release `2027.1.0-alpha.8`         | 30        |
 
 Nothing is rendered by default: every switch is `false`. `installPlanApproval` is `Automatic`: a catalog that moves is followed.
 
@@ -105,7 +105,7 @@ Values files without a detailed section above (each one is a complete set of val
 | `catalogSource.namespace`  | `openshift-marketplace`                | namespace of the `CatalogSource`                             |
 | `catalogSource.displayName` | `La Suite numérique (STARTX)`         | name shown in the OperatorHub                                |
 | `catalogSource.publisher`  | `STARTX`                               | publisher shown in the OperatorHub                           |
-| `catalogSource.image`      | `quay.io/startx_lsn/lsn-operator-catalog@sha256:f0e279bc…` | catalog image, lsn-operator v0.7.0, pinned by digest |
+| `catalogSource.image`      | `quay.io/startx_lsn/lsn-operator-catalog@sha256:5ac893a0…` | catalog image, lsn-operator v0.8.0, pinned by digest |
 
 ### suitePlatform
 
@@ -128,11 +128,13 @@ Values files without a detailed section above (each one is a complete set of val
 | `suite.wave`       | `"30"`       | Argo CD sync wave                                                                   |
 | `suite.spec`       | see file     | `spec` of the `Suite`, validated by the CRD: platform, release, domain, identity, apps, object storage |
 
+`suite.spec.apps.fileScanner.enabled` turns on the file scanner (ClamAV) of a `Suite`. The field exists in the `Suite` CRD of lsn-operator since v0.7.0 (default `false`); the chart now sets it explicitly to `false` in `values.yaml` and `values-demo.yaml`. According to the lsn-operator v0.8.0 release notes the scanner is opt-in, requests about 3 GiB of memory per `Suite` and runs on `amd64` only. What v0.8.0 adds is that the operator creates `NetworkPolicy` objects for the suites: its ClusterServiceVersion asks for the `networking.k8s.io` `networkpolicies` rights, which v0.7.0 does not.
+
 ### project and operator
 
 Values of the [project chart](https://helm-repository.readthedocs.io/en/latest/charts/project) (`project.enabled` is `false`, namespace `lasuite-operator`) and of the
 [operator chart](https://helm-repository.readthedocs.io/en/latest/charts/operator) (`operator.enabled` is `false`): package `lsn-operator`, channel `candidate-v0`, source `lsn-operator`,
-`installPlanApproval: Automatic`, `csv: lsn-operator` with `subscription.version: v0.7.0` (starting CSV `lsn-operator.v0.7.0`), and an `OperatorGroup` with `target: all-ns`.
+`installPlanApproval: Automatic`, `csv: lsn-operator` with `subscription.version: v0.8.0` (starting CSV `lsn-operator.v0.8.0`), and an `OperatorGroup` with `target: all-ns`.
 
 ## Argo CD health checks
 
@@ -181,3 +183,4 @@ The Applications read the chart from the Helm repository: `targetRevision: 21.3.
 | Release  | Date       | Description                                                                                                  |
 | -------- | ---------- | ------------------------------------------------------------------------------------------------------------ |
 | 21.3.430 | 2026-12-10 | Initial chart creation: lsn-operator v0.7.0 from its CatalogSource, optional SuitePlatform and Suite, Argo CD health checks |
+| 21.3.439 | 2026-12-10 | lsn-operator v0.8.0, Suite release 2027.1.0-alpha.8, opt-in fileScanner disabled |

@@ -6,7 +6,7 @@ context: &context
   environment: infra
   component: argocd
   app: startx-argocd
-  version: "1.20.4"
+  version: "1.22.6"
 
 argocd:
   enabled: false
@@ -233,9 +233,9 @@ operator:
     hooked: false
     name: "openshift-gitops-operator"
     namespace: "openshift-operators"
-    version: "v1.20.4"
+    version: "v1.22.6"
     operator: 
-      channel: "gitops-1.20"
+      channel: "gitops-1.22"
       name: openshift-gitops-operator
       # csv: openshift-gitops-operator
       installPlanApproval: Manual

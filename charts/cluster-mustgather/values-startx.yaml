@@ -48,9 +48,11 @@ project:
         name: ops
         role: admin
     sa:
-      - id: mustgather-admin
+      # cluster-wide binding, needed to gather cluster resources (the ServiceAccount itself is in project.project.name)
+      - id: startx-mustgather-admin
         name: mustgather-admin
         role: cluster-admin
+        type: cluster
   serviceAccounts: 
     enabled: true
     list: 
