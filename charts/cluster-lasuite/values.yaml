@@ -13,10 +13,10 @@ context: &context
   # Application name (functional tenant, default use Chart name)
   app: default-lasuite
   # Version name of this application (default use Chart appVersion)
-  version: "v0.8.0"
+  version: "v0.8.1"
 
 # Catalog of the operator. lsn-operator is not in the Red Hat catalogs: its own file based catalog is added to OLM. The image is
-# pinned by digest (v0.8.0 of lsn-operator): the catalog never moves under the Subscription.
+# pinned by digest (v0.8.1 of lsn-operator): the catalog never moves under the Subscription.
 catalogSource:
   # Enable the creation of the CatalogSource
   enabled: false
@@ -30,8 +30,8 @@ catalogSource:
   displayName: "La Suite numérique (STARTX)"
   # Publisher shown in the OperatorHub
   publisher: STARTX
-  # Image of the catalog, pinned by digest (lsn-operator v0.8.0)
-  image: quay.io/startx_lsn/lsn-operator-catalog@sha256:5ac893a023de805f0239bfc2da90aba486a39c56f5245cebb30c20f7c0faf852
+  # Image of the catalog, pinned by digest (lsn-operator v0.8.1)
+  image: quay.io/startx_lsn/lsn-operator-catalog@sha256:b7c115bb478730a8809ed8039444a21684d5e0fbe62c26e0c7ec26a9f1069fb0
 
 # The platform of La Suite numerique: the namespace that holds the shared services of the suites (managed Keycloak, PostgreSQL,
 # Valkey, OpenSearch). Cluster scoped, one per platform. The operator and its CRDs must be installed first. Neutral placeholders
@@ -160,7 +160,7 @@ operator:
     hooked: false
     name: "lsn-operator"
     namespace: "lasuite-operator"
-    version: "v0.8.0"
+    version: "v0.8.1"
     operator:
       channel: candidate-v0
       name: lsn-operator

@@ -8,7 +8,7 @@ type: application
 # Version of this helm chart (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release guidelines)
 version: 21.3.439
 # Version of the La Suite numerique operator (lsn-operator) installed by this chart
-appVersion: "v0.8.0"
+appVersion: "v0.8.1"
 # Icon of this helm-chart
 icon: https://helm-repository.readthedocs.io/en/latest/img/cluster-lasuite.svg
 # Kube minimum version
@@ -77,5 +77,5 @@ annotations:
   # Artifacthub changes logs
   artifacthub.io/changes: |
     - kind: changed
-      description: "Update lsn-operator to v0.8.0 (catalog pinned by digest, Suite release 2027.1.0-alpha.8) and add the opt-in apps.fileScanner of the Suite (disabled)"
-  artifacthub.io/containsSecurityUpdates: "false"
+      description: "Update lsn-operator to v0.8.1 (catalog pinned by digest): golang.org/x/net v0.64.0 for GO-2026-7051 and GO-2026-7052, and the operator sets the SDK values of Drive when the Suite runs Messages. No API change"
+  artifacthub.io/containsSecurityUpdates: "true"
