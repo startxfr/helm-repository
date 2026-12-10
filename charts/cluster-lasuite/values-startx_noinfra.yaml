@@ -1,0 +1,23 @@
+# STARTX "noinfra" values for cluster-lasuite, used by the ArgoCD Applications under examples/argocd/
+# Same namespace layout as values-startx.yaml, but no switch is on: every Application sets the ones of its wave
+# (project, operator with its catalog, then suitePlatform and suite) in its own values, and sets every other one to false.
+
+context: &context
+  scope: startx
+  cluster: default
+  environment: infra
+  component: lasuite
+  app: default-lasuite
+  version: "v0.7.0"
+
+project:
+  enabled: false
+  context:
+    <<: *context
+  project:
+    enabled: true
+    hooked: false
+    type: namespace
+    name: "lasuite-operator"
+    display_name: "La Suite numérique operator"
+    description: La Suite numérique operator configured by STARTX

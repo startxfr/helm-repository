@@ -146,7 +146,7 @@ Deploy `cluster-opensearch` with one AppProject and three Applications, sharing 
 
 Every Application sets the other switches to `false` explicitly (an omitted switch causes a `SharedResourceWarning`).
 The `-project` Application has no finalizer: a namespace slow to terminate would deadlock its deletion. Delete in the order `-app`, `-operator`, `-project`.
-The `-operator` Application uses `ServerSideApply=true`: the `opensearchclusters` CRD is 310 KB, more than the 256 KB that client side apply can keep in its `last-applied-configuration` annotation. It also ignores the `caBundle` of the validation webhook, which cert-manager writes (`RespectIgnoreDifferences=true`).
+The `-operator` Application uses `ServerSideApply=true`: the `opensearchclusters` CRD is about 295 KiB (some 301,800 bytes as JSON), more than the 256 KiB (262,144 bytes) that client side apply can keep in its `last-applied-configuration` annotation. It also ignores the `caBundle` of the validation webhook, which cert-manager writes (`RespectIgnoreDifferences=true`).
 The AppProject allows the cluster scoped kinds of the chart only: Namespace, SecurityContextConstraints, ClusterRole, ClusterRoleBinding, CustomResourceDefinition and ValidatingWebhookConfiguration.
 Bind the SCC in the namespaces of your OpenSearch clusters with a fourth Application of this chart that sets only `serviceAccountBindings.enabled` and `serviceAccountBindings.namespaces`; each of these namespaces must be added to the `destinations` of the AppProject, which only allows `opensearch-operator`, `openshift-cluster-node-tuning-operator` and `openshift-gitops`.
 
@@ -163,3 +163,4 @@ The Applications read the chart from the Helm repository: `targetRevision: 21.3.
 | Release  | Date       | Description                                                                                                                   |
 | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | 21.3.428 | 2026-12-10 | Create chart cluster-opensearch: OpenSearch operator 3.0.14 for OpenShift, SCC, node tuning and per-namespace ServiceAccount bindings |
+| 21.3.430 | 2026-12-10 | Initial chart creation: opensearch-operator 3.0.14, SCC lsn-opensearch, Tuned vm.max_map_count, per-namespace ServiceAccount bindings |

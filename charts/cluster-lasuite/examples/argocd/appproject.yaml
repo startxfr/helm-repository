@@ -1,0 +1,26 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: cluster-lasuite
+  namespace: openshift-gitops
+spec:
+  description: Install the La Suite numerique operator and declare its platform and suites
+  sourceRepos:
+    - 'https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/*'
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: lasuite-operator
+    - server: https://kubernetes.default.svc
+      namespace: openshift-marketplace
+    - server: https://kubernetes.default.svc
+      namespace: lasuite-suite
+    - server: https://kubernetes.default.svc
+      namespace: openshift-gitops
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+    - group: lasuite.startx.fr
+      kind: SuitePlatform
+  namespaceResourceWhitelist:
+    - group: '*'
+      kind: '*'

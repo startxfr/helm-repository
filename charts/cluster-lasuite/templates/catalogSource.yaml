@@ -1,0 +1,27 @@
+{{- if .Values.catalogSource.enabled }}
+{{- $name := .Values.catalogSource.name | default "lsn-operator" -}}
+---
+kind: CatalogSource
+apiVersion: operators.coreos.com/v1alpha1
+metadata:
+  name: {{ $name | quote }}
+  namespace: {{ .Values.catalogSource.namespace | default "openshift-marketplace" | quote }}
+  labels:
+    {{- include "cluster-lasuite.labels" . | nindent 4 }}
+    app.kubernetes.io/name: "{{- $name -}}-catalogsource"
+  annotations:
+    {{- include "cluster-lasuite.annotations" . | nindent 4 }}
+    {{- if .Values.catalogSource.hooked }}
+    helm.sh/hook: pre-install,pre-upgrade
+    helm.sh/hook-weight: "-7"
+    helm.sh/hook-delete-policy: hook-failed
+    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook-delete-policy: HookFailed
+    {{- end }}
+    argocd.argoproj.io/sync-wave: "-7"
+spec:
+  sourceType: grpc
+  image: {{ required "catalogSource.image is required" .Values.catalogSource.image | quote }}
+  displayName: {{ .Values.catalogSource.displayName | default "La Suite numérique (STARTX)" | quote }}
+  publisher: {{ .Values.catalogSource.publisher | default "STARTX" | quote }}
+{{- end }}

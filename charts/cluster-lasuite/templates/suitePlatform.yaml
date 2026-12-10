@@ -1,0 +1,24 @@
+{{- if .Values.suitePlatform.enabled }}
+{{- $name := .Values.suitePlatform.name | default "platform" -}}
+---
+kind: SuitePlatform
+apiVersion: lasuite.startx.fr/v1alpha1
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "cluster-lasuite.labels" . | nindent 4 }}
+    app.kubernetes.io/name: "{{- $name -}}-suiteplatform"
+  annotations:
+    {{- include "cluster-lasuite.annotations" . | nindent 4 }}
+    {{- if .Values.suitePlatform.hooked }}
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "15"
+    helm.sh/hook-delete-policy: hook-failed
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: HookFailed
+    {{- end }}
+    argocd.argoproj.io/sync-wave: {{ .Values.suitePlatform.wave | default "15" | quote }}
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  {{- toYaml .Values.suitePlatform.spec | nindent 2 }}
+{{- end }}
