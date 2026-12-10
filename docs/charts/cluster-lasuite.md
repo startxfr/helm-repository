@@ -180,4 +180,4 @@ The Applications read the chart from the Helm repository: `targetRevision: 21.3.
 
 | Release  | Date       | Description                                                                                                  |
 | -------- | ---------- | ------------------------------------------------------------------------------------------------------------ |
-| 21.3.430 | 2026-12-10 | Create chart cluster-lasuite: lsn-operator v0.7.0 (CatalogSource and Subscription), optional SuitePlatform and Suite |
+| 21.3.430 | 2026-12-10 | Initial chart creation: lsn-operator v0.7.0 from its CatalogSource, optional SuitePlatform and Suite, Argo CD health checks |
