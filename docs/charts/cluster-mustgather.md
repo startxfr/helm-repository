@@ -116,3 +116,4 @@ The automated sync policy ensures ArgoCD reconciles each concern independently w
 | 21.3.416 | 2026-11-23 | stable update: chart fixes (project, cluster-mongo, cluster-oadp, cluster-pipeline, cluster-machine, example-catalog); cluster-dvo accepts the grafana keys next to its historical keys, which keep priority |
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.430 | 2026-12-10 | ArgoCD example ignores the real MustGather group, no placeholder credentials by default, deterministic report name, no audit field |
+| 21.3.439 | 2026-12-10 | Bind the report ServiceAccount to cluster-admin with a ClusterRoleBinding |
