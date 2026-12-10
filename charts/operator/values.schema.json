@@ -416,13 +416,11 @@
                             "properties": {
                                 "name": {
                                     "type": "string",
-                                    "enum": [
-                                        "redhat-operators",
-                                        "community-operators",
-                                        "certified-operators"
-                                    ],
+                                    "minLength": 1,
+                                    "maxLength": 253,
+                                    "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$",
                                     "title": "Source name",
-                                    "description": "Name of the operator source (default is 'redhat-operators').",
+                                    "description": "Name of the CatalogSource of the operator (default is 'redhat-operators'): one of the catalogs of OpenShift (redhat-operators, certified-operators, community-operators) or the name of a CatalogSource added by a chart (DNS-1123 name).",
                                     "default": "community-operators",
                                     "examples": [
                                         "redhat-operators",
