@@ -354,11 +354,16 @@ for f in sorted(glob.glob('charts/*/examples/argocd/*.yaml')):
             appproject(f, d)
         elif d['kind'] == 'Kustomization':
             res, comp = d.get('resources'), d.get('components')
-            if not ((isinstance(res, list) and res) or (isinstance(comp, list) and comp)):
+            for key, val in (('resources', res), ('components', comp)):
+                if val is not None and not (isinstance(val, list) and all(isinstance(x, str) for x in val)):
+                    fail(f, 'Kustomization %s must be a list of paths' % key)
+            res = res if isinstance(res, list) and all(isinstance(x, str) for x in res) else []
+            comp = comp if isinstance(comp, list) and all(isinstance(x, str) for x in comp) else []
+            if not (res or comp):
                 fail(f, 'Kustomization needs a resources or a components list')
-            for r in (res or []) + (comp or []):
-                # a remote base (URL, git@...) cannot be checked offline; a local entry is a file or a directory next to the Kustomization
-                if re.match(r'^([a-z][a-z0-9+.-]*://|git@|github\.com/)', str(r)):
+            for r in res + comp:
+                # a remote base (URL, go-getter git::https://..., git@...) cannot be checked offline; a local entry is a file or a directory next to the Kustomization
+                if re.match(r'^([a-z][a-z0-9+.-]*(://|::)|git@|github\.com/)', str(r)):
                     continue
                 if not os.path.exists(os.path.join(os.path.dirname(f), str(r))):
                     fail(f, 'Kustomization entry %s does not exist' % r)
