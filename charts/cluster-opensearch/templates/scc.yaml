@@ -1,0 +1,61 @@
+{{- if .Values.scc.enabled }}
+{{- $name := .Values.scc.name | default "lsn-opensearch" -}}
+{{- $uid := .Values.scc.uid | default 1000 | int -}}
+---
+kind: SecurityContextConstraints
+apiVersion: security.openshift.io/v1
+metadata:
+  name: {{ $name | quote }}
+  labels:
+    {{- include "cluster-opensearch.labels" . | nindent 4 }}
+    app.kubernetes.io/name: "{{- $name -}}-scc"
+  annotations:
+    {{- include "cluster-opensearch.annotations" . | nindent 4 }}
+    kubernetes.io/description: "OpenSearch official image: UID and fsGroup {{ $uid }}, no privilege, no host access"
+    {{- if .Values.scc.hooked }}
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "1"
+    helm.sh/hook-delete-policy: hook-failed
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: HookFailed
+    {{- end }}
+    argocd.argoproj.io/sync-wave: "1"
+allowPrivilegedContainer: false
+allowPrivilegeEscalation: false
+allowHostDirVolumePlugin: false
+allowHostIPC: false
+allowHostNetwork: false
+allowHostPID: false
+allowHostPorts: false
+readOnlyRootFilesystem: false
+requiredDropCapabilities:
+  - ALL
+defaultAddCapabilities: null
+allowedCapabilities: null
+runAsUser:
+  type: MustRunAs
+  uid: {{ $uid }}
+seLinuxContext:
+  type: MustRunAs
+fsGroup:
+  type: MustRunAs
+  ranges:
+    - min: {{ $uid }}
+      max: {{ $uid }}
+supplementalGroups:
+  type: MustRunAs
+  ranges:
+    - min: {{ $uid }}
+      max: {{ $uid }}
+seccompProfiles:
+  - runtime/default
+volumes:
+  - configMap
+  - secret
+  - emptyDir
+  - projected
+  - persistentVolumeClaim
+  - downwardAPI
+users: []
+groups: []
+{{- end }}
