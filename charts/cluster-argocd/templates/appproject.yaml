@@ -43,7 +43,15 @@ spec:
 {{- if .destinations }}
     {{- /* templated: true runs the destinations through tpl with {vars, Values} (application.vars) */}}
     {{- if .templated }}
-    {{- tpl (toYaml .destinations) (dict "vars" ($.Values.application.vars | default dict) "Values" $.Values) | nindent 4 }}
+    {{- /* each string of each destination is templated on its own, then dumped: a quote in a variable cannot break the YAML */}}
+    {{- $ctx := dict "vars" ($.Values.application.vars | default dict) "Values" $.Values }}
+    {{- $dests := list }}
+    {{- range .destinations }}
+    {{- $dest := dict }}
+    {{- range $k, $v := . }}{{- $_ := set $dest $k (ternary (tpl $v $ctx) $v (kindIs "string" $v)) }}{{- end }}
+    {{- $dests = append $dests $dest }}
+    {{- end }}
+    {{- toYaml $dests | nindent 4 }}
     {{- else }}
     {{- toYaml .destinations | nindent 4 }}
     {{- end }}

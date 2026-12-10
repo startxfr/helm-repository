@@ -187,7 +187,8 @@ The destination namespace of an Application (`spec.destination.namespace`) is `d
 
 In `application.list[].source`, the repository is read from `repo` (or its alias `repoURL`, default `https://gitlab.com/startx1/helm.git`)
 and the revision from `rev` (or its alias `targetRevision`, default `master`). The `values-app-*.yaml` files use these keys to pick the
-`stable` branch.
+`stable` branch. These keys read a git repository: to read a chart of a Helm repository instead (`source.chart`, with an exact
+chart version in `rev`), see [Application, tracking and health check options](#application-tracking-and-health-check-options).
 
 ## History
 
