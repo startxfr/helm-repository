@@ -1,0 +1,48 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cluster-opensearch-operator
+  namespace: openshift-gitops
+  annotations:
+    argocd.argoproj.io/sync-wave: "5"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  destination:
+    namespace: opensearch-operator
+    server: https://kubernetes.default.svc
+  project: cluster-opensearch
+  source:
+    chart: cluster-opensearch
+    helm:
+      valueFiles:
+        - values-startx_noinfra.yaml
+      values: |
+        project:
+          enabled: false
+        operator:
+          enabled: true
+        scc:
+          enabled: false
+        tuned:
+          enabled: false
+        serviceAccountBindings:
+          enabled: false
+    repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
+    # pin an exact version in production (ADR-0004)
+    targetRevision: 21.3.x
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=false
+      # the opensearchclusters CRD is 310 KB: client side apply cannot store it in the last-applied annotation (limit 256 KB)
+      - ServerSideApply=true
+      # cert-manager writes the CA of the webhook (annotation cert-manager.io/inject-ca-from): do not fight it
+      - RespectIgnoreDifferences=true
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle

@@ -21,8 +21,26 @@ metadata:
     {{- end }}
     argocd.argoproj.io/sync-wave: "20"
 spec: 
+{{- /* resourceTrackingMethod and resourceHealthChecks are added to the spec when they are set (the spec string, when given, replaces the default one) */}}
+{{- $extra := or .Values.argocd.resourceTrackingMethod .Values.argocd.resourceHealthChecks }}
+{{- /* the same key twice in the spec is a duplicate key: refuse it */}}
+{{- if and .Values.argocd.resourceTrackingMethod (regexMatch "(?m)^resourceTrackingMethod:" $spec) }}
+{{- fail "argocd.resourceTrackingMethod is set and argocd.spec already holds resourceTrackingMethod: keep only one of them" }}
+{{- end }}
+{{- if and .Values.argocd.resourceHealthChecks (regexMatch "(?m)^resourceHealthChecks:" $spec) }}
+{{- fail "argocd.resourceHealthChecks is set and argocd.spec already holds resourceHealthChecks: keep only one of them" }}
+{{- end }}
 {{- if ne "" $spec }}
+  {{- if not (and $extra (eq (trim $spec) "{}")) }}
   {{- $spec | nindent 2 }}
+  {{- end }}
+  {{- with .Values.argocd.resourceTrackingMethod }}
+  resourceTrackingMethod: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.argocd.resourceHealthChecks }}
+  resourceHealthChecks:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
 {{- else }}
   # server:
   #   autoscale:

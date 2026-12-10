@@ -1,0 +1,23 @@
+# STARTX "noinfra" values for cluster-opensearch, used by the ArgoCD Applications under examples/argocd/
+# Same namespace layout as values-startx.yaml, but no switch is on: every Application sets the ones of its wave
+# (project, operator, then scc and tuned) in its own values, and sets every other one to false.
+
+context: &context
+  scope: startx
+  cluster: default
+  environment: infra
+  component: opensearch
+  app: default-opensearch
+  version: "3.0.14"
+
+project:
+  enabled: false
+  context:
+    <<: *context
+  project:
+    enabled: true
+    hooked: false
+    type: namespace
+    name: "opensearch-operator"
+    display_name: "OpenSearch operator"
+    description: OpenSearch operator configured by STARTX

@@ -58,6 +58,12 @@ argocd:
         enabled: false
     repo:
       mountsatoken: true
+  # spec.resourceTrackingMethod of the ArgoCD resource (empty = operator default, label). Use annotation when Applications
+  # and the objects of an operator share labels. Do not repeat it in spec.
+  resourceTrackingMethod: ""
+  # spec.resourceHealthChecks of the ArgoCD resource: list of {group, kind, check} with check a Lua script. Argo CD has no
+  # built-in health check for an Application (app of apps) nor for the custom resources of most operators.
+  resourceHealthChecks: []
 
 # Configuration of secrets to accesss various private repository used in argocd applications
 # Read https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/ for more 
@@ -198,6 +204,9 @@ argocd_project:
 application:
   # enable deployment of application
   enabled: false
+  # Variables of the templated Applications and AppProjects: application.vars.<name> is {{ .vars.<name> }} in the
+  # destinationNamespace and helm strings of an Application, and in the destinations of an AppProject, that sets templated: true
+  vars: {}
   # List of application to deploy
   list: []
     #   # Name of the application to configure
@@ -220,6 +229,11 @@ application:
     #     rev: "stable"
     #     # path to the application code (default is charts/example-html/)
     #     path: "charts/example-html/"
+    #     # Helm repository source instead of a git path: the name of the chart. Then repo is the URL of the repository index
+    #     # (default is the stable index of the STARTX repository), rev the exact chart version (required) and path is not rendered
+    #     chart: "cluster-lasuite"
+    #   # Run destinationNamespace and helm through tpl with {vars: application.vars, Values} (default: false, strings as they are)
+    #   templated: false
     #   # Configuration of the helm chart
     #   helm: | 
     #     valueFiles:

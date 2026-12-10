@@ -1,0 +1,22 @@
+
+OpenSearch operator and cluster prerequisites, at the cluster level, with the following characteristics :
+NOTE: there is no OLM package for the OpenSearch operator, it is installed by its own Helm chart (dependency "operator").
+The OpenSearch cluster itself is not created by this chart.
+
+-- Context -------------------------
+        scope : {{ include "startx.appScope" . }}
+      cluster : {{ include "startx.appCluster" . }}
+  environment : {{ include "startx.appEnvironment" . }}
+    component : {{ include "startx.appComponent" . }}
+          app : {{ include "startx.appName" . }}
+      version : {{ include "startx.appVersion" . }}
+
+{{- if .Values.project }}{{- if .Values.project.enabled }}
+{{ include "project.notes" .Values.project }}
+{{- end }}{{- end }}
+
+{{ include "cluster-opensearch.notes" .Values }}
+{{- if .Values.serviceAccountBindings.enabled }}
+
+Set general.serviceAccount: {{ .Values.serviceAccountBindings.serviceAccount }} in the OpenSearchCluster of each namespace above.
+{{- end }}

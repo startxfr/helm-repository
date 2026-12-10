@@ -168,6 +168,7 @@ charts() {
 # Application must have a spec.source.repoURL, a spec.destination.namespace and a revision that is not the implicit
 # default (master) unless the values file asks for it; every charts/*/examples/argocd/*.yaml must parse and an
 # Application that reads a Helm chart must use the range 21.3.x (pin an exact version in production, ADR-0004)
+# and be well formed (Application: spec, project, destination, source; AppProject: sourceRepos, destinations; Kustomization: existing resources)
 check_argocd() {
     local tmp f name rc=0 app repo rev dest n explicit
     tmp=$(mktemp -d)
@@ -227,6 +228,148 @@ for f in sorted(glob.glob('charts/cluster-argocd/values-app-*.yaml')):
 sys.exit(bad)
 PY
     [[ -s "$tmp/valuefiles.log" ]] && cat "$tmp/valuefiles.log"
+    # every ArgoCD example must be a well formed Application, AppProject or Kustomization: the keys the Argo CD CRDs require and nothing
+    # misplaced (a lost line break once glued a finalizer to the spec: the Application had no spec and the examples still parsed)
+    python3 - >"$tmp/structure.log" <<'PY' || rc=1
+import glob, os, re, sys
+import yaml
+bad = 0
+def fail(origin, msg):
+    global bad
+    print('FAIL %s: %s' % (origin, msg)); bad = 1
+def has(d, *keys):
+    return isinstance(d, dict) and all(d.get(k) not in (None, '', [], {}) for k in keys)
+def target(origin, what, d):
+    if not isinstance(d, dict):
+        fail(origin, '%s must be a mapping' % what); return
+    if not (d.get('server') or d.get('name')):
+        fail(origin, '%s needs a server or a name' % what)
+    if not d.get('namespace'):
+        fail(origin, '%s needs a namespace' % what)
+    for k in d:
+        if k not in ('server', 'name', 'namespace'):
+            fail(origin, 'unknown key %s in %s' % (k, what))
+def source(origin, s):
+    if not isinstance(s, dict):
+        fail(origin, 'a source must be a mapping'); return
+    for k in ('repoURL', 'targetRevision'):
+        if not s.get(k):
+            fail(origin, 'source.%s is missing' % k)
+    if not (s.get('chart') or s.get('path') or s.get('ref')):
+        fail(origin, 'source needs a chart (Helm repository), a path (git) or a ref (multi-source values)')
+    for k in s:
+        if k not in ('repoURL', 'targetRevision', 'chart', 'path', 'helm', 'kustomize', 'directory', 'plugin', 'ref', 'name'):
+            fail(origin, 'unknown key %s in source' % k)
+    h = s.get('helm')
+    if h is not None and not isinstance(h, dict):
+        fail(origin, 'source.helm must be a mapping'); return
+    if isinstance(h, dict):
+        vf = h.get('valueFiles')
+        if vf is not None and not (isinstance(vf, list) and all(isinstance(x, str) for x in vf)):
+            fail(origin, 'helm.valueFiles must be a list of file names')
+        if isinstance(h.get('values'), str):
+            try:
+                if not isinstance(yaml.safe_load(h['values']) or {}, dict):
+                    fail(origin, 'helm.values must hold a mapping')
+            except yaml.YAMLError as e:
+                fail(origin, 'helm.values does not parse: %s' % str(e).splitlines()[0])
+def application(origin, d):
+    m, spec = d['metadata'], d.get('spec')
+    if not m.get('namespace'):
+        fail(origin, 'metadata.namespace is missing')
+    for k in m:
+        if k not in ('name', 'generateName', 'namespace', 'labels', 'annotations', 'finalizers'):
+            fail(origin, 'unknown key %s in metadata' % k)
+    fin = m.get('finalizers')
+    if fin is not None and not (isinstance(fin, list) and all(isinstance(x, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', x) for x in fin)):
+        fail(origin, 'metadata.finalizers must be a list of finalizer names (got %r)' % (fin,))
+    if not isinstance(spec, dict):
+        fail(origin, 'spec is missing'); return
+    for k in spec:
+        if k not in ('project', 'source', 'sources', 'destination', 'syncPolicy', 'ignoreDifferences', 'info', 'revisionHistoryLimit'):
+            fail(origin, 'unknown key %s in spec' % k)
+    if not has(spec, 'project'):
+        fail(origin, 'spec.project is missing')
+    if 'destination' not in spec:
+        fail(origin, 'spec.destination is missing')
+    else:
+        target(origin, 'spec.destination', spec['destination'])
+    if ('source' in spec) == ('sources' in spec):
+        fail(origin, 'spec needs exactly one of source and sources')
+    for s in ([spec['source']] if 'source' in spec else spec.get('sources') or []):
+        source(origin, s)
+    sp = spec.get('syncPolicy')
+    if sp is not None:
+        if not isinstance(sp, dict):
+            fail(origin, 'spec.syncPolicy must be a mapping')
+        else:
+            for k in sp:
+                if k not in ('automated', 'syncOptions', 'retry', 'managedNamespaceMetadata'):
+                    fail(origin, 'unknown key %s in spec.syncPolicy' % k)
+            so = sp.get('syncOptions')
+            if so is not None and not (isinstance(so, list) and all(isinstance(x, str) and '=' in x for x in so)):
+                fail(origin, 'spec.syncPolicy.syncOptions must be a list of Option=value strings')
+    ig = spec.get('ignoreDifferences')
+    if ig is not None and not (isinstance(ig, list) and all(isinstance(x, dict) and x.get('kind') for x in ig)):
+        fail(origin, 'spec.ignoreDifferences must be a list of mappings with a kind')
+def appproject(origin, d):
+    spec = d.get('spec')
+    if not d['metadata'].get('namespace'):
+        fail(origin, 'metadata.namespace is missing')
+    if not isinstance(spec, dict):
+        fail(origin, 'spec is missing'); return
+    if not (isinstance(spec.get('sourceRepos'), list) and spec['sourceRepos']):
+        fail(origin, 'spec.sourceRepos must be a non empty list')
+    dests = spec.get('destinations')
+    if not (isinstance(dests, list) and dests):
+        fail(origin, 'spec.destinations must be a non empty list')
+    for x in dests or []:
+        target(origin, 'a destination', x)
+    for k in ('clusterResourceWhitelist', 'namespaceResourceWhitelist'):
+        for x in spec.get(k) or []:
+            if not (isinstance(x, dict) and 'group' in x and x.get('kind')):
+                fail(origin, '%s entries need a group and a kind' % k)
+for f in sorted(glob.glob('charts/*/examples/argocd/*.yaml')):
+    raw = open(f, 'rb').read()
+    if not raw.endswith(b'\n'):
+        fail(f, 'the file must end with a line break')
+    try:
+        docs = [x for x in yaml.safe_load_all(raw) if x is not None]
+    except yaml.YAMLError as e:
+        fail(f, 'does not parse: %s' % str(e).splitlines()[0]); continue
+    if not docs:
+        fail(f, 'is empty')
+    for d in docs:
+        if not (isinstance(d, dict) and d.get('apiVersion') and d.get('kind')):
+            fail(f, 'every document needs an apiVersion and a kind'); continue
+        if d['kind'] in ('Application', 'AppProject') and not (has(d.get('metadata'), 'name') or (d['kind'] == 'Application' and has(d.get('metadata'), 'generateName'))):
+            fail(f, '%s needs metadata.name (or metadata.generateName for an Application)' % d['kind']); continue
+        if d['kind'] == 'Application':
+            if d['apiVersion'] != 'argoproj.io/v1alpha1':
+                fail(f, 'Application apiVersion must be argoproj.io/v1alpha1')
+            application(f, d)
+        elif d['kind'] == 'AppProject':
+            if d['apiVersion'] != 'argoproj.io/v1alpha1':
+                fail(f, 'AppProject apiVersion must be argoproj.io/v1alpha1')
+            appproject(f, d)
+        elif d['kind'] == 'Kustomization':
+            res, comp = d.get('resources'), d.get('components')
+            for key, val in (('resources', res), ('components', comp)):
+                if val is not None and not (isinstance(val, list) and all(isinstance(x, str) for x in val)):
+                    fail(f, 'Kustomization %s must be a list of paths' % key)
+            res = res if isinstance(res, list) and all(isinstance(x, str) for x in res) else []
+            comp = comp if isinstance(comp, list) and all(isinstance(x, str) for x in comp) else []
+            if not (res or comp):
+                fail(f, 'Kustomization needs a resources or a components list')
+            for r in res + comp:
+                # a remote base (URL, go-getter git::https://..., git@...) cannot be checked offline; a local entry is a file or a directory next to the Kustomization
+                if re.match(r'^([a-z][a-z0-9+.-]*(://|::)|git@|github\.com/)', str(r)):
+                    continue
+                if not os.path.exists(os.path.join(os.path.dirname(f), str(r))):
+                    fail(f, 'Kustomization entry %s does not exist' % r)
+sys.exit(bad)
+PY
+    [[ -s "$tmp/structure.log" ]] && cat "$tmp/structure.log"
     rm -rf "$tmp"
     [[ $rc -eq 0 ]] && log "ok   argocd: $(ls charts/cluster-argocd/values-app-*.yaml | wc -l) values-app files render, $(ls charts/*/examples/argocd/*.yaml | wc -l) examples are valid, every valueFiles exists"
     return $rc

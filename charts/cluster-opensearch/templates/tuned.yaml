@@ -1,0 +1,53 @@
+{{- if .Values.tuned.enabled }}
+{{- $name := .Values.tuned.name | default "lsn-opensearch" -}}
+{{- $label := .Values.tuned.nodeLabel | default "lsn.startx.fr/opensearch" -}}
+{{- $max := .Values.tuned.maxMapCount | default 262144 | int64 -}}
+{{- /* a Tuned resource is only read in the namespace of the Node Tuning Operator */ -}}
+---
+kind: Tuned
+apiVersion: tuned.openshift.io/v1
+metadata:
+  name: {{ $name | quote }}
+  namespace: "openshift-cluster-node-tuning-operator"
+  labels:
+    {{- include "cluster-opensearch.labels" . | nindent 4 }}
+    app.kubernetes.io/name: "{{- $name -}}-tuned"
+  annotations:
+    {{- include "cluster-opensearch.annotations" . | nindent 4 }}
+    {{- if .Values.tuned.hooked }}
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: hook-failed
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: HookFailed
+    {{- end }}
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  profile:
+    - name: {{ $name }}-control-plane
+      data: |
+        [main]
+        summary=OpenSearch on a control-plane node
+        include=openshift-control-plane
+        [sysctl]
+        vm.max_map_count={{ $max }}
+    - name: {{ $name }}-node
+      data: |
+        [main]
+        summary=OpenSearch on a worker node
+        include=openshift-node
+        [sysctl]
+        vm.max_map_count={{ $max }}
+  recommend:
+    # nested match = AND: the OpenSearch label AND the control-plane role
+    - profile: {{ $name }}-control-plane
+      priority: 15
+      match:
+        - label: {{ $label | quote }}
+          match:
+            - label: node-role.kubernetes.io/control-plane
+    - profile: {{ $name }}-node
+      priority: 16
+      match:
+        - label: {{ $label | quote }}
+{{- end }}
