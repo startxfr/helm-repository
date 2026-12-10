@@ -260,4 +260,4 @@ chart version in `rev`), see [Application, tracking and health check options](#a
 | 21.3.423 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.425 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.430 | 2026-12-10 | Helm repository sources, tracking and health check options, templated Applications, La Suite numerique root values |
-| 21.3.438 | 2026-12-10 | publish stable update for the full repository |
+| 21.3.438 | 2026-12-10 | Package the 21.3.430 content, 21.3.438 had been bumped in git without a package |
