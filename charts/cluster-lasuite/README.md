@@ -183,3 +183,4 @@ The Applications read the chart from the Helm repository: `targetRevision: 21.3.
 | Release  | Date       | Description                                                                                                  |
 | -------- | ---------- | ------------------------------------------------------------------------------------------------------------ |
 | 21.3.430 | 2026-12-10 | Initial chart creation: lsn-operator v0.7.0 from its CatalogSource, optional SuitePlatform and Suite, Argo CD health checks |
+| 21.3.439 | 2026-12-10 | lsn-operator v0.8.0, Suite release 2027.1.0-alpha.8, opt-in fileScanner disabled |
