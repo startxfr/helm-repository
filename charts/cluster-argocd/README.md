@@ -79,9 +79,43 @@ helm install cluster-argocd startx/cluster-argocd -f https://raw.githubuserconte
 - [values-aoa-infra-mgmt.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-aoa-infra-mgmt.yaml) : 29 applications
 - [values-aoa-infra-min.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-aoa-infra-min.yaml) : 7 applications
 
+### La Suite numerique values files
+
+`values-aoa-lasuite.yaml` is the root of La Suite numerique (an app of apps like `values-aoa-infra-*.yaml`, but flat and tested with exact chart versions): it deploys cert-manager,
+CloudNativePG, the OpenSearch operator with its SCC and node tuning, the La Suite numerique operator (catalog and subscription), the Red Hat build of Keycloak operator in the platform
+namespace, then the `SuitePlatform` and the `Suite`. `values-lasuite-gitops.yaml` is the file for the OpenShift GitOps of that cluster.
+
+- [values-aoa-lasuite.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-aoa-lasuite.yaml) : rendered alone it produces the AppProject `lasuite` and 15 Applications, all in `openshift-gitops`, and nothing else (every other switch of the chart is `false`: no ArgoCD resource, no repository credential, no namespace, nothing cluster scoped).
+  The parameters are `application.vars`: `domain`, `platformNamespace`, `suiteNamespace`, `platformName`, `s3SecretName`, `cnpgSource`, plus the optional `s3Endpoint`, `s3Region` and `bucketPrefix` (the defaults are neutral placeholders).
+  The Applications are templated (`templated: true`): `application.vars` reaches their destination namespace and their values. Each chart is a Helm repository source (`source.chart`) at an exact version.
+- [values-lasuite-gitops.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-lasuite-gitops.yaml) : OpenShift GitOps v1.22.6 (channel `gitops-1.22`, `Automatic`, all namespaces `OperatorGroup` in `openshift-gitops-operator`) in a first pass (`operator.enabled=true`), then the ArgoCD resource `openshift-gitops` in a second pass (`argocd.enabled=true`) with annotation tracking and the health checks of `Application`, `Subscription`, `SuitePlatform` and `Suite`. It must be applied before the first Application of the root exists: without the `Application` health check a wave does not wait for the previous one.
+
+| Wave | Application                        | Chart                  | Namespace              | Switches set to `true`                                        |
+| ---- | ---------------------------------- | ---------------------- | ---------------------- | ------------------------------------------------------------- |
+| 1    | `lasuite-certmanager-project`      | `cluster-certmanager`  | `rhcertmanager-operator` | `project` (no finalizer)                                    |
+| 2    | `lasuite-certmanager-operator`     | `cluster-certmanager`  | `rhcertmanager-operator` | `operator`                                                  |
+| 3    | `lasuite-cloudnativedb-project`    | `cluster-cloudnativedb`| `default-cloudnativedb`  | `project` (no finalizer)                                    |
+| 4    | `lasuite-cloudnativedb-operator`   | `cluster-cloudnativedb`| `default-cloudnativedb`  | `operator` (all namespaces, source `cnpgSource`)            |
+| 5    | `lasuite-opensearch-project`       | `cluster-opensearch`   | `opensearch-operator`  | `project` (no finalizer)                                      |
+| 6    | `lasuite-opensearch-operator`      | `cluster-opensearch`   | `opensearch-operator`  | `operator` (server side apply: the `opensearchclusters` CRD is about 295 KiB, over the 256 KiB annotation limit of client side apply) |
+| 7    | `lasuite-opensearch-app`           | `cluster-opensearch`   | `opensearch-operator`  | `scc`, `tuned`                                                |
+| 8    | `lasuite-project`                  | `cluster-lasuite`      | `lasuite-operator`     | `project` (no finalizer)                                      |
+| 9    | `lasuite-operator`                 | `cluster-lasuite`      | `lasuite-operator`     | `catalogSource`, `operator`                                   |
+| 10   | `lasuite-rhbk-project`             | `cluster-rhbk`         | `platformNamespace`    | `project` (no finalizer, label `lasuite.startx.fr/platform`)  |
+| 11   | `lasuite-rhbk-operator`            | `cluster-rhbk`         | `platformNamespace`    | `operator` (the `OperatorGroup` targets the platform namespace) |
+| 12   | `lasuite-opensearch-bindings-app`  | `cluster-opensearch`   | `platformNamespace`    | `serviceAccountBindings` (ServiceAccount, Role, RoleBinding)  |
+| 15   | `lasuite-platform-app`             | `cluster-lasuite`      | `platformNamespace`    | `suitePlatform`                                               |
+| 20   | `lasuite-suite-project`            | `cluster-lasuite`      | `suiteNamespace`       | `project` (no finalizer)                                      |
+| 30   | `lasuite-suite-app`                | `cluster-lasuite`      | `suiteNamespace`       | `suite`                                                       |
+
+The S3 Secret named by `s3SecretName` is created outside Git, in `suiteNamespace`. The two namespaces may already exist (the `-project` Applications adopt them, carry `Prune=false` and have no finalizer, so deleting
+an Application never deletes a namespace). The `lasuite.startx.fr/platform` label of the platform namespace is set by the `lasuite-rhbk-project` Application with the value of `platformName`: the operator writes the same label, a different value makes the platform report a conflict.
+Deletion is the reverse order: `lasuite-suite-app`, `lasuite-platform-app`, then the operators.
+`values-app-cluster-opensearch.yaml` and `values-app-cluster-lasuite.yaml` are the usual generated files of the two charts (see below); they are not part of the root.
+
 ### Values files of the other charts
 
-`values-app-*.yaml` (80 files, one `values-app-<chart>.yaml` for each of the 79 charts with `examples/argocd/`, plus the variant `values-app-cluster-quaysec.yaml`) hold the `argocd_project` and `application` lists of that chart. They are generated by `.tools/generate-values-app.py` from `examples/argocd/` of the chart. Use one as a value file of `cluster-argocd` to deploy the chart, for example [values-app-cluster-quay.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-app-cluster-quay.yaml). `values-app-cluster-quaysec.yaml` is the `cluster-quay` one with `values-startx_noinfra-secvuln.yaml` (security scanning) instead of `values-startx_noinfra-quay.yaml`.
+`values-app-*.yaml` (84 files, one `values-app-<chart>.yaml` for each of the 83 charts with `examples/argocd/`, plus the variant `values-app-cluster-quaysec.yaml`) hold the `argocd_project` and `application` lists of that chart. They are generated by `.tools/generate-values-app.py` from `examples/argocd/` of the chart. Use one as a value file of `cluster-argocd` to deploy the chart, for example [values-app-cluster-quay.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-app-cluster-quay.yaml). `values-app-cluster-quaysec.yaml` is the `cluster-quay` one with `values-startx_noinfra-secvuln.yaml` (security scanning) instead of `values-startx_noinfra-quay.yaml`.
 
 ## AppProject options
 

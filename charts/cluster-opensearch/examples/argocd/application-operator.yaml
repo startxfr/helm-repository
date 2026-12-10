@@ -37,7 +37,7 @@ spec:
       selfHeal: true
     syncOptions:
       - CreateNamespace=false
-      # the opensearchclusters CRD is 310 KB: client side apply cannot store it in the last-applied annotation (limit 256 KB)
+      # the opensearchclusters CRD is about 295 KiB (some 301,800 bytes as JSON): client side apply cannot store it in the last-applied annotation (limit 256 KiB, 262,144 bytes)
       - ServerSideApply=true
       # cert-manager writes the CA of the webhook (annotation cert-manager.io/inject-ca-from): do not fight it
       - RespectIgnoreDifferences=true

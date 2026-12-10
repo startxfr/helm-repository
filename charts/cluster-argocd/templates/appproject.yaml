@@ -48,7 +48,9 @@ spec:
     {{- $dests := list }}
     {{- range .destinations }}
     {{- $dest := dict }}
-    {{- range $k, $v := . }}{{- $_ := set $dest $k (ternary (tpl $v $ctx) $v (kindIs "string" $v)) }}{{- end }}
+    {{- range $k, $v := . }}
+    {{- if kindIs "string" $v }}{{- $_ := set $dest $k (tpl $v $ctx) }}{{- else }}{{- $_ := set $dest $k $v }}{{- end }}
+    {{- end }}
     {{- $dests = append $dests $dest }}
     {{- end }}
     {{- toYaml $dests | nindent 4 }}
