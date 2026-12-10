@@ -69,7 +69,7 @@ cases = [
     (APP, 'Application Healthy', {'status': {'health': {'status': 'Healthy'}}}, 'Healthy'),
     (APP, 'Application Degraded', {'status': {'health': {'status': 'Degraded', 'message': 'x'}}}, 'Degraded'),
     (APP, 'Application without status', {}, 'Progressing'),
-    (SUB, 'Subscription installed', {'spec': {'installPlanApproval': 'Automatic'}, 'status': {'state': 'AtLatestKnown', 'installedCSV': 'lsn-operator.v0.7.0', 'conditions': [cond('CatalogSourcesUnhealthy', 'False')]}}, 'Healthy'),
+    (SUB, 'Subscription installed', {'spec': {'installPlanApproval': 'Automatic'}, 'status': {'state': 'AtLatestKnown', 'installedCSV': 'lsn-operator.v0.8.0', 'conditions': [cond('CatalogSourcesUnhealthy', 'False')]}}, 'Healthy'),
     (SUB, 'Subscription resolution failed', {'spec': {'installPlanApproval': 'Automatic'}, 'status': {'state': 'UpgradePending', 'conditions': [cond('ResolutionFailed', 'True')]}}, 'Degraded'),
     (SUB, 'Subscription without status', {'spec': {}}, 'Progressing'),
 ]

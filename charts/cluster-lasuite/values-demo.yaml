@@ -21,7 +21,7 @@ suite:
   spec:
     platformRef:
       name: demo
-    version: "2027.1.0-alpha.5"
+    version: "2027.1.0-alpha.8"
     domain: example.com
     deletionPolicy: Delete
     identity:
@@ -54,6 +54,9 @@ suite:
               default: {concurrency: 2}
               imports: {concurrency: 1}
               reindex: {concurrency: 1}
+      # File scanner: opt-in (about 3 GiB of memory per Suite, amd64 only, according to the lsn-operator v0.8.0 release notes), disabled in the demo
+      fileScanner:
+        enabled: false
     components:
       - kind: objectStorage
         managed: false
