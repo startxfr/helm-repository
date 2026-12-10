@@ -163,3 +163,4 @@ The Applications read the chart from the Helm repository: `targetRevision: 21.3.
 | Release  | Date       | Description                                                                                                                   |
 | -------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | 21.3.428 | 2026-12-10 | Create chart cluster-opensearch: OpenSearch operator 3.0.14 for OpenShift, SCC, node tuning and per-namespace ServiceAccount bindings |
+| 21.3.430 | 2026-12-10 | Initial chart creation: opensearch-operator 3.0.14, SCC lsn-opensearch, Tuned vm.max_map_count, per-namespace ServiceAccount bindings |
