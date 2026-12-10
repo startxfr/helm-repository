@@ -45,8 +45,8 @@ Complete deployment of a project with the following characteristics :
   - 1 **Quotas:** defined for this project
   - 3 **RBAC:** allowing **mygroup_example** to **edit** resources
 - 1 **operator:** named **openshift-gitops-operator** configured with
-  - The **gitops-1.19** channel
-  - The **1.19.1** version
+  - The **gitops-1.22** channel
+  - The **1.22.6** version
   - Deployed under the **openshift-operators** project
 - 1 **argocd:** named **openshift-gitops**
 - 1 **argocd_export:** every days
@@ -88,7 +88,7 @@ namespace, then the `SuitePlatform` and the `Suite`. `values-lasuite-gitops.yaml
 - [values-aoa-lasuite.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-aoa-lasuite.yaml) : rendered alone it produces the AppProject `lasuite` and 15 Applications, all in `openshift-gitops`, and nothing else (every other switch of the chart is `false`: no ArgoCD resource, no repository credential, no namespace, nothing cluster scoped).
   The parameters are `application.vars`: `domain`, `platformNamespace`, `suiteNamespace`, `platformName`, `s3SecretName`, `cnpgSource`, plus the optional `s3Endpoint`, `s3Region` and `bucketPrefix` (the defaults are neutral placeholders).
   The Applications are templated (`templated: true`): `application.vars` reaches their destination namespace and their values. Each chart is a Helm repository source (`source.chart`) at an exact version.
-- [values-lasuite-gitops.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-lasuite-gitops.yaml) : OpenShift GitOps v1.22.6 (channel `gitops-1.22`, `Automatic`, all namespaces `OperatorGroup` in `openshift-gitops-operator`) in a first pass (`operator.enabled=true`), then the ArgoCD resource `openshift-gitops` in a second pass (`argocd.enabled=true`) with annotation tracking and the health checks of `Application`, `Subscription`, `SuitePlatform` and `Suite`. It must be applied before the first Application of the root exists: without the `Application` health check a wave does not wait for the previous one.
+- [values-lasuite-gitops.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-lasuite-gitops.yaml) : OpenShift GitOps v1.22.6 (channel `gitops-1.22`, `Automatic`, all namespaces `OperatorGroup` in `openshift-gitops-operator`) in a first pass (`operator.enabled=true`), then the same operator objects plus the ArgoCD resource `openshift-gitops` in a second pass (`operator.enabled=true` **and** `argocd.enabled=true`: the switch of the first pass stays on, turning it off would delete the `OperatorGroup` and the `Subscription`), with annotation tracking and the health checks of `Application`, `Subscription`, `SuitePlatform` and `Suite`. Use this file for both passes, never the chart defaults alone (they render the `Subscription` in `openshift-operators` and the `ConsolePlugin`, not the `OperatorGroup` in `openshift-gitops-operator`). The operator creates the ArgoCD resource `openshift-gitops/openshift-gitops` itself, without Helm ownership: before the second pass adopt it with the release name and namespace of the first pass (`oc label argocd.argoproj.io/openshift-gitops -n openshift-gitops app.kubernetes.io/managed-by=Helm --overwrite`, then `oc annotate argocd.argoproj.io/openshift-gitops -n openshift-gitops meta.helm.sh/release-name=<release> meta.helm.sh/release-namespace=<release namespace> --overwrite`). It must be applied before the first Application of the root exists: without the `Application` health check a wave does not wait for the previous one.
 
 | Wave | Application                        | Chart                  | Namespace              | Switches set to `true`                                        |
 | ---- | ---------------------------------- | ---------------------- | ---------------------- | ------------------------------------------------------------- |
@@ -261,3 +261,4 @@ chart version in `rev`), see [Application, tracking and health check options](#a
 | 21.3.425 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.430 | 2026-12-10 | Helm repository sources, tracking and health check options, templated Applications, La Suite numerique root values |
 | 21.3.438 | 2026-12-10 | Package the 21.3.430 content, 21.3.438 had been bumped in git without a package |
+| 21.3.439 | 2026-12-10 | OpenShift GitOps defaults move to gitops-1.22 / v1.22.6, two passes of values-lasuite-gitops.yaml documented |

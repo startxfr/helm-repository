@@ -13,10 +13,10 @@ context: &context
   # Application name (functional tenant, default use Chart name)
   app: default-lasuite
   # Version name of this application (default use Chart appVersion)
-  version: "v0.7.0"
+  version: "v0.8.0"
 
 # Catalog of the operator. lsn-operator is not in the Red Hat catalogs: its own file based catalog is added to OLM. The image is
-# pinned by digest (v0.7.0 of lsn-operator): the catalog never moves under the Subscription.
+# pinned by digest (v0.8.0 of lsn-operator): the catalog never moves under the Subscription.
 catalogSource:
   # Enable the creation of the CatalogSource
   enabled: false
@@ -30,8 +30,8 @@ catalogSource:
   displayName: "La Suite numérique (STARTX)"
   # Publisher shown in the OperatorHub
   publisher: STARTX
-  # Image of the catalog, pinned by digest (lsn-operator v0.7.0)
-  image: quay.io/startx_lsn/lsn-operator-catalog@sha256:f0e279bc6d1734780f4af99b4c603b0cecdff4becfba129dfbbede23f91ba630
+  # Image of the catalog, pinned by digest (lsn-operator v0.8.0)
+  image: quay.io/startx_lsn/lsn-operator-catalog@sha256:5ac893a023de805f0239bfc2da90aba486a39c56f5245cebb30c20f7c0faf852
 
 # The platform of La Suite numerique: the namespace that holds the shared services of the suites (managed Keycloak, PostgreSQL,
 # Valkey, OpenSearch). Cluster scoped, one per platform. The operator and its CRDs must be installed first. Neutral placeholders
@@ -100,7 +100,7 @@ suite:
     platformRef:
       name: platform
     # Release of the suite (the charts and the images of the apps)
-    version: "2027.1.0-alpha.5"
+    version: "2027.1.0-alpha.8"
     # Domain of the host names of the apps
     domain: example.com
     # What happens to the realm of the suite when the Suite is deleted
@@ -118,6 +118,9 @@ suite:
       messages:
         enabled: true
         hostname: messages.example.com
+      # File scanner (ClamAV): opt-in; according to the lsn-operator v0.8.0 release notes it requests about 3 GiB of memory per Suite and runs on amd64 only
+      fileScanner:
+        enabled: false
     components:
       - kind: objectStorage
         managed: false
@@ -157,7 +160,7 @@ operator:
     hooked: false
     name: "lsn-operator"
     namespace: "lasuite-operator"
-    version: "v0.7.0"
+    version: "v0.8.0"
     operator:
       channel: candidate-v0
       name: lsn-operator
