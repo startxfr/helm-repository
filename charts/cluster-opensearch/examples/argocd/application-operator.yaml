@@ -37,3 +37,12 @@ spec:
       selfHeal: true
     syncOptions:
       - CreateNamespace=false
+      # the opensearchclusters CRD is 310 KB: client side apply cannot store it in the last-applied annotation (limit 256 KB)
+      - ServerSideApply=true
+      # cert-manager writes the CA of the webhook (annotation cert-manager.io/inject-ca-from): do not fight it
+      - RespectIgnoreDifferences=true
+  ignoreDifferences:
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+      jqPathExpressions:
+        - .webhooks[].clientConfig.caBundle
