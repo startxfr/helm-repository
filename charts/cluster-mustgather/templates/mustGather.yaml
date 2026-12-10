@@ -3,11 +3,14 @@
 {{- with .Values.report }}
 {{- $namespace := .namespace | default $ns -}}
 {{- $name := .caseID | default "00000001" -}}
+{{- /* a name that never changes between two renders: a random name made ArgoCD create a new report at every sync */ -}}
+{{- $reportName := printf "startx-mustgather-%s" $name -}}
+{{- if .suffix }}{{- $reportName = printf "%s-%s" $reportName (toString .suffix) }}{{- end -}}
 ---
 kind: MustGather
 apiVersion: redhatcop.redhat.io/v1alpha1
 metadata:
-  name: "startx-mustgather-{{ $name }}-{{ lower (randAlphaNum 5 | nospace) }}"
+  name: {{ $reportName | quote }}
   namespace: "{{- $namespace -}}"
   labels:
     {{- include "cluster-mustgather.labels" $ | nindent 4 }}
@@ -20,7 +23,6 @@ spec:
     name: "{{ .rhnCreds | default "rhsupport-creds" }}"
   serviceAccountRef:
     name: "{{ .serviceAccount | default "mustgather-admin" }}"
-  audit: {{ .audit | default false }}
   {{- if hasKey . "proxyConfig" }}
   proxyConfig:
     {{- .proxyConfig | nindent 4 }}

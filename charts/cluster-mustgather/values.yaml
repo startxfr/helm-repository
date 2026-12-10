@@ -17,11 +17,13 @@ context:  &context
 
 # configuration of the redhat credentials for case association
 redhatCreds:
-  # Enable the creation of the redhat credentials
-  enabled: true
-  # Prefix of the mustgather report
-  name: "my-rhsupport-creds"
-  # Namespace used for the mustgather instances (default is startx-mustgather)
+  # Enable the creation of the Secret that holds the redhat credentials (off by default: do not keep a password in a
+  # values file under Git, create the Secret yourself with the keys username and password, or give the real values here
+  # from a values file that stays out of Git)
+  enabled: false
+  # Name of the Secret (the report finds it with report.rhnCreds)
+  name: "rhsupport-creds"
+  # Namespace of the Secret: it must be the namespace of the report (report.namespace), the operator reads the Secret there
   namespace: "default-mustgather"
   # Username of the redhat account
   username: myredhatusername
@@ -32,22 +34,24 @@ redhatCreds:
 report:
   # Enable the creation of a mustgather report
   enabled: false
-  # The case ID (used as part of the name)
+  # The case ID (the name of the report is startx-mustgather-<caseID>)
   caseID: "00000009"
-  # Namespace used for the mustgather instances (default is startx-mustgather)
+  # Optional suffix of the name (startx-mustgather-<caseID>-<suffix>): the name is the same at every render, so ArgoCD
+  # does not create a new report at each sync; change the suffix to run the gathering again for the same case
+  # suffix: "run2"
+  # Namespace used for the mustgather instances (default is default-mustgather)
   namespace: "default-mustgather"
-  # The redhat credentials for case association
-  rhnCreds: "startx-rhsupport-creds"
-  # The Service account used to run the mustgather pod
+  # Name of the Secret with the redhat credentials for case association (see redhatCreds), in the namespace above
+  rhnCreds: "rhsupport-creds"
+  # The Service account used to run the mustgather pod, in the namespace above (created by project.serviceAccounts)
   serviceAccount: "mustgather-admin"
-  # # Enable audit log in the mustgather (default is false)
-  # audit: true
+  # The operator 1.1.2 has no audit option (spec.audit is not in its CRD, the API server drops it): the chart no longer renders it
   # # Enable the proxy config (default is disabled)
   # proxyConfig: |-
   #   http_proxy: http://myproxy
   #   https_proxy: https://my_http_proxy
   #   no_proxy: master-api
-  # # Enable additionnals muustGatherImages (default is none)
+  # # Additional must-gather images (default is none)
   # mustGatherImages: |-
   #   - quay.io/kubevirt/must-gather:latest
   #   - quay.io/ocs-dev/ocs-must-gather
@@ -61,8 +65,8 @@ project:
     enabled: false
     hooked: false
     type: namespace
-    name: "openshift-mustgather-operator"
-    display_name: "Startx MustGather Operator"
+    name: "default-mustgather"
+    display_name: "Startx MustGather"
     requester: startx
     description: Startx Must Gather area
   rbac: 

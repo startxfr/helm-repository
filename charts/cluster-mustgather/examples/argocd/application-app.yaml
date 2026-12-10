@@ -16,6 +16,9 @@ spec:
       valueFiles:
         - values-startx_noinfra.yaml
       values: |
+        # the ServiceAccount of the report (mustgather-admin) and its rights, in default-mustgather
+        project:
+          enabled: true
         report:
           enabled: true
     repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
@@ -25,7 +28,7 @@ spec:
     namespace: default-mustgather
     server: https://kubernetes.default.svc
   ignoreDifferences:
-    - group: managed.openshift.io
+    - group: redhatcop.redhat.io
       kind: MustGather
       jsonPointers:
         - /metadata/finalizers
