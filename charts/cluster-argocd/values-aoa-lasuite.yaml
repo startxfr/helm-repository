@@ -6,7 +6,7 @@
 # comes from values-lasuite-gitops.yaml, in place before the first Application of this file exists.
 #
 # Parameters, set with application.vars (a values object, an Argo CD parameter or an override file). The first six are the
-# short list; the three last ones are optional and only describe the object storage of the Suite:
+# short list; the four last ones are optional:
 #   domain             router domain under which the apps are published (auth.<domain>, docs.<domain>, drive.<domain>, messages.<domain>)
 #   platformNamespace  namespace of the platform (RHBK operator, Keycloak, PostgreSQL, Valkey, OpenSearch of the SuitePlatform)
 #   suiteNamespace     namespace of the Suite; it holds the S3 Secret
@@ -14,6 +14,9 @@
 #   s3SecretName       name of the Secret with the access key of the buckets, created outside Git in suiteNamespace
 #   cnpgSource         catalog of CloudNativePG: certified-operators (OpenShift), community-operators (OKD)
 #   s3Endpoint, s3Region, bucketPrefix   endpoint, region and bucket prefix of the object storage (buckets <prefix>-docs, -drive, -messages)
+#   argocdNamespace    namespace of the Argo CD instance that deploys this root (default openshift-gitops). The three namespaces
+#                      this root creates (opensearch-operator, platformNamespace, suiteNamespace) carry the label
+#                      argocd.argoproj.io/managed-by: <argocdNamespace>, so that the GitOps operator grants the instance its rights there
 # The values below are neutral placeholders.
 #
 # Waves (-project: no finalizer, the other Applications: finalizer; delete in the reverse order):
@@ -114,6 +117,7 @@ application:
     s3Endpoint: https://s3.example.com
     s3Region: us-east-1
     bucketPrefix: lasuite
+    argocdNamespace: openshift-gitops
   list:
     # cert-manager: the namespace of the operator (the webhook of the OpenSearch operator needs cert-manager)
     - name: 'lasuite-certmanager-project'
@@ -300,6 +304,8 @@ application:
         values: |
           project:
             enabled: true
+            project:
+              additionalLabels: 'argocd.argoproj.io/managed-by: {{ .vars.argocdNamespace }}'
           operator:
             enabled: false
           scc:
@@ -501,7 +507,9 @@ application:
               name: '{{ .vars.platformNamespace }}'
               display_name: La Suite numerique platform
               description: Platform namespace of La Suite numerique (managed by the SuitePlatform)
-              additionalLabels: 'lasuite.startx.fr/platform: {{ .vars.platformName }}'
+              additionalLabels: |
+                lasuite.startx.fr/platform: {{ .vars.platformName }}
+                argocd.argoproj.io/managed-by: {{ .vars.argocdNamespace }}
               additionalAnnotations: 'argocd.argoproj.io/sync-options: Prune=false'
           operator:
             enabled: false
@@ -690,6 +698,7 @@ application:
               name: '{{ .vars.suiteNamespace }}'
               display_name: La Suite numerique
               description: Namespace of the Suite (Docs, Drive and Messages)
+              additionalLabels: 'argocd.argoproj.io/managed-by: {{ .vars.argocdNamespace }}'
               additionalAnnotations: 'argocd.argoproj.io/sync-options: Prune=false'
           catalogSource:
             enabled: false

@@ -3,6 +3,8 @@
 # and of values-lasuite-gitops.yaml:
 #   - the root renders the AppProject lasuite and the Applications, all in openshift-gitops, and nothing else;
 #   - application.vars given as a values object (what lsn-socle does) reaches the destination namespaces and the values of the Applications;
+#   - the three namespaces the root creates (opensearch-operator, the platform and the Suite namespaces) carry the label
+#     argocd.argoproj.io/managed-by, with the value of application.vars.argocdNamespace, and the platform namespace keeps its platform label;
 #   - every Application is a Helm repository source at an exact version, the -project ones have no finalizer, the other ones have one,
 #     and the Application sets every switch of its chart explicitly (an omitted switch causes a SharedResourceWarning);
 #   - the health checks of values-lasuite-gitops.yaml are the ones of charts/cluster-lasuite/examples/argocd-health.yaml.
@@ -24,11 +26,12 @@ application:
     cnpgSource: community-operators
 E
 helm template lasuite "$ARGOCD" -f "$ARGOCD/values-aoa-lasuite.yaml" -f "$W/vars.yaml" > "$W/root.yaml" 2> "$W/err" || { echo "FAIL the root does not render: $(head -3 "$W/err")"; exit 1; }
-exec python3 -I - "$ROOT" "$W/root.yaml" "$ARGOCD/values-aoa-lasuite.yaml" <<'PY'
+helm template lasuite "$ARGOCD" -f "$ARGOCD/values-aoa-lasuite.yaml" -f "$W/vars.yaml" --set application.vars.argocdNamespace=my-gitops > "$W/root-gitops.yaml" 2> "$W/err" || { echo "FAIL the root does not render with argocdNamespace: $(head -3 "$W/err")"; exit 1; }
+exec python3 -I - "$ROOT" "$W/root.yaml" "$ARGOCD/values-aoa-lasuite.yaml" "$W/root-gitops.yaml" <<'PY'
 import os, re, sys
 import yaml
 
-root, rendered, aoa = sys.argv[1:4]
+root, rendered, aoa, rendered_gitops = sys.argv[1:5]
 PASS = FAIL = 0
 
 
@@ -71,6 +74,18 @@ if not missing_apps:
           and suite_values['components'][0]['external']['credentialsSecretRef']['name'] == 'prod-s3', 'the Suite values take domain, platformName and s3SecretName')
     cnpg = values_of('lasuite-cloudnativedb-operator')
     check(cnpg['operator']['subscription']['operator']['source']['name'] == 'community-operators', 'cnpgSource reaches the CloudNativePG subscription')
+    LABEL = 'argocd.argoproj.io/managed-by'
+
+    def namespace_labels(path, name):
+        apps_ = {d['metadata']['name']: d for d in yaml.safe_load_all(open(path)) if d and d['kind'] == 'Application'}
+        v = (yaml.safe_load(apps_[name]['spec']['source']['helm']['values']).get('project') or {}).get('project') or {}
+        raw = v.get('additionalLabels') or ''
+        return (yaml.safe_load(raw) if isinstance(raw, str) else raw) or {}
+
+    for path, gitops_ns in ((rendered, 'openshift-gitops'), (rendered_gitops, 'my-gitops')):
+        got = {n: namespace_labels(path, n).get(LABEL) for n in ('lasuite-opensearch-project', 'lasuite-rhbk-project', 'lasuite-suite-project')}
+        check(set(got.values()) == {gitops_ns}, 'the three namespaces carry %s: %s (%s)' % (LABEL, gitops_ns, ' '.join('%s=%s' % kv for kv in sorted(got.items()))))
+    check(namespace_labels(rendered, 'lasuite-rhbk-project').get('lasuite.startx.fr/platform') == 'prod', 'the platform namespace keeps its label lasuite.startx.fr/platform')
 check('{{' not in open(rendered).read(), 'no template left in the rendered root')
 
 # a typo in a variable renders an empty string without any error (auth. instead of auth.example.com): look for it twice
