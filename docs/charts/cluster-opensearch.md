@@ -91,6 +91,7 @@ Values files without a detailed section above (each one is a complete set of val
 | `scc.hooked`  | `false`          | activate the manager as a helm hook                                                              |
 | `scc.name`    | `lsn-opensearch` | name of the SCC. The operator that creates the OpenSearch clusters looks for this name: keep it |
 | `scc.uid`     | `1000`           | UID, fsGroup and supplemental group the OpenSearch image runs with                               |
+| `scc.userNamespaceLevel` | `AllowHostLevel` | host user namespaces policy (`AllowHostLevel` or `RequirePodLevel`); `""` leaves the field out on an OpenShift release without `userNamespaceLevel` |
 
 ### tuned
 
