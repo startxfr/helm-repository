@@ -262,3 +262,4 @@ chart version in `rev`), see [Application, tracking and health check options](#a
 | 21.3.439 | 2026-12-10 | OpenShift GitOps defaults move to gitops-1.22 / v1.22.6, two passes of values-lasuite-gitops.yaml documented |
 | 21.3.440 | 2026-12-11 | The La Suite numerique root installs cluster-lasuite 21.3.439 (lsn-operator v0.8.0), Artifact Hub changes updated |
 | 21.3.467 | 2026-12-11 | The La Suite numerique root installs cluster-lasuite 21.3.467 (lsn-operator v0.8.1) |
+| 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
