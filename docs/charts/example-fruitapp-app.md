@@ -106,7 +106,7 @@ spec:
     repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
     chart: example-fruitapp-app
     # pin an exact version in production (ADR-0004)
-    targetRevision: 21.3.418
+    targetRevision: 21.3.467
     helm:
       valueFiles:
         - values.yaml
@@ -148,3 +148,4 @@ spec:
 | 21.3.412 | 2026-11-22 | full repository release: internal pins on the previous published version (ADR-0006) |
 | 21.3.416 | 2026-11-23 | stable update: chart fixes (project, cluster-mongo, cluster-oadp, cluster-pipeline, cluster-machine, example-catalog); cluster-dvo accepts the grafana keys next to its historical keys, which keep priority |
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
+| 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |

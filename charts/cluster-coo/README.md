@@ -769,3 +769,4 @@ Rendering fails when no store is set or when no key source is provided.
 | 21.3.419 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.423 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.425 | 2026-12-01 | publish stable update for the full repository |
+| 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
