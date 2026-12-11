@@ -522,3 +522,4 @@ must exist in `default-bitwarden`, before `cluster-bitwarden-app` can sync. To t
 | 21.3.423 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.425 | 2026-12-01 | publish stable update for the full repository |
 | 21.3.428 | 2026-12-10 | webhook stores can be restricted to some namespaces: stores.conditions and list[].conditions (empty by default) |
+| 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |

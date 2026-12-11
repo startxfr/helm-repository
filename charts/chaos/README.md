@@ -324,3 +324,4 @@ Do not run the commands of step 2 on a cluster where `values-aoa-infra-*` still 
 | 21.3.416 | 2026-11-23 | stable update: chart fixes (project, cluster-mongo, cluster-oadp, cluster-pipeline, cluster-machine, example-catalog); cluster-dvo accepts the grafana keys next to its historical keys, which keep priority |
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.419 | 2026-11-23 | values-app-chaos.yaml documented: names kept, the 3 manual Applications stay manual; README sentence on targetRevision restored |
+| 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
