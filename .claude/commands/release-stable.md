@@ -22,7 +22,9 @@ No arguments. The version is inherited from the master branch state (already pro
 **Does NOT** bump chart versions (that was done by `/release-devel`).
 **Requires** `/release-master` to have been run first.
 
-> **Note (2026-11)**: set `.tools/repo-release` to the highest released version before this step: the tag is created from it and an existing tag cannot be reused.
+> **Check the version before tagging**: `.tools/repo-release` must name the highest released version, the version of the batch being promoted, and that version must not be tagged yet (check `git tag -l` and the remotes). If it is already tagged, release the charts again at a new, untagged version first: a tag is never reused.
+>
+> As configured on 2026-12-12 by the owner, GitHub enforces immutable release tags (rulesets on `refs/tags/*.*.*`): a tag is never deleted or moved, by anyone, the owner included, and only the admin role may create one; `master` and `stable` accept pushes from the admin only. A wrong or failed tag is never deleted or recreated: the fix is to release the charts again at a new version and tag that one.
 
 ## Owner confirmation (ADR-0012)
 
@@ -93,7 +95,7 @@ The propagation to the `stable-4.x` branches is retired (decision 2026-11-19): t
 
 **Step 7 - Create release tag**
 
-The tag is signed with the key of the release owner (ADR-0010). The owner types the passphrase or touches the token when gpg asks for it: a session never types, reads or stores it, and never uses another key. The expected signer is the key "Startx DevTeam <dev@startx.fr>", fingerprint `FAC998719FEFFB2E03E119EE0F36B25015D3A34D` (`RELEASE_TAG_SIGNKEY` in `.tools/config`; it also signs every package). Its public key is `docs/pgp_keys.asc`: anyone verifies a tag with `gpg --import docs/pgp_keys.asc` then `git tag -v <version>`, and the `Primary key fingerprint` line must be that fingerprint. Check it before the push. Never push a tag that does not verify, or that is signed by another key. An unsigned tag is only created by the repository release with `RELEASE_UNSIGNED_TAG=yes` set by the owner, and says UNSIGNED in its message.
+The tag is signed with the key of the release owner (ADR-0010). The owner types the passphrase or touches the token when gpg asks for it: a session never types, reads or stores it, and never uses another key. The expected signer is the key "Startx DevTeam <dev@startx.fr>", fingerprint `FAC998719FEFFB2E03E119EE0F36B25015D3A34D` (`RELEASE_TAG_SIGNKEY` in `.tools/config`; it also signs every package). Its public key is `docs/pgp_keys.asc`: anyone verifies a tag with `gpg --import docs/pgp_keys.asc` then `git tag -v <version>`, and the `Primary key fingerprint` line must be that fingerprint. Check it before the push. Never push a tag that does not verify, or that is signed by another key. As configured on 2026-12-12 by the owner, GitHub enforces immutable release tags (rulesets on `refs/tags/*.*.*`): a tag is never deleted or moved, by anyone, the owner included, and only the admin role may create one; `master` and `stable` accept pushes from the admin only. A wrong or failed tag is never deleted or recreated, locally or on a remote: the fix is to release the charts again at a new version and tag that one (check `.tools/repo-release` and `git tag -l` before tagging). A refusal from GitHub or GitLab on a push or a tag push means stop and report it to the owner, never work around it (no other path, no other ref name). An unsigned tag is only created by the repository release with `RELEASE_UNSIGNED_TAG=yes` set by the owner, and says UNSIGNED in its message.
 
 ```bash
 git tag -u FAC998719FEFFB2E03E119EE0F36B25015D3A34D "<version>" -m "[release/<version>] stable release"
