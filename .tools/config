@@ -24,6 +24,10 @@ HELM_REPO_BASEURL="https://${HELM_REPO_AWSBUCKET}.s3.${HELM_REPO_AWSDC}.amazonaw
 HELM_REPO_SUBDEFAULT="stable"
 HELM_REPO_SUBDEV="devel"
 
+# Named AWS profile used by EVERY AWS call of the tooling (cli-s3 and release-preflight.sh). Empty = the default credential chain.
+# It only selects a profile: the tooling never assumes a role or opens a session by itself (the release owner does, with MFA).
+HELM_REPO_AWSPROFILE=""
+
 # -- Package signing -----------------------------------------------------------
 SXHELM_SIGN="enabled"
 SXHELM_SIGN_KEY="dev@startx.fr"

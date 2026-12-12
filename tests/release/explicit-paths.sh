@@ -8,6 +8,7 @@
 # Usage: tests/release/explicit-paths.sh
 set -uo pipefail
 export LC_ALL=C
+export FIXTURE_S3=yes
 source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
 trap 'rm -rf "$W"' EXIT
 
@@ -17,7 +18,7 @@ run routerChartRelease demo auto 21.3.2 "first" > "$W/out1" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]]" "a clean chart releases (rc=$rc)"
 check "[[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md docs/charts/demo.md ' ]]" "the bump commit holds exactly Chart.yaml, README.md and the docs copy ($(files_of_head))"
 check "grep -q '^version: 21.3.2' '$W/repo/charts/demo/Chart.yaml'" "the chart is bumped to 21.3.2"
-check "[[ \$(calls '$W/aws.log') -ge 3 ]] && ! grep -v '^aws s3 \(ls\|cp\)' '$W/aws.log' | grep -q ." "the fake aws saw only s3 ls and s3 cp (uploads of the package and its provenance)"
+check "[[ \$(calls '$W/aws.log') -ge 3 ]] && ! grep -v '^aws s3 ls\|^aws s3api \(head-object\|put-object\)' '$W/aws.log' | grep -q . && grep -q 'put-object.*--if-none-match' '$W/aws.log' && ! grep -q 's3 cp' '$W/aws.log'" "the fake aws saw only s3 ls, head-object and put-object (the package and its provenance are created once, in stable and in 21)"
 check "grep -q '^helm package demo --sign' '$W/helm.log'" "the package was built by the fake helm, signed by it (no real signing)"
 
 # 2. an untracked file in the chart directory stops the release before anything is bumped
@@ -121,16 +122,16 @@ check "[[ $rc -ne 0 ]] && grep -q 'git push to origin failed' '$W/out10c' && gre
 mkrepo; reset_logs; G branch 21.3.1; G checkout -q 21.3.1; echo "legacy line" > "$W/repo/README.md"; G commit -q -am "legacy"; G checkout -q devel
 RELEASE_UNSIGNED_TAG=yes RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto > "$W/out10d" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'cannot merge stable into the branch 21.3.1' '$W/out10d' && [[ -z \"\$(G tag -l 21.3.2)\" ]] && [[ \$(calls '$W/push.log') -eq 0 ]] && ! G rev-parse -q --verify MERGE_HEAD >/dev/null && [[ \"\$(G branch --show-current)\" == devel ]]" "a legacy release branch that does not merge stops the release: no tag, no push, merge aborted, back on devel"
-mkrepo; reset_logs; echo "generated: new" > "$W/repo/docs/repos/stable/index.yaml"
+mkrepo; reset_logs; echo "generated: new" > "$W/repo/docs/repos/stable/index.yaml"; mkdir -p "$FAKE_SERVED/stable"; printf 'apiVersion: v1\nentries: {}\n' > "$FAKE_SERVED/stable/index.yaml"
 FAKE_GIT_PUSH_FAIL=yes run doHelmrepositoryRefresh stable stable "https://example.invalid" Publish 36 no > "$W/out10e" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'git push to origin failed' '$W/out10e'" "a refused push makes a devel publish fail"
-mkrepo; reset_logs
+mkrepo; reset_logs; mkdir -p "$FAKE_SERVED/stable"; printf 'apiVersion: v1\nentries: {}\n' > "$FAKE_SERVED/stable/index.yaml"
 run doHelmrepositoryRefresh stable stable "https://example.invalid" Publish 36 yes > "$W/out10f" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && [[ \$(calls '$W/push.log') -eq 2 ]] && [[ \"\$(G branch --show-current)\" == devel ]]" "a publish with accepted pushes still succeeds (rc=$rc, back on devel)"
 
 # 11. at the end, the fakes were the only things called
 check "[[ ! -s '$W/gpg.log' ]] && [[ -z \"\$(ls -A '$GNUPGHOME')\" ]]" "gpg was never called and the temporary GNUPGHOME is empty (nothing signed for real)"
-check "! grep -v '^aws s3 \(ls\|cp\|sync\)' '$W/aws.log' | grep -q ." "the fake aws saw no command other than s3 ls, cp or sync"
+check "! grep -v '^aws s3 ls\|^aws s3api \(head-object\|put-object\|list-objects-v2\)\|^aws s3 sync' '$W/aws.log' | grep -q . && ! grep -q -e '--delete' '$W/aws.log'" "the fake aws saw no command other than s3 ls, head-object, put-object, list-objects-v2 or sync, and no --delete"
 
 echo "summary: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

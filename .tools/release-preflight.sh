@@ -7,6 +7,9 @@ fail=0
 ok()   { echo "ok    $*"; }
 warn() { echo "warn  $*"; }
 bad()  { echo "FAIL  $*"; fail=1; }
+# HELM_REPO_AWSPROFILE (.tools/config) applies to every aws call of this script
+HELM_REPO_AWSPROFILE=$(bash -c 'source .tools/config >/dev/null 2>&1; echo "${HELM_REPO_AWSPROFILE:-}"')
+aws() { if [[ -n "$HELM_REPO_AWSPROFILE" ]]; then command aws --profile "$HELM_REPO_AWSPROFILE" "$@"; else command aws "$@"; fi; }
 
 [[ "$(git branch --show-current)" == "devel" ]] && ok "on branch devel" || bad "not on devel"
 [[ -z "$(git status --short)" ]] && ok "working tree clean" || bad "uncommitted changes: $(git status --short | wc -l) file(s)"

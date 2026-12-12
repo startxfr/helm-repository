@@ -583,8 +583,30 @@ function doHelmrepositoryGenerate {
     local subrepo=${2:-$HELM_REPO_SUBDEFAULT}
     local path="$HELM_REPO_LOCALSYNC/${subrepo}"
     local helmrepourl="${3:-$HELM_REPO_BASEURL}"
+    local served code
+    # The index users get now (ADR-0009, WP-0002): the new one must keep every version of it, with its digest and its urls. A 404 is only
+    # accepted for a repository that has no local index either (a new one); any other answer refuses the publish before anything is uploaded.
+    served=$(mktemp) || return 1
+    code=$(curl -sS --proto '=https' --tlsv1.2 --max-time 60 -o "$served" -w '%{http_code}' "${helmrepourl}/${subrepo}/index.yaml" 2>/dev/null) || code=000
+    if [[ "$code" == "404" && ! -e "${HELM_REPO_LOCALIDX}/${subrepo}/index.yaml" ]]; then
+        echo -e "\e[36mGenerate\e[0m ${helmrepourl}/${subrepo} serves no index yet: new repository"
+        rm -f "$served"
+        served=""
+    elif [[ "$code" != "200" ]]; then
+        echo -e "\e[31mGenerate\e[0m cannot read the served index ${helmrepourl}/${subrepo}/index.yaml (HTTP $code): nothing published" >&2
+        rm -f "$served"
+        return 1
+    fi
     echo -e "\e[36mGenerate\e[0m helm index for ${helmrepourl}/${subrepo} from ${path}"
     helm repo index --url "${helmrepourl}/${subrepo}" "${path}"
+    if [[ -n "$served" ]]; then
+        python3 -I "$PROJECT_LIBPATH/index-guard.py" "$served" "${path}/index.yaml" ${INDEX_ALLOW_REMOVE:+--allow-remove "$INDEX_ALLOW_REMOVE"} || {
+            echo -e "\e[31mGenerate\e[0m the new index of ${subrepo} would lose or change a served version: nothing published (this mirror may be incomplete: run sx-helm syncfroms3)" >&2
+            rm -f "$served"
+            return 1
+        }
+        rm -f "$served"
+    fi
     echo -e "\e[36mCopy\e[0m ${path}/index.yaml → ${HELM_REPO_LOCALIDX}/${subrepo}"
     cp "${path}/index.yaml" "${HELM_REPO_LOCALIDX}/${subrepo}/index.yaml"
     awsS3SyncUpload "${path}" "${subrepo}"
@@ -597,10 +619,12 @@ function doHelmrepositoryRefresh {
     local action="${4:-Publish}"
     local color="${5:-36}"
     local domerge="${6:-yes}"
-    doHelmrepositoryGenerate "${reponame}" "${subrepo}" "${helmrepourl}" "${action}" "${color}"
+    doHelmrepositoryGenerate "${reponame}" "${subrepo}" "${helmrepourl}" "${action}" "${color}" || return 1
     echo -e "\e[${color}m${action}\e[0m update index for \e[1m${reponame}\e[0m in \e[1m$HELM_REPO_LOCALIDX\e[0m"
     git add "$HELM_REPO_LOCALIDX" &>/dev/null
-    git commit -m "[docs] update repository ${reponame} index" "$HELM_REPO_LOCALIDX" &>/dev/null
+    git commit -m "[docs] update repository ${reponame} index${INDEX_ALLOW_REMOVE:+
+
+Versions removed on purpose (INDEX_ALLOW_REMOVE): ${INDEX_ALLOW_REMOVE}}" "$HELM_REPO_LOCALIDX" &>/dev/null
     if [[ "$domerge" == "no" ]]; then
         # devel pre-release: only push the work branch, master is left untouched
         echo -e "\e[${color}m${action}\e[0m push \e[1m$WORK_BRANCH\e[0m (no merge to $MASTER_BRANCH)"
@@ -979,10 +1003,11 @@ function routerChartDelete {
 
         if [[ "$remove_repository" == "yes" ]]; then
             rm -rf "${HELM_REPO_LOCALSYNC}"/*/"${chart_name}"-*.tg* &>/dev/null
-            awsS3SyncUploadDelete "${HELM_REPO_LOCALSYNC}" ""
+            # Only the packages of this chart are removed from the bucket, named and confirmed; the indexes may then drop exactly those versions
+            awsS3DeleteChart "$chart_name" || return 1
             if [[ "$publish_repository" == "yes" ]]; then
-                routerPublish
-                routerArchive
+                INDEX_ALLOW_REMOVE="$S3_DELETED_VERSIONS" routerPublish
+                INDEX_ALLOW_REMOVE="$S3_DELETED_VERSIONS" routerArchive
             fi
         fi
     else

@@ -6,7 +6,7 @@
 # The fake git refuses and logs every push. Usage: tests/release/signed-tags.sh
 set -uo pipefail
 export LC_ALL=C
-export FIXTURE_REAL_GPG=yes
+export FIXTURE_REAL_GPG=yes FIXTURE_S3=yes
 source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
 # never stop an agent that is not the temporary one: the keyring of the owner must stay untouched
 cleanup() { [[ "${GNUPGHOME:-}" == "$W"/* ]] && gpgconf --kill all >/dev/null 2>&1; rm -rf "$W"; }
@@ -76,7 +76,7 @@ check "grep -q '^RELEASE_TAG_SIGN=\"enabled\"' '$ROOT/.tools/config' && ! grep -
 
 # 6. nothing of the keyring of the owner was touched, and the agent is stopped
 check "[[ -d '$GNUPGHOME' && \"\$GNUPGHOME\" == '$W/gnupg' && \"\$HOME\" == '$W/home' ]] && [[ ! -s '$W/gpg.log' ]]" "the keyring is the temporary one (GNUPGHOME and HOME under $W)"
-check "[[ ! -s '$W/aws.log' ]] || ! grep -v '^aws s3 \(ls\|cp\|sync\)' '$W/aws.log' | grep -q ." "the fake aws saw no command other than s3 ls, cp or sync"
+check "[[ ! -s '$W/aws.log' ]] || ! grep -v '^aws s3 ls\|^aws s3api \(head-object\|put-object\|list-objects-v2\)\|^aws s3 sync' '$W/aws.log' | grep -q ." "the fake aws saw no command other than s3 ls, cp or sync"
 gpgconf --kill gpg-agent >/dev/null 2>&1; sleep 1
 check "! ls '$GNUPGHOME'/S.gpg-agent* >/dev/null 2>&1" "the temporary gpg agent was stopped (no agent socket left)"
 

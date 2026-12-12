@@ -33,7 +33,9 @@ fi
 cat > "$W/bin/helm" <<S
 #!/usr/bin/env bash
 echo "helm \$*" >> "$W/helm.log"
-if [[ "\$1 \$2" == "repo index" ]]; then echo "apiVersion: v1" > "\${@: -1}/index.yaml"; fi
+if [[ "\$1 \$2" == "repo index" ]]; then
+  if [[ -n "\${FAKE_HELM_INDEX:-}" ]]; then cp "\$FAKE_HELM_INDEX" "\${@: -1}/index.yaml"; else printf "apiVersion: v1\\nentries: {}\\n" > "\${@: -1}/index.yaml"; fi
+fi
 if [[ "\$1" == "package" ]]; then
   name=\$2; version=\$(sed -n 's/^version: *//p' "\$name/Chart.yaml" | tr -d '"')
   tar czf "\$name-\$version.tgz" "\$name"
@@ -46,12 +48,19 @@ cat > "$W/bin/git" <<S
 for a in "\$@"; do [[ "\$a" == "push" ]] && { echo "git \$*" >> "$W/push.log"; [[ -n "\${FAKE_GIT_PUSH_FAIL:-}" ]] && exit 1; exit 0; }; done
 exec "$REALGIT" "\$@"
 S
+if [[ "${FIXTURE_S3:-no}" == "yes" ]]; then
+  # a bucket that is a directory, for aws and curl (tests/release/fake-s3.py): the objects are kept, every aws call is logged
+  export FAKE_S3_DIR="$W/s3" FAKE_AWS_LOG="$W/aws.log" FAKE_SERVED="$W/served"
+  mkdir -p "$FAKE_S3_DIR/sx-helm-repository-prod" "$FAKE_SERVED"
+  printf '#!/usr/bin/env bash\nexec python3 -I "%s/tests/release/fake-s3.py" aws "$@"\n' "$ROOT" > "$W/bin/aws"
+  printf '#!/usr/bin/env bash\nexec python3 -I "%s/tests/release/fake-s3.py" curl "$@"\n' "$ROOT" > "$W/bin/curl"
+fi
 chmod +x "$W/bin/"*
 G() { "$REALGIT" -C "$W/repo" "$@"; }
 
 mkrepo() {
   rm -rf "$W/repo"; mkdir -p "$W/repo/.tools" "$W/repo/charts/demo/templates" "$W/repo/charts/other" "$W/repo/docs/charts" "$W/repo/docs/repos/stable" "$W/repo/.reposync/stable" "$W/repo/.reposync/21"
-  for f in cli cli-s3 config bump-pins.py history-prune.py; do cp "$ROOT/.tools/$f" "$W/repo/.tools/$f"; done
+  for f in cli cli-s3 config bump-pins.py history-prune.py index-guard.py; do cp "$ROOT/.tools/$f" "$W/repo/.tools/$f"; done
   echo 21.3.1 > "$W/repo/.tools/repo-release"
   printf 'charts/*/charts\ncharts/*/Chart.lock\n.reposync/*\ncharts/demo/ignored.env\n' > "$W/repo/.gitignore"
   for c in demo other; do
@@ -68,7 +77,7 @@ mkrepo() {
 run() (
   cd "$W/repo" || exit 99
   set +u  # the cli is written for a shell without nounset (sx-helm)
-  export PROJECT_PATH=$W/repo PROJECT_LIBPATH=$W/repo/.tools PROJECT_CHARTPATH=$W/repo/charts INTERACTIVE=false PATH="$W/bin:$PATH"
+  export PROJECT_PATH=$W/repo PROJECT_LIBPATH=$W/repo/.tools PROJECT_CHARTPATH=$W/repo/charts INTERACTIVE=${INTERACTIVE:-false} PATH="$W/bin:$PATH"
   # shellcheck source=/dev/null
   source "$PROJECT_LIBPATH/cli"; source "$PROJECT_LIBPATH/cli-s3"
   "$@"

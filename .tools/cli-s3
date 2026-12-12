@@ -2,7 +2,16 @@
 
 # shellcheck disable=SC2034
 SXH_AWS_CONF_PATH=~/.aws
-SXH_AWS_CMD=aws
+
+# The only entry point to the AWS CLI: every call of the tooling goes through it, so that HELM_REPO_AWSPROFILE (.tools/config), a named
+# profile, applies to all of them (ADR-0009, WP-0002). It never assumes a role or calls sts by itself.
+function awsCmd {
+    if [[ -n "${HELM_REPO_AWSPROFILE:-}" ]]; then
+        aws --profile "$HELM_REPO_AWSPROFILE" "$@"
+    else
+        aws "$@"
+    fi
+}
 
 
 #####################
@@ -10,33 +19,103 @@ SXH_AWS_CMD=aws
 
 # list all buckets
 function awsS3LsBuckets {
-    ${SXH_AWS_CMD} s3 ls
+    awsCmd s3 ls
 }
 
 # list content of a bucket
 function awsS3LsBucket {
     local bucket=${1:-$HELM_REPO_AWSBUCKET}
-    ${SXH_AWS_CMD} s3 ls s3://${bucket} --recursive
+    awsCmd s3 ls s3://${bucket} --recursive
 }
 
-# Upload a single file to the S3 bucket
+# Content type of a file put on the bucket
+function awsS3ContentType {
+    case "$1" in
+        *.tgz) echo application/gzip;;
+        *.prov) echo text/plain;;
+        *.yaml|*.yml) echo text/yaml;;
+        *.json) echo application/json;;
+        *.html) echo text/html;;
+        *) echo application/octet-stream;;
+    esac
+}
+
+# Is the object s3://$2/$3 byte for byte the local file $1 ? Returns 0 identical, 1 different, 3 absent, 2 not provable (refuse then).
+# The proof is the SHA-256 of the object: the checksum S3 holds when there is one, else the object downloaded over the public HTTPS URL.
+# An ETag is not used: it is a MD5 only for a single part upload, and older packages were uploaded in several parts.
+function awsS3ObjectIdentical {
+    local file=$1 bucket=$2 key=$3 head local_b64 remote_b64 tmp local_hex remote_hex
+    head=$(awsCmd s3api head-object --bucket "$bucket" --key "$key" --checksum-mode ENABLED --output json 2>&1)
+    if [[ $? -ne 0 ]]; then
+        [[ "$head" == *"(404)"* || "$head" == *"Not Found"* ]] && return 3
+        echo -e "\e[31mUpload\e[0m cannot tell whether s3://$bucket/$key exists: ${head:0:200}" >&2
+        return 2
+    fi
+    local_b64=$(openssl dgst -sha256 -binary "$file" | base64 -w0)
+    remote_b64=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("ChecksumSHA256",""))' <<<"$head" 2>/dev/null)
+    if [[ -n "$remote_b64" ]]; then
+        [[ "$remote_b64" == "$local_b64" ]] && return 0
+        return 1
+    fi
+    tmp=$(mktemp) || return 2
+    if ! curl -fsS --proto '=https' --tlsv1.2 --max-time 120 -o "$tmp" "${HELM_REPO_BASEURL}/${key}" 2>/dev/null; then
+        rm -f "$tmp"
+        echo -e "\e[31mUpload\e[0m s3://$bucket/$key exists, holds no SHA-256 checksum and cannot be downloaded to compare: refused" >&2
+        return 2
+    fi
+    local_hex=$(sha256sum "$file" | cut -d' ' -f1)
+    remote_hex=$(sha256sum "$tmp" | cut -d' ' -f1)
+    rm -f "$tmp"
+    [[ "$local_hex" == "$remote_hex" ]] && return 0
+    return 1
+}
+
+# Create the object s3://$2/$3 from the local file $1, never replace it (ADR-0009): an existing object with the same bytes is left alone, an
+# existing object with other bytes, or that cannot be compared, is refused, and the upload itself is a conditional write (If-None-Match: *)
+# so that a concurrent writer cannot be overwritten either.
+function awsS3PutImmutable {
+    local file=$1 bucket=$2 key=$3 status
+    awsS3ObjectIdentical "$file" "$bucket" "$key"
+    status=$?
+    case $status in
+        0) echo -e "\e[33mUpload\e[0m s3://$bucket/$key already published, identical: skipped"; return 0;;
+        1) echo -e "\e[31mUpload\e[0m s3://$bucket/$key already exists with other bytes: refused, a published object is never replaced" >&2; return 1;;
+        2) return 1;;
+    esac
+    awsCmd s3api put-object --bucket "$bucket" --key "$key" --body "$file" --if-none-match '*' \
+        --checksum-algorithm SHA256 --content-type "$(awsS3ContentType "$file")" >/dev/null || {
+        echo -e "\e[31mUpload\e[0m s3://$bucket/$key not created (the conditional write was refused or failed)" >&2
+        return 1
+    }
+}
+
+# Upload a single file to the S3 bucket. A package or a provenance file is created once and never replaced.
 function awsS3UploadFile {
     local file=${1:-"/tmp/default.txt"}
     local path=${2:-""}
     local bucket=${3:-$HELM_REPO_AWSBUCKET}
     local filename
     filename="$(basename -- "$file")"
-    ${SXH_AWS_CMD} s3 cp "${file}" s3://${bucket}/${path}/${filename}
+    case "$filename" in
+        *.tgz|*.prov) awsS3PutImmutable "$file" "$bucket" "${path}/${filename}";;
+        *) awsCmd s3 cp "${file}" s3://${bucket}/${path}/${filename};;
+    esac
 }
 
-# Upload a local directory to the S3 target path
+# Upload a local directory to the S3 target path. $4... = extra options of aws s3 sync (one word each, never --delete).
 function awsS3UploadDir {
     local localpath=${1:-".reposync"}
     local remotepath=${2:-""}
     local bucket=${3:-$HELM_REPO_AWSBUCKET}
-    local options=${4:-""}
-    # shellcheck disable=SC2086
-    ${SXH_AWS_CMD} s3 sync "${localpath}" s3://${bucket}/${remotepath} ${options}
+    shift 3 2>/dev/null
+    local opt
+    for opt in "$@"; do
+        if [[ "$opt" == --delete* ]]; then
+            echo -e "\e[31mUpload\e[0m refused: a sync to S3 never deletes (use awsS3DeleteChart, which names the keys)" >&2
+            return 1
+        fi
+    done
+    awsCmd s3 sync "${localpath}" s3://${bucket}/${remotepath} "$@"
 }
 
 # Download a single file from the S3 bucket
@@ -46,7 +125,7 @@ function awsS3DownloadFile {
     local bucket=${3:-$HELM_REPO_AWSBUCKET}
     local filename
     filename="$(basename -- "$file")"
-    ${SXH_AWS_CMD} s3 cp s3://${bucket}/${path}/${filename} "${file}"
+    awsCmd s3 cp s3://${bucket}/${path}/${filename} "${file}"
 }
 
 # Download an S3 path into a local directory
@@ -56,12 +135,12 @@ function awsS3DownloadDir {
     local bucket=${3:-$HELM_REPO_AWSBUCKET}
     local options=${4:-""}
     # shellcheck disable=SC2086
-    ${SXH_AWS_CMD} s3 sync s3://${bucket}/${remotepath} "${localpath}" ${options}
+    awsCmd s3 sync s3://${bucket}/${remotepath} "${localpath}" ${options}
 }
 
 # Test whether AWS CLI credentials are configured and reachable
 function awsTestAPIAccess {
-    ${SXH_AWS_CMD} s3 ls &>/dev/null
+    awsCmd s3 ls &>/dev/null
     echo $?
 }
 
@@ -107,24 +186,109 @@ function awsS3FileUpload {
     awsS3UploadFile "$file" "$path" "$bucket"
 }
 
-# Sync a local directory to S3 (no delete)
+# Create on S3 the packages and provenance files of a local directory that are not there yet, never replace one (ADR-0009).
+# $1 = local directory, $2 = remote prefix, $3 = bucket, $4 = "packages" (only *.tgz and *.prov, an existing object with other bytes FAILS:
+# publish) or "new" (every file, an existing object that differs is reported and left alone: sync-push).
+# Existing objects are compared by size, then by MD5 when the ETag is one (a single part upload) or by SHA-256 when it is not (a multipart
+# upload: S3 checksum, else download); the list is one request per prefix.
+function awsS3UploadNewPackages {
+    local localpath=${1:-".reposync"} remotepath=${2:-""} bucket=${3:-$HELM_REPO_AWSBUCKET} mode=${4:-packages}
+    local prefix="${remotepath:+${remotepath%/}/}" listing file rel key rsize retag size md5 created=0 kept=0 differ=0
+    declare -A remote_size remote_etag
+    listing=$(mktemp) || return 1
+    if ! awsCmd s3api list-objects-v2 --bucket "$bucket" ${prefix:+--prefix "$prefix"} --query 'Contents[].[Key,Size,ETag]' --output text > "$listing"; then
+        rm -f "$listing"
+        echo -e "\e[31mUpload\e[0m cannot list s3://$bucket/$prefix: nothing uploaded" >&2
+        return 1
+    fi
+    while IFS=$'\t' read -r key rsize retag; do
+        [[ -z "$key" || "$key" == "None" ]] && continue
+        remote_size[$key]=$rsize
+        remote_etag[$key]=${retag//\"/}
+    done < "$listing"
+    rm -f "$listing"
+    while IFS= read -r -d '' file; do
+        rel=${file#"${localpath%/}"/}
+        key="${prefix}${rel}"
+        if [[ -n "${remote_size[$key]:-}" ]]; then
+            size=$(stat -c %s "$file")
+            if [[ "${remote_size[$key]}" != "$size" ]]; then
+                differ=$((differ + 1))
+                echo -e "\e[31mUpload\e[0m s3://$bucket/$key exists with another size than $file: left alone" >&2
+            elif [[ "${remote_etag[$key]}" == *-* ]]; then
+                # a multipart ETag proves nothing: the SHA-256 of the object does (S3 checksum, else download), as for a single upload
+                if awsS3ObjectIdentical "$file" "$bucket" "$key"; then
+                    kept=$((kept + 1))
+                else
+                    differ=$((differ + 1))
+                    echo -e "\e[31mUpload\e[0m s3://$bucket/$key (multipart) is not proved identical to $file: left alone" >&2
+                fi
+            else
+                # a single part ETag is the MD5 of the object
+                md5=$(md5sum "$file" | cut -d' ' -f1)
+                if [[ "${remote_etag[$key]}" == "$md5" ]]; then
+                    kept=$((kept + 1))
+                else
+                    differ=$((differ + 1))
+                    echo -e "\e[31mUpload\e[0m s3://$bucket/$key exists with other bytes than $file: left alone" >&2
+                fi
+            fi
+            continue
+        fi
+        awsS3PutImmutable "$file" "$bucket" "$key" && created=$((created + 1)) || differ=$((differ + 1))
+    done < <(if [[ "$mode" == "packages" ]]; then find "$localpath" -type f \( -name '*.tgz' -o -name '*.prov' \) -print0; else find "$localpath" -type f -print0; fi)
+    echo -e "\e[33mUpload\e[0m s3://$bucket/$prefix: $created created, $kept already there, $differ refused or different"
+    [[ "$mode" == "packages" && $differ -gt 0 ]] && return 1
+    return 0
+}
+
+# Sync a local directory to S3: new packages are created first (never replaced), then the generated files (index.yaml...) are synced.
+# Nothing is ever deleted. A package that exists with other bytes stops the upload before any index goes out.
 function awsS3SyncUpload {
     awsAccessMandatory
     local localpath=${1:-".reposync"}
     local remotepath=${2:-""}
     local bucket=${3:-$HELM_REPO_AWSBUCKET}
     echo -e "\e[33mUpload\e[0m $localpath → s3://$bucket/$remotepath"
-    awsS3UploadDir "$localpath" "$remotepath" "$bucket"
+    awsS3UploadNewPackages "$localpath" "$remotepath" "$bucket" packages || return 1
+    awsS3UploadDir "$localpath" "$remotepath" "$bucket" --exclude '*.tgz' --exclude '*.prov'
 }
 
-# Sync a local directory to S3 (with remote delete for removed files)
-function awsS3SyncUploadDelete {
+# Delete the packages and provenance files of ONE chart from the bucket: the keys are listed and printed first, and need
+# RELEASE_CONFIRM_S3_DELETE=yes set by the release owner, plus the chart name typed when INTERACTIVE (ADR-0009). Nothing else is deleted.
+# Sets S3_DELETED_VERSIONS to the "<chart>-<version>" names removed, for INDEX_ALLOW_REMOVE.
+function awsS3DeleteChart {
     awsAccessMandatory
-    local localpath=${1:-".reposync"}
-    local remotepath=${2:-""}
-    local bucket=${3:-$HELM_REPO_AWSBUCKET}
-    echo -e "\e[33mUpload\e[0m $localpath → s3://$bucket/$remotepath (--delete)"
-    awsS3UploadDir "$localpath" "$remotepath" "$bucket" "--delete"
+    local chart=$1 bucket=${2:-$HELM_REPO_AWSBUCKET} listing keys key answer
+    S3_DELETED_VERSIONS=""
+    if [[ ! "$chart" =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+        echo -e "\e[31mDelete\e[0m refused: '$chart' is not a chart name" >&2
+        return 1
+    fi
+    listing=$(awsCmd s3api list-objects-v2 --bucket "$bucket" --query 'Contents[].Key' --output text) || {
+        echo -e "\e[31mDelete\e[0m cannot list s3://$bucket: nothing deleted" >&2
+        return 1
+    }
+    keys=$(tr '\t' '\n' <<<"$listing" | grep -E "^[^/]+/${chart}-[0-9][^/]*\.tgz(\.prov)?$" | sort)
+    if [[ -z "$keys" ]]; then
+        echo -e "\e[31mDelete\e[0m no package of $chart on s3://$bucket"
+        return 0
+    fi
+    echo -e "\e[31mDelete\e[0m $(wc -l <<<"$keys") object(s) of $chart on s3://$bucket:"
+    sed 's/^/    /' <<<"$keys"
+    if [[ "${RELEASE_CONFIRM_S3_DELETE:-}" != "yes" ]]; then
+        echo -e "\e[31mDelete\e[0m refused: set RELEASE_CONFIRM_S3_DELETE=yes to delete these objects (release owner only)" >&2
+        return 1
+    fi
+    if [[ "${INTERACTIVE:-true}" == "true" ]]; then
+        echo -en "\e[31mDelete\e[0m type the chart name ($chart) to confirm : "
+        read -r answer
+        [[ "$answer" == "$chart" ]] || { echo -e "\e[31mDelete\e[0m not confirmed: nothing deleted" >&2; return 1; }
+    fi
+    for key in $keys; do
+        awsCmd s3 rm "s3://$bucket/$key" || return 1
+    done
+    S3_DELETED_VERSIONS=$(sed -E 's#^[^/]+/##; s#\.tgz(\.prov)?$##' <<<"$keys" | sort -u | tr '\n' ' ')
 }
 
 # Download one file from S3
@@ -166,7 +330,8 @@ function routerSyncFromS3 {
     awsS3SyncDownload "${HELM_REPO_LOCALSYNC}" ""
 }
 
-# Upload full local .reposync to S3 (with remote delete)
+# Upload the local .reposync to S3: only the keys that do not exist yet, nothing is replaced and nothing is deleted
 function routerSyncToS3 {
-    awsS3SyncUploadDelete "${HELM_REPO_LOCALSYNC}" ""
+    awsAccessMandatory
+    awsS3UploadNewPackages "${HELM_REPO_LOCALSYNC}" "" "$HELM_REPO_AWSBUCKET" new
 }
