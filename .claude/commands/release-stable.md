@@ -16,7 +16,7 @@ No arguments. The version is inherited from the master branch state (already pro
 2. Merges `master` → `stable`
 3. Runs `make publish` - regenerates stable + noschema + release-XX repos and uploads to S3
 6. Pushes `stable` to `origin` and `gitlab`
-7. Creates a git tag for the release
+7. Creates a signed git tag for the release (`git tag -s`, verified with `git tag -v` before it is pushed)
 8. Returns to `devel`
 
 **Does NOT** bump chart versions (that was done by `/release-devel`).
@@ -89,8 +89,11 @@ The propagation to the `stable-4.x` branches is retired (decision 2026-11-19): t
 
 **Step 7 - Create release tag**
 
+The tag is signed with the key of the release owner (ADR-0010). The owner types the passphrase or touches the token when gpg asks for it: a session never types, reads or stores it, and never uses another key. Check that the fingerprint reported by `git tag -v` (the `Primary key fingerprint` line) is the one of the release owner (`RELEASE_TAG_SIGNKEY` in `.tools/config`, or the key of `git config user.signingkey`). Never push a tag that does not verify, or that is signed by another key. An unsigned tag is only created by the repository release with `RELEASE_UNSIGNED_TAG=yes` set by the owner, and says UNSIGNED in its message.
+
 ```bash
-git tag "<version>" -m "[release/<version>] stable release"
+git tag -s "<version>" -m "[release/<version>] stable release"
+git tag -v "<version>"      # must report a good signature of the release owner key
 git push origin "<version>"
 git push gitlab "<version>"
 ```

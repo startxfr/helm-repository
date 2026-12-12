@@ -66,5 +66,14 @@ RELEASE_CHANGED_ONLY="true"
 # Environment variable, not a setting of this file: RELEASE_ALLOW_PATHS="path ..." lists repository relative files or directories that
 # one release may carry. They are printed, committed with the chart bump and named in its commit message. Leave it unset by default.
 
+# Release tags are signed (ADR-0010, WP-0003): the repository release creates the tag with git tag -u and checks the signature against the
+# fingerprint of the key, and stops BEFORE bumping anything when gpg or the secret key is missing. RELEASE_TAG_SIGNKEY is the full
+# 40 character fingerprint of the primary secret key of the release owner; empty = the key named by git user.signingkey, resolved to its
+# fingerprint (printed at the start of the release). Only that fingerprint is accepted at verification: git tag -v alone accepts any key
+# of the keyring. Environment variable, not a setting of this file: RELEASE_UNSIGNED_TAG=yes makes one release create an unsigned tag,
+# marked UNSIGNED in its message, with a WARN on every step. The owner types the passphrase (or touches the token): a session never does.
+RELEASE_TAG_SIGN="enabled"
+RELEASE_TAG_SIGNKEY=""
+
 # noschema is a frozen legacy repository: publish no longer regenerates it. Set to true (or export it) to regenerate.
 HELM_REPO_REPUBLISH_NOSCHEMA="false"

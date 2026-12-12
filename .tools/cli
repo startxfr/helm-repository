@@ -143,6 +143,72 @@ function releaseIndexClean {
     fi
 }
 
+# Signed release tags (ADR-0010, WP-0003).
+# True when the release tag must be signed: RELEASE_TAG_SIGN=enabled (.tools/config), unless the release owner sets
+# RELEASE_UNSIGNED_TAG=yes in the environment for one run (the tag then says UNSIGNED and every step warns).
+function releaseTagSigned {
+    [[ "${RELEASE_TAG_SIGN:-enabled}" == "enabled" && "${RELEASE_UNSIGNED_TAG:-}" != "yes" ]]
+}
+
+# Full fingerprint (40 hexadecimal characters, upper case) of the secret key that signs the release tag: RELEASE_TAG_SIGNKEY, which must
+# then be a full fingerprint itself, else the key named by git user.signingkey (resolved through gpg). Prints nothing and returns 1 when there is none.
+function releaseTagFingerprint {
+    local key="${RELEASE_TAG_SIGNKEY:-}" fpr
+    if [[ -n "$key" ]]; then
+        [[ "$key" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo -e "\e[31mRelease\e[0m stopped: RELEASE_TAG_SIGNKEY must be a full 40 character fingerprint, not '$key'" >&2; return 1; }
+        key=${key^^}
+    else
+        key=$(git -C "$PROJECT_PATH" config --get user.signingkey)
+        [[ -n "$key" ]] || { echo -e "\e[31mRelease\e[0m stopped: no key for the release tag: set RELEASE_TAG_SIGNKEY (full fingerprint) in .tools/config or git config user.signingkey" >&2; return 1; }
+    fi
+    fpr=$(gpg --batch --with-colons --fingerprint --list-secret-keys "$key" 2>/dev/null | awk -F: '/^sec/ {s=1; next} s && /^fpr/ {print $10; exit}')
+    [[ "$fpr" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo -e "\e[31mRelease\e[0m stopped: no secret key for '$key' in the gpg keyring" >&2; return 1; }
+    fpr=${fpr^^}
+    # A pinned fingerprint must name the primary key itself, not a key that merely resolves to it
+    if [[ -n "${RELEASE_TAG_SIGNKEY:-}" && "$fpr" != "$key" ]]; then
+        echo -e "\e[31mRelease\e[0m stopped: RELEASE_TAG_SIGNKEY $key is not the fingerprint of a primary secret key of the keyring" >&2
+        return 1
+    fi
+    echo "$fpr"
+}
+
+# Before anything is bumped: a signed release needs gpg and the secret key of the release owner, otherwise stop now rather than after the merges.
+function releaseTagPreflight {
+    if ! releaseTagSigned; then
+        echo -e "\e[33mRelease\e[0m \e[33mWARN\e[0m the release tag will be UNSIGNED (RELEASE_UNSIGNED_TAG=yes or RELEASE_TAG_SIGN not enabled)" >&2
+        return 0
+    fi
+    local fpr
+    command -v gpg >/dev/null 2>&1 || { echo -e "\e[31mRelease\e[0m stopped: the release tag must be signed and gpg is not installed" >&2; return 1; }
+    fpr=$(releaseTagFingerprint) || return 1
+    echo -e "\e[37mRelease\e[0m the release tag will be signed by $fpr (the owner confirms the passphrase or touches the token when gpg asks)"
+}
+
+# Create the release tag $1 on $2 with message $3: signed with the key of the release owner and verified against its fingerprint right
+# after (git tag -v alone accepts any key the keyring trusts). A tag that does not verify, or that is signed by another key, is deleted.
+function releaseTagCreate {
+    local tag=$1 commit=$2 message=$3 fpr got
+    if ! releaseTagSigned; then
+        echo -e "\e[33mRelease\e[0m \e[33mWARN\e[0m UNSIGNED release tag $tag" >&2
+        git -C "$PROJECT_PATH" tag "$tag" "$commit" -m "$message (UNSIGNED: created with RELEASE_UNSIGNED_TAG=yes)"
+        return $?
+    fi
+    fpr=$(releaseTagFingerprint) || return 1
+    git -C "$PROJECT_PATH" tag -u "$fpr" "$tag" "$commit" -m "$message" || return 1
+    if ! git -C "$PROJECT_PATH" tag -v "$tag" &>/dev/null; then
+        echo -e "\e[31mRelease\e[0m the signed tag $tag does not verify: deleted" >&2
+        git -C "$PROJECT_PATH" tag -d "$tag" &>/dev/null
+        return 1
+    fi
+    got=$(git -C "$PROJECT_PATH" verify-tag --raw "$tag" 2>&1 | awk '/VALIDSIG/ {print $NF}' | tail -1)
+    if [[ "${got^^}" != "$fpr" ]]; then
+        echo -e "\e[31mRelease\e[0m the tag $tag is signed by ${got:-an unknown key}, not by $fpr: deleted" >&2
+        git -C "$PROJECT_PATH" tag -d "$tag" &>/dev/null
+        return 1
+    fi
+    echo -e "\e[37mRelease\e[0m tag $tag signed by $fpr and verified"
+}
+
 # Stop unless the shared working tree is on the work branch: a release never switches branches by itself (WP-0004).
 function releaseOnWorkBranch {
     local branch
@@ -446,6 +512,7 @@ function routerRelease {
     fi
 
     releaseOnWorkBranch || return 1
+    releaseTagPreflight || return 1
     releaseGuard "repository release" "." || return 1
     echo -e "\e[36mRelease\e[0m committing release to all charts"
     releaseAllCharts "$next_release" "$next_description" || {
@@ -479,7 +546,7 @@ function routerRelease {
         fi
     fi
     echo -e "\e[37mRelease\e[0m create tag $next_release on $STABLE_BRANCH"
-    git tag "$next_release" "$STABLE_BRANCH" -m "[release/$next_release] $next_description" || { git checkout $WORK_BRANCH &>/dev/null; return 1; }
+    releaseTagCreate "$next_release" "$STABLE_BRANCH" "[release/$next_release] $next_description" || { git checkout $WORK_BRANCH &>/dev/null; return 1; }
     echo -e "\e[37mRelease\e[0m push to $GITHUB_REPONAME and $GITLAB_REPONAME"
     local push_status=0
     gitPushRemotes "$next_release" $MASTER_BRANCH $WORK_BRANCH $STABLE_BRANCH || push_status=1

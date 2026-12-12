@@ -8,76 +8,8 @@
 # Usage: tests/release/explicit-paths.sh
 set -uo pipefail
 export LC_ALL=C
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-REALGIT=$(command -v git) || { echo "FAIL git is not installed"; exit 1; }
-command -v yq >/dev/null 2>&1 || { echo "FAIL yq is not installed"; exit 1; }
-command -v python3 >/dev/null 2>&1 || { echo "FAIL python3 is not installed"; exit 1; }
-W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-PASS=0 FAIL=0
-ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$*"; }
-bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$*"; }
-check() { if eval "$1"; then ok "$2"; else bad "$2"; fi; }
-
-for v in $(compgen -e | grep '^AWS_' || true); do unset "$v"; done
-export HOME=$W/home GNUPGHOME=$W/gnupg AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true
-mkdir -p "$HOME" "$GNUPGHOME" "$W/bin"
-: > "$W/aws.log"; : > "$W/helm.log"; : > "$W/gpg.log"; : > "$W/push.log"
-cat > "$W/bin/aws" <<S
-#!/usr/bin/env bash
-echo "aws \$*" >> "$W/aws.log"
-exit 0
-S
-cat > "$W/bin/gpg" <<S
-#!/usr/bin/env bash
-echo "gpg \$*" >> "$W/gpg.log"
-exit 1
-S
-cat > "$W/bin/helm" <<S
-#!/usr/bin/env bash
-echo "helm \$*" >> "$W/helm.log"
-if [[ "\$1 \$2" == "repo index" ]]; then echo "apiVersion: v1" > "\${@: -1}/index.yaml"; fi
-if [[ "\$1" == "package" ]]; then
-  name=\$2; version=\$(sed -n 's/^version: *//p' "\$name/Chart.yaml" | tr -d '"')
-  tar czf "\$name-\$version.tgz" "\$name"
-  [[ "\$*" == *--sign* ]] && echo "fake provenance" > "\$name-\$version.tgz.prov"
-fi
-exit 0
-S
-cat > "$W/bin/git" <<S
-#!/usr/bin/env bash
-for a in "\$@"; do [[ "\$a" == "push" ]] && { echo "git \$*" >> "$W/push.log"; [[ -n "\${FAKE_GIT_PUSH_FAIL:-}" ]] && exit 1; exit 0; }; done
-exec "$REALGIT" "\$@"
-S
-chmod +x "$W/bin/"*
-G() { "$REALGIT" -C "$W/repo" "$@"; }
-
-mkrepo() {
-  rm -rf "$W/repo"; mkdir -p "$W/repo/.tools" "$W/repo/charts/demo/templates" "$W/repo/charts/other" "$W/repo/docs/charts" "$W/repo/docs/repos/stable" "$W/repo/.reposync/stable" "$W/repo/.reposync/21"
-  for f in cli cli-s3 config bump-pins.py history-prune.py; do cp "$ROOT/.tools/$f" "$W/repo/.tools/$f"; done
-  echo 21.3.1 > "$W/repo/.tools/repo-release"
-  printf 'charts/*/charts\ncharts/*/Chart.lock\n.reposync/*\ncharts/demo/ignored.env\n' > "$W/repo/.gitignore"
-  for c in demo other; do
-    printf 'apiVersion: v2\nname: %s\ndescription: test\ntype: application\nversion: 21.3.1\nappVersion: "1"\n' "$c" > "$W/repo/charts/$c/Chart.yaml"
-    printf '# %s\n\n## History\n\n| Release | Date | Description |\n| ------- | ---- | ----------- |\n| 21.3.1 | 2026-01-01 | Create chart %s |\n' "$c" "$c" > "$W/repo/charts/$c/README.md"
-    echo "key: value" > "$W/repo/charts/$c/values.yaml"
-    cp "$W/repo/charts/$c/README.md" "$W/repo/docs/charts/$c.md"
-  done
-  echo "badge latest-v21.3.1" > "$W/repo/README.md"; echo "badge latest-v21.3.1" > "$W/repo/docs/index.md"
-  G init -q -b devel && G config user.name test && G config user.email test@example.com && G config commit.gpgsign false && G config tag.gpgsign false
-  G add -A && G commit -q -m "base" && G branch master && G branch stable
-}
-# run <function> [args] inside the fixture, with the real cli sourced
-run() (
-  cd "$W/repo" || exit 99
-  set +u  # the cli is written for a shell without nounset (sx-helm)
-  export PROJECT_PATH=$W/repo PROJECT_LIBPATH=$W/repo/.tools PROJECT_CHARTPATH=$W/repo/charts INTERACTIVE=false PATH="$W/bin:$PATH"
-  # shellcheck source=/dev/null
-  source "$PROJECT_LIBPATH/cli"; source "$PROJECT_LIBPATH/cli-s3"
-  "$@"
-)
-files_of_head() { G show --name-only --format= HEAD | sort | tr '\n' ' '; }
-calls() { wc -l < "$1" | tr -d ' '; }
-reset_logs() { : > "$W/aws.log"; : > "$W/helm.log"; : > "$W/push.log"; }
+source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
+trap 'rm -rf "$W"' EXIT
 
 # 1. clean release of one chart: only its three files are committed, uploaded and pushed nowhere
 mkrepo; reset_logs
@@ -173,10 +105,10 @@ check "[[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md
 
 # 10. the repository release: stray file stops it before any bump, and it commits only its three files
 mkrepo; reset_logs; echo "work in progress" > "$W/repo/notes.txt"
-RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto > "$W/out10" 2>&1; rc=$?
+RELEASE_UNSIGNED_TAG=yes RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto > "$W/out10" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'notes.txt' '$W/out10' && [[ \$(G rev-list --count HEAD) -eq 1 ]] && [[ \$(calls '$W/aws.log') -eq 0 ]]" "a repository release stops on a stray file before bumping anything"
 mkrepo; reset_logs
-RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto > "$W/out10b" 2>&1; rc=$?
+RELEASE_UNSIGNED_TAG=yes RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto > "$W/out10b" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && G log --format=%s devel | grep -q 'update repository content to 21.3.2'" "a clean repository release goes through (rc=$rc)"
 check "[[ \"\$(G show --name-only --format= devel | sort | tr '\\n' ' ')\" == '.tools/repo-release README.md docs/index.md ' ]]" "its repository commit holds .tools/repo-release, README.md and docs/index.md"
 check "[[ -n \"\$(G tag -l 21.3.2)\" ]] && [[ \"\$(G branch --show-current)\" == devel ]]" "the tag exists and the tree is back on devel"
