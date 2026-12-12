@@ -91,6 +91,7 @@ Values files without a detailed section above (each one is a complete set of val
 | `scc.hooked`  | `false`          | activate the manager as a helm hook                                                              |
 | `scc.name`    | `lsn-opensearch` | name of the SCC. The operator that creates the OpenSearch clusters looks for this name: keep it |
 | `scc.uid`     | `1000`           | UID, fsGroup and supplemental group the OpenSearch image runs with                               |
+| `scc.userNamespaceLevel` | `AllowHostLevel` | host user namespaces policy (`AllowHostLevel` or `RequirePodLevel`); `""` leaves the field out on an OpenShift release without `userNamespaceLevel` |
 
 ### tuned
 
@@ -166,3 +167,4 @@ The Applications read the chart from the Helm repository: `targetRevision: 21.3.
 | 21.3.430 | 2026-12-10 | Initial chart creation: opensearch-operator 3.0.14, SCC lsn-opensearch, Tuned vm.max_map_count, per-namespace ServiceAccount bindings |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.471 | 2026-12-12 | The SCC lsn-opensearch matches what the API stores (no Argo CD OutOfSync) |

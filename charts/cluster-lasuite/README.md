@@ -34,7 +34,7 @@ more information on how to use these resources.
 | `catalogSource.enabled` | `CatalogSource` `lsn-operator` in `openshift-marketplace`, image pinned by digest                            | -7        |
 | `operator.enabled`      | `OperatorGroup` (all namespaces) and `Subscription` `lsn-operator` (channel `candidate-v0`, starting CSV `lsn-operator.v0.8.1`, `Automatic`) | -6, -5 |
 | `suitePlatform.enabled` | the cluster scoped `SuitePlatform` (`SkipDryRunOnMissingResource`, the CRD comes with the operator)         | 15        |
-| `suite.enabled`         | the `Suite` in `suite.namespace` (default: the namespace of the release), release `2027.1.0-alpha.8`         | 30        |
+| `suite.enabled`         | the `Suite` in `suite.namespace` (default: the namespace of the release), release `2027.1.0-alpha.11`        | 30        |
 
 Nothing is rendered by default: every switch is `false`. `installPlanApproval` is `Automatic`: a catalog that moves is followed.
 
@@ -186,3 +186,4 @@ The Applications read the chart from the Helm repository: `targetRevision: 21.3.
 | 21.3.439 | 2026-12-10 | lsn-operator v0.8.0, Suite release 2027.1.0-alpha.8, opt-in fileScanner disabled |
 | 21.3.467 | 2026-12-11 | lsn-operator v0.8.1: golang.org/x/net security fix, Drive SDK values when the Suite runs Messages |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.471 | 2026-12-12 | Default Suite 2027.1.0-alpha.11 |

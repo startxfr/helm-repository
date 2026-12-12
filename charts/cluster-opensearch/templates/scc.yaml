@@ -20,6 +20,11 @@ metadata:
     argocd.argoproj.io/hook-delete-policy: HookFailed
     {{- end }}
     argocd.argoproj.io/sync-wave: "1"
+{{- /* Fields the API server adds to every SCC: written here so the stored object equals the rendered one */}}
+priority: null
+{{- with .Values.scc.userNamespaceLevel }}
+userNamespaceLevel: {{ . | quote }}
+{{- end }}
 allowPrivilegedContainer: false
 allowPrivilegeEscalation: false
 allowHostDirVolumePlugin: false
@@ -49,13 +54,14 @@ supplementalGroups:
       max: {{ $uid }}
 seccompProfiles:
   - runtime/default
+{{- /* The API server stores the volumes sorted and Argo CD compares lists in order: keep this list sorted */}}
 volumes:
   - configMap
-  - secret
-  - emptyDir
-  - projected
-  - persistentVolumeClaim
   - downwardAPI
+  - emptyDir
+  - persistentVolumeClaim
+  - projected
+  - secret
 users: []
 groups: []
 {{- end }}
