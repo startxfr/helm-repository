@@ -35,6 +35,7 @@ S
 cat > "$W/bin/helm" <<S
 #!/usr/bin/env bash
 echo "helm \$*" >> "$W/helm.log"
+if [[ "\$1 \$2" == "repo index" ]]; then echo "apiVersion: v1" > "\${@: -1}/index.yaml"; fi
 if [[ "\$1" == "package" ]]; then
   name=\$2; version=\$(sed -n 's/^version: *//p' "\$name/Chart.yaml" | tr -d '"')
   tar czf "\$name-\$version.tgz" "\$name"
@@ -44,14 +45,14 @@ exit 0
 S
 cat > "$W/bin/git" <<S
 #!/usr/bin/env bash
-for a in "\$@"; do [[ "\$a" == "push" ]] && { echo "git \$*" >> "$W/push.log"; exit 0; }; done
+for a in "\$@"; do [[ "\$a" == "push" ]] && { echo "git \$*" >> "$W/push.log"; [[ -n "\${FAKE_GIT_PUSH_FAIL:-}" ]] && exit 1; exit 0; }; done
 exec "$REALGIT" "\$@"
 S
 chmod +x "$W/bin/"*
 G() { "$REALGIT" -C "$W/repo" "$@"; }
 
 mkrepo() {
-  rm -rf "$W/repo"; mkdir -p "$W/repo/.tools" "$W/repo/charts/demo/templates" "$W/repo/charts/other" "$W/repo/docs/charts" "$W/repo/.reposync/stable" "$W/repo/.reposync/21"
+  rm -rf "$W/repo"; mkdir -p "$W/repo/.tools" "$W/repo/charts/demo/templates" "$W/repo/charts/other" "$W/repo/docs/charts" "$W/repo/docs/repos/stable" "$W/repo/.reposync/stable" "$W/repo/.reposync/21"
   for f in cli cli-s3 config bump-pins.py history-prune.py; do cp "$ROOT/.tools/$f" "$W/repo/.tools/$f"; done
   echo 21.3.1 > "$W/repo/.tools/repo-release"
   printf 'charts/*/charts\ncharts/*/Chart.lock\n.reposync/*\ncharts/demo/ignored.env\n' > "$W/repo/.gitignore"
@@ -180,6 +181,20 @@ check "[[ $rc -eq 0 ]] && G log --format=%s devel | grep -q 'update repository c
 check "[[ \"\$(G show --name-only --format= devel | sort | tr '\\n' ' ')\" == '.tools/repo-release README.md docs/index.md ' ]]" "its repository commit holds .tools/repo-release, README.md and docs/index.md"
 check "[[ -n \"\$(G tag -l 21.3.2)\" ]] && [[ \"\$(G branch --show-current)\" == devel ]]" "the tag exists and the tree is back on devel"
 check "[[ \$(calls '$W/push.log') -ge 2 ]] && ! grep -v 'push \(origin\|gitlab\)' '$W/push.log' | grep -q ." "every push was refused by the fake git and goes to origin or gitlab only"
+
+# 10c. a push that fails stops the release and says so; a legacy branch that cannot be merged stops it before the tag
+mkrepo; reset_logs
+FAKE_GIT_PUSH_FAIL=yes RELEASE_UNSIGNED_TAG=yes RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto > "$W/out10c" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && grep -q 'git push to origin failed' '$W/out10c' && grep -q 'git push to gitlab failed' '$W/out10c' && grep -q 'NOT fully pushed' '$W/out10c' && [[ -n \"\$(G tag -l 21.3.2)\" ]] && [[ \"\$(G branch --show-current)\" == devel ]]" "a refused push makes the repository release fail (both remotes tried, tag kept locally, back on devel)"
+mkrepo; reset_logs; G branch 21.3.1; G checkout -q 21.3.1; echo "legacy line" > "$W/repo/README.md"; G commit -q -am "legacy"; G checkout -q devel
+RELEASE_UNSIGNED_TAG=yes RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto > "$W/out10d" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && grep -q 'cannot merge stable into the branch 21.3.1' '$W/out10d' && [[ -z \"\$(G tag -l 21.3.2)\" ]] && [[ \$(calls '$W/push.log') -eq 0 ]] && ! G rev-parse -q --verify MERGE_HEAD >/dev/null && [[ \"\$(G branch --show-current)\" == devel ]]" "a legacy release branch that does not merge stops the release: no tag, no push, merge aborted, back on devel"
+mkrepo; reset_logs; echo "generated: new" > "$W/repo/docs/repos/stable/index.yaml"
+FAKE_GIT_PUSH_FAIL=yes run doHelmrepositoryRefresh stable stable "https://example.invalid" Publish 36 no > "$W/out10e" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && grep -q 'git push to origin failed' '$W/out10e'" "a refused push makes a devel publish fail"
+mkrepo; reset_logs
+run doHelmrepositoryRefresh stable stable "https://example.invalid" Publish 36 yes > "$W/out10f" 2>&1; rc=$?
+check "[[ $rc -eq 0 ]] && [[ \$(calls '$W/push.log') -eq 2 ]] && [[ \"\$(G branch --show-current)\" == devel ]]" "a publish with accepted pushes still succeeds (rc=$rc, back on devel)"
 
 # 11. at the end, the fakes were the only things called
 check "[[ ! -s '$W/gpg.log' ]] && [[ -z \"\$(ls -A '$GNUPGHOME')\" ]]" "gpg was never called and the temporary GNUPGHOME is empty (nothing signed for real)"
