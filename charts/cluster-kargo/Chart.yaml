@@ -73,6 +73,8 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: security
+      description: "The chart no longer ships a default admin password hash and token signing key (they were public): create the Secret kargo-api-admin (see the README), and rotate both on any Kargo deployed with an earlier version"
     - kind: changed
       description: "Align all charts to v21.3.370"
-  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/containsSecurityUpdates: "true"

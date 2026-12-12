@@ -32,12 +32,11 @@ kargo:
     register: true
   api:
     enabled: true
+    # Secret with ADMIN_ACCOUNT_PASSWORD_HASH and ADMIN_ACCOUNT_TOKEN_SIGNING_KEY, created outside Git (see the README)
+    secret:
+      name: kargo-api-admin
     adminAccount:
       enabled: true
-      ## for dev purpose only (password: secretdemerde)
-      passwordHash: "$2y$10$3o4nbpSvz9ydP6r/tww2beeh/mt96wqwdZ.2Itgo9asQfc6L1IB8a"
-      ## used signing_key=$(openssl rand -base64 48 | tr -d "=+/" | head -c 32) for this token generation
-      tokenSigningKey: "eH9f8DQaBieoI5IQ3JIS3RfjUoAvCiag"
       tokenTTL: 24h
     oidc:
       enabled: false
