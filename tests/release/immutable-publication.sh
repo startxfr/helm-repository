@@ -96,7 +96,7 @@ FAKE_HELM_INDEX="$W/new.yaml" publish > "$W/o14" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && grep -q 'demo-1.0.1' '$W/repo/docs/repos/stable/index.yaml' && grep -q 'push' '$W/push.log'" "an index that keeps what is served and adds a version goes out (rc=$rc)"
 newrepo; served_index; mkdir -p "$W/repo/.reposync/stable"
 INDEX_ALLOW_REMOVE="demo-1.0.0" publish > "$W/o15" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]] && grep -q 'removed on purpose: demo-1.0.0' '$W/o15' && G log -1 --format=%B | grep -q 'Versions removed on purpose (INDEX_ALLOW_REMOVE): demo-1.0.0'" "INDEX_ALLOW_REMOVE with the named version lets that version go, says so and names it in the index commit message"
+check "[[ $rc -eq 0 ]] && grep -q 'removed on purpose: demo-1.0.0' '$W/o15' && G log -1 --format=%B | grepq -q 'Versions removed on purpose (INDEX_ALLOW_REMOVE): demo-1.0.0'" "INDEX_ALLOW_REMOVE with the named version lets that version go, says so and names it in the index commit message"
 newrepo; served_index; mkdir -p "$W/repo/.reposync/stable"
 INDEX_ALLOW_REMOVE="demo-9.9.9" publish > "$W/o16" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'demo-1.0.0 is served and missing' '$W/o16'" "INDEX_ALLOW_REMOVE naming another version does not help"
@@ -111,7 +111,7 @@ check "[[ $rc -ne 0 ]] && grep -q 'cannot read the served index' '$W/o18' && ! g
 newrepo; served_index; mkdir -p "$W/repo/.reposync/stable"
 FAKE_CURL_CODE=500 publish > "$W/o19" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'HTTP 500' '$W/o19' && ! grep -q 's3 sync' '$W/aws.log'" "an HTTP error on the served index refuses the publish"
-check "[[ -s '$FAKE_CURL_LOG' ]] && ! grep -v -e '--proto =https' '$FAKE_CURL_LOG' | grep -q ." "every curl call of the tooling is https only"
+check "[[ -s '$FAKE_CURL_LOG' ]] && ! grep -v -e '--proto =https' '$FAKE_CURL_LOG' | grepq -q ." "every curl call of the tooling is https only"
 
 # 7. deleting a chart: only its keys, listed, with the owner's confirmation
 newrepo
@@ -139,13 +139,13 @@ newrepo; sed -i 's/^HELM_REPO_AWSPROFILE=.*/HELM_REPO_AWSPROFILE="publisher"/' "
 run awsS3FileUpload "$(file p-1.tgz 'profile')" stable > "$W/o26" 2>&1
 printf '%s' 'x' > "$W/repo/.reposync/stable-x.tgz" 2>/dev/null
 run awsS3SyncUpload "$W/repo/.reposync/stable" stable > "$W/o27" 2>&1
-check "[[ \$(calls '$W/aws.log') -ge 4 ]] && ! grep -v '^aws --profile publisher ' '$W/aws.log' | grep -q ." "every aws call carries --profile publisher ($(calls "$W/aws.log") calls)"
+check "[[ \$(calls '$W/aws.log') -ge 4 ]] && ! grep -v '^aws --profile publisher ' '$W/aws.log' | grepq -q ." "every aws call carries --profile publisher ($(calls "$W/aws.log") calls)"
 check "grep -q '^HELM_REPO_AWSPROFILE=\"\"' '$ROOT/.tools/config'" "the profile is empty by default in .tools/config"
 
 # 10. whatever happened above, over every aws call of every scenario
 cat "$W/aws.log" >> "$W/aws-all.log"
-check "[[ \$(wc -l < '$W/aws-all.log') -gt 50 ]] && ! grep 's3 sync' '$W/aws-all.log' | grep -q -e '--delete'" "no scenario ever sent s3 sync --delete to aws ($(wc -l < "$W/aws-all.log") calls seen)"
-check "! grep 's3 cp' '$W/aws-all.log' | grep -q -e '\.tgz' -e '\.prov'" "no scenario ever sent a package or a provenance file through s3 cp"
-check "! grep 's3api put-object' '$W/aws-all.log' | grep -v -e '--if-none-match' | grep -q ." "every put-object carried If-None-Match"
+check "[[ \$(wc -l < '$W/aws-all.log') -gt 50 ]] && ! grep 's3 sync' '$W/aws-all.log' | grepq -q -e '--delete'" "no scenario ever sent s3 sync --delete to aws ($(wc -l < "$W/aws-all.log") calls seen)"
+check "! grep 's3 cp' '$W/aws-all.log' | grepq -q -e '\.tgz' -e '\.prov'" "no scenario ever sent a package or a provenance file through s3 cp"
+check "! grep 's3api put-object' '$W/aws-all.log' | grep -v -e '--if-none-match' | grepq -q ." "every put-object carried If-None-Match"
 echo "summary: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

@@ -18,7 +18,7 @@ run routerChartRelease demo auto 21.3.2 "first" > "$W/out1" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]]" "a clean chart releases (rc=$rc)"
 check "[[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md docs/charts/demo.md ' ]]" "the bump commit holds exactly Chart.yaml, README.md and the docs copy ($(files_of_head))"
 check "grep -q '^version: 21.3.2' '$W/repo/charts/demo/Chart.yaml'" "the chart is bumped to 21.3.2"
-check "[[ \$(calls '$W/aws.log') -ge 3 ]] && ! grep -v '^aws s3 ls\|^aws s3api \(head-object\|put-object\)' '$W/aws.log' | grep -q . && grep -q 'put-object.*--if-none-match' '$W/aws.log' && ! grep -q 's3 cp' '$W/aws.log'" "the fake aws saw only s3 ls, head-object and put-object (the package and its provenance are created once, in stable and in 21)"
+check "[[ \$(calls '$W/aws.log') -ge 3 ]] && ! grep -v '^aws s3 ls\|^aws s3api \(head-object\|put-object\)' '$W/aws.log' | grepq -q . && grep -q 'put-object.*--if-none-match' '$W/aws.log' && ! grep -q 's3 cp' '$W/aws.log'" "the fake aws saw only s3 ls, head-object and put-object (the package and its provenance are created once, in stable and in 21)"
 check "grep -q '^helm package demo' '$W/helm.log' && ! grep -q -e '--sign' '$W/helm.log'" "the package was built by the fake helm, unsigned (the signer check has its own test)"
 
 # 2. an untracked file in the chart directory stops the release before anything is bumped
@@ -42,7 +42,7 @@ run routerChartRelease demo auto 21.3.2 "stopped" > "$W/out4" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'charts/demo/values.yaml' '$W/out4' && [[ \$(G rev-list --count HEAD) -eq 1 ]]" "an uncommitted edit of the chart stops the release, nothing committed"
 RELEASE_ALLOW_PATHS="charts/demo/values.yaml" run routerChartRelease demo auto 21.3.2 "with edit" > "$W/out4b" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && [[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md charts/demo/values.yaml docs/charts/demo.md ' ]]" "RELEASE_ALLOW_PATHS lets the edit through and it is committed with the bump ($(files_of_head))"
-check "grep -q 'RELEASE_ALLOW_PATHS accepts these files: charts/demo/values.yaml' '$W/out4b' && G log -1 --format=%B | grep -q 'listed in RELEASE_ALLOW_PATHS: charts/demo/values.yaml'" "the allowed path is printed and named in the commit message"
+check "grep -q 'RELEASE_ALLOW_PATHS accepts these files: charts/demo/values.yaml' '$W/out4b' && G log -1 --format=%B | grepq -q 'listed in RELEASE_ALLOW_PATHS: charts/demo/values.yaml'" "the allowed path is printed and named in the commit message"
 
 # 4b. RELEASE_ALLOW_PATHS names files, nothing else: a directory, ".", an absolute or parent path, a glob or a missing file stops the release
 mkrepo; reset_logs; echo "work in progress" > "$W/repo/notes-secret.txt"; echo "kind: Stray" > "$W/repo/charts/demo/templates/stray.yaml"
@@ -50,13 +50,13 @@ for bad in "." "charts/demo" "charts/demo/" "$W/repo/notes-secret.txt" "../notes
   RELEASE_ALLOW_PATHS="$bad" run routerChartRelease demo auto 21.3.2 "probe" > "$W/out4c" 2>&1; rc=$?
   check "[[ $rc -ne 0 ]] && grep -q 'RELEASE_ALLOW_PATHS only takes' '$W/out4c' && [[ \$(G rev-list --count HEAD) -eq 1 ]] && [[ \$(calls '$W/aws.log') -eq 0 && \$(calls '$W/helm.log') -eq 0 ]]" "RELEASE_ALLOW_PATHS='$bad' is refused before anything is bumped, committed or packaged"
 done
-check "! G log --all --name-only --format= | grep -q 'notes-secret.txt\|stray.yaml'" "neither the root file nor the stray template was committed by any probe"
+check "! G log --all --name-only --format= | grepq -q 'notes-secret.txt\|stray.yaml'" "neither the root file nor the stray template was committed by any probe"
 rm -f "$W/repo/charts/demo/templates/stray.yaml"
 RELEASE_ALLOW_PATHS="notes-secret.txt" run routerChartRelease demo auto 21.3.2 "named" > "$W/out4d" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]] && G show --name-only --format= HEAD | grep -qx 'notes-secret.txt' && G log -1 --format=%B | grep -q 'listed in RELEASE_ALLOW_PATHS: notes-secret.txt'" "a file named in RELEASE_ALLOW_PATHS is committed and named in the commit message"
+check "[[ $rc -eq 0 ]] && G show --name-only --format= HEAD | grepq -qx 'notes-secret.txt' && G log -1 --format=%B | grepq -q 'listed in RELEASE_ALLOW_PATHS: notes-secret.txt'" "a file named in RELEASE_ALLOW_PATHS is committed and named in the commit message"
 mkrepo; reset_logs; rm "$W/repo/charts/demo/values.yaml"
 RELEASE_ALLOW_PATHS="charts/demo/values.yaml" run routerChartRelease demo auto 21.3.2 "deleted on purpose" > "$W/out4e" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]] && G show --name-status --format= HEAD | grep -q '^D.charts/demo/values.yaml'" "a tracked file deleted on purpose can be named and is committed as a deletion"
+check "[[ $rc -eq 0 ]] && G show --name-status --format= HEAD | grepq -q '^D.charts/demo/values.yaml'" "a tracked file deleted on purpose can be named and is committed as a deletion"
 
 # 4c. a failing commit stops the release (a pre-commit hook refuses everything)
 mkrepo; reset_logs; printf '#!/bin/sh\necho refused >&2\nexit 1\n' > "$W/repo/.git/hooks/pre-commit"; chmod +x "$W/repo/.git/hooks/pre-commit"
@@ -72,7 +72,7 @@ echo "generated: devel" > "$W/repo/docs/repos/stable/index.yaml"; G commit -q -a
 G checkout -q master; echo "generated: master" > "$W/repo/docs/repos/stable/index.yaml"; G commit -q -am "index master"
 echo "staged" > "$W/repo/notes.txt"; G add notes.txt
 run gitMergeBranch devel > "$W/out4h" 2>&1; rc=$?
-check "[[ $rc -ne 0 ]] && grep -q 'files are staged' '$W/out4h' && ! G rev-parse -q --verify MERGE_HEAD >/dev/null && ! G log --name-only --format= | grep -q notes.txt" "a merge with a staged file stops before it starts, the file is in no commit"
+check "[[ $rc -ne 0 ]] && grep -q 'files are staged' '$W/out4h' && ! G rev-parse -q --verify MERGE_HEAD >/dev/null && ! G log --name-only --format= | grepq -q notes.txt" "a merge with a staged file stops before it starts, the file is in no commit"
 G reset -q notes.txt; rm -f "$W/repo/notes.txt"
 run gitMergeBranch devel > "$W/out4i" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && grep -q 'generated index conflict' '$W/out4i' && [[ \"\$(G diff --name-only HEAD^1 HEAD | tr -d '\\n')\" == 'docs/repos/stable/index.yaml' ]]" "with a clean index the generated index conflict is resolved and the merge commit holds only the index"
@@ -82,7 +82,7 @@ G checkout -q devel
 mkrepo; reset_logs; echo "key: changed" > "$W/repo/charts/other/values.yaml"; echo "work in progress" > "$W/repo/notes.txt"
 run routerChartRelease demo auto 21.3.2 "isolated" > "$W/out5" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && [[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md docs/charts/demo.md ' ]]" "a modified file of another chart is not committed ($(files_of_head))"
-check "G status --porcelain | grep -q 'charts/other/values.yaml' && G status --porcelain | grep -q 'notes.txt'" "the unrelated changes are still pending after the release"
+check "G status --porcelain | grepq -q 'charts/other/values.yaml' && G status --porcelain | grepq -q 'notes.txt'" "the unrelated changes are still pending after the release"
 
 # 6. files staged outside the chart are warned about and not committed
 mkrepo; reset_logs; echo "key: staged" > "$W/repo/charts/other/values.yaml"; G add charts/other/values.yaml
@@ -97,12 +97,12 @@ check "[[ $rc -ne 0 ]] && grep -q 'runs on devel' '$W/out7' && [[ \"\$(G branch 
 # 8. a local package neither commits nor guards (sx-helm <chart> package)
 mkrepo; reset_logs; echo "key: changed" > "$W/repo/charts/demo/values.yaml"
 run routerChartPackage demo > "$W/out8" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]] && [[ \$(G rev-list --count HEAD) -eq 1 ]] && G status --porcelain | grep -q 'charts/demo/values.yaml'" "a local package commits nothing and leaves the edit pending"
+check "[[ $rc -eq 0 ]] && [[ \$(G rev-list --count HEAD) -eq 1 ]] && G status --porcelain | grepq -q 'charts/demo/values.yaml'" "a local package commits nothing and leaves the edit pending"
 
 # 9. a chart deletion commits only the chart and its docs copy
 mkrepo; reset_logs; echo "work in progress" > "$W/repo/notes.txt"; echo "key: changed" > "$W/repo/charts/other/values.yaml"
 FORCE_DELETE= run routerChartDelete demo > "$W/out9" 2>&1; rc=$?
-check "[[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md charts/demo/values.yaml docs/charts/demo.md ' ]] && G status --porcelain | grep -q 'notes.txt' && G status --porcelain | grep -q 'charts/other/values.yaml'" "a deletion commits only the chart and its docs copy ($(files_of_head))"
+check "[[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md charts/demo/values.yaml docs/charts/demo.md ' ]] && G status --porcelain | grepq -q 'notes.txt' && G status --porcelain | grepq -q 'charts/other/values.yaml'" "a deletion commits only the chart and its docs copy ($(files_of_head))"
 
 # 10. the repository release: stray file stops it before any bump, and it commits only its three files
 mkrepo; reset_logs; echo "work in progress" > "$W/repo/notes.txt"
@@ -110,10 +110,10 @@ RELEASE_UNSIGNED_TAG=yes RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerR
 check "[[ $rc -ne 0 ]] && grep -q 'notes.txt' '$W/out10' && [[ \$(G rev-list --count HEAD) -eq 1 ]] && [[ \$(calls '$W/aws.log') -eq 0 ]]" "a repository release stops on a stray file before bumping anything"
 mkrepo; reset_logs
 RELEASE_UNSIGNED_TAG=yes RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto > "$W/out10b" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]] && G log --format=%s devel | grep -q 'update repository content to 21.3.2'" "a clean repository release goes through (rc=$rc)"
+check "[[ $rc -eq 0 ]] && G log --format=%s devel | grepq -q 'update repository content to 21.3.2'" "a clean repository release goes through (rc=$rc)"
 check "[[ \"\$(G show --name-only --format= devel | sort | tr '\\n' ' ')\" == '.tools/repo-release README.md docs/index.md ' ]]" "its repository commit holds .tools/repo-release, README.md and docs/index.md"
 check "[[ -n \"\$(G tag -l 21.3.2)\" ]] && [[ \"\$(G branch --show-current)\" == devel ]]" "the tag exists and the tree is back on devel"
-check "[[ \$(calls '$W/push.log') -ge 2 ]] && ! grep -v 'push \(origin\|gitlab\)' '$W/push.log' | grep -q ." "every push was refused by the fake git and goes to origin or gitlab only"
+check "[[ \$(calls '$W/push.log') -ge 2 ]] && ! grep -v 'push \(origin\|gitlab\)' '$W/push.log' | grepq -q ." "every push was refused by the fake git and goes to origin or gitlab only"
 
 # 10c. a push that fails stops the release and says so; a legacy branch that cannot be merged stops it before the tag
 mkrepo; reset_logs
@@ -131,7 +131,7 @@ check "[[ $rc -eq 0 ]] && [[ \$(calls '$W/push.log') -eq 2 ]] && [[ \"\$(G branc
 
 # 11. at the end, the fakes were the only things called
 check "[[ ! -s '$W/gpg.log' ]] && [[ -z \"\$(ls -A '$GNUPGHOME')\" ]]" "gpg was never called and the temporary GNUPGHOME is empty (nothing signed for real)"
-check "! grep -v '^aws s3 ls\|^aws s3api \(head-object\|put-object\|list-objects-v2\)\|^aws s3 sync' '$W/aws.log' | grep -q . && ! grep -q -e '--delete' '$W/aws.log'" "the fake aws saw no command other than s3 ls, head-object, put-object, list-objects-v2 or sync, and no --delete"
+check "! grep -v '^aws s3 ls\|^aws s3api \(head-object\|put-object\|list-objects-v2\)\|^aws s3 sync' '$W/aws.log' | grepq -q . && ! grep -q -e '--delete' '$W/aws.log'" "the fake aws saw no command other than s3 ls, head-object, put-object, list-objects-v2 or sync, and no --delete"
 
 echo "summary: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

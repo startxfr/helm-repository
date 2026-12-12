@@ -14,6 +14,9 @@ PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$*"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$*"; }
 check() { if eval "$1"; then ok "$2"; else bad "$2"; fi; }
+# grep that reads the whole input before it answers. `producer | grep -q` ends the producer with SIGPIPE when grep stops at the first match, and under
+# pipefail the pipeline then fails (or, negated with !, passes) depending on timing: a check must not depend on that.
+grepq() { local in; in=$(cat); grep "$@" <<<"$in"; }
 
 for v in $(compgen -e | grep '^AWS_' || true); do unset "$v"; done
 export HOME=$W/home GNUPGHOME=$W/gnupg AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true

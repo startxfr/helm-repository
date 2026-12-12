@@ -31,8 +31,8 @@ release > "$W/out1" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && G tag -v 21.3.2 >/dev/null 2>&1" "the release tag verifies with git tag -v (rc=$rc)"
 check "[[ \"\$(validsig 21.3.2)\" == \"$OWNER\" ]]" "the tag is signed by the owner key (VALIDSIG primary fingerprint)"
 check "grep -q 'will be signed by $OWNER' '$W/out1' && grep -q 'signed by $OWNER and verified' '$W/out1'" "the fingerprint is printed before the release and after the tag"
-check "[[ \"\$(G cat-file -t 21.3.2)\" == tag ]] && ! G tag -l --format='%(contents)' 21.3.2 | grep -q UNSIGNED" "the tag is an annotated tag without the UNSIGNED marker"
-check "[[ \$(calls '$W/push.log') -ge 2 ]] && ! grep -v 'push \(origin\|gitlab\)' '$W/push.log' | grep -q ." "the pushes went to origin and gitlab only, refused by the fake git"
+check "[[ \"\$(G cat-file -t 21.3.2)\" == tag ]] && ! G tag -l --format='%(contents)' 21.3.2 | grepq -q UNSIGNED" "the tag is an annotated tag without the UNSIGNED marker"
+check "[[ \$(calls '$W/push.log') -ge 2 ]] && ! grep -v 'push \(origin\|gitlab\)' '$W/push.log' | grepq -q ." "the pushes went to origin and gitlab only, refused by the fake git"
 
 # 2. the key pinned in .tools/config (full fingerprint)
 mkrepo; reset_logs; pin "$OWNER"
@@ -71,12 +71,12 @@ check "[[ $rc -eq 0 ]] && [[ \"\$(validsig 21.3.2)\" == \"$OTHER\" ]]" "the pin 
 # 5. the escape: environment only, UNSIGNED in the tag, a warning on every step
 mkrepo; reset_logs
 RELEASE_UNSIGNED_TAG=yes release > "$W/out7" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]] && ! G tag -v 21.3.2 >/dev/null 2>&1 && G tag -l --format='%(contents)' 21.3.2 | grep -q 'UNSIGNED' && grep -c 'UNSIGNED' '$W/out7' | grep -q '[2-9]'" "RELEASE_UNSIGNED_TAG=yes gives an UNSIGNED tag, said in its message and warned about at the start and at the tag"
-check "grep -q '^RELEASE_TAG_SIGN=\"enabled\"' '$ROOT/.tools/config' && ! grep -q 'RELEASE_UNSIGNED_TAG' '$ROOT/.tools/config' | grep -v '^#'; grep -v '^#' '$ROOT/.tools/config' | grep -q 'RELEASE_UNSIGNED_TAG' && false || true" "the default is enabled and the escape is not set in .tools/config"
+check "[[ $rc -eq 0 ]] && ! G tag -v 21.3.2 >/dev/null 2>&1 && G tag -l --format='%(contents)' 21.3.2 | grepq -q 'UNSIGNED' && grep -c 'UNSIGNED' '$W/out7' | grepq -q '[2-9]'" "RELEASE_UNSIGNED_TAG=yes gives an UNSIGNED tag, said in its message and warned about at the start and at the tag"
+check "grep -q '^RELEASE_TAG_SIGN=\"enabled\"' '$ROOT/.tools/config' && ! grep -q 'RELEASE_UNSIGNED_TAG' '$ROOT/.tools/config' | grep -v '^#'; grep -v '^#' '$ROOT/.tools/config' | grepq -q 'RELEASE_UNSIGNED_TAG' && false || true" "the default is enabled and the escape is not set in .tools/config"
 
 # 6. nothing of the keyring of the owner was touched, and the agent is stopped
 check "[[ -d '$GNUPGHOME' && \"\$GNUPGHOME\" == '$W/gnupg' && \"\$HOME\" == '$W/home' ]] && [[ ! -s '$W/gpg.log' ]]" "the keyring is the temporary one (GNUPGHOME and HOME under $W)"
-check "[[ ! -s '$W/aws.log' ]] || ! grep -v '^aws s3 ls\|^aws s3api \(head-object\|put-object\|list-objects-v2\)\|^aws s3 sync' '$W/aws.log' | grep -q ." "the fake aws saw no command other than s3 ls, cp or sync"
+check "[[ ! -s '$W/aws.log' ]] || ! grep -v '^aws s3 ls\|^aws s3api \(head-object\|put-object\|list-objects-v2\)\|^aws s3 sync' '$W/aws.log' | grepq -q ." "the fake aws saw no command other than s3 ls, cp or sync"
 gpgconf --kill gpg-agent >/dev/null 2>&1; sleep 1
 check "! ls '$GNUPGHOME'/S.gpg-agent* >/dev/null 2>&1" "the temporary gpg agent was stopped (no agent socket left)"
 
