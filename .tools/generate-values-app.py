@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generate charts/cluster-argocd/values-app-<chart>.yaml from charts/<chart>/examples/argocd/*.yaml.
 
-The generated file follows the pattern documented in CLAUDE.md ("cluster-argocd values-app pattern"):
+The generated file follows the pattern documented in charts/CLAUDE.md ("cluster-argocd values-app pattern"):
   - one AppProject named <prefix>-<name> (infra- for cluster-*, chaos- for chaos-*, app- for example-*, the chart name
     for the other charts), built from the example appproject.yaml;
   - one Application per examples/argocd/application-<suffix>.yaml, named <project>-<suffix>, with the sync-wave of the

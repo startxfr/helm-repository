@@ -242,4 +242,4 @@ oc wait --for=delete application/cluster-crunchy-operator -n openshift-gitops --
 oc delete application cluster-crunchy-project -n openshift-gitops
 ```
 
-> **If a namespace gets stuck Terminating** (operator deleted before its CR): patch the CR to remove the orphaned finalizer, then patch the Application to remove `resources-finalizer.argocd.argoproj.io`. See the [CLAUDE.md emergency cleanup section](../../CLAUDE.md) for the exact commands.
+> **If a namespace gets stuck Terminating** (operator deleted before its CR): patch the CR to remove the orphaned finalizer, then patch the Application to remove `resources-finalizer.argocd.argoproj.io`. See the [CLAUDE.md emergency cleanup section](../../charts/CLAUDE.md) for the exact commands.
