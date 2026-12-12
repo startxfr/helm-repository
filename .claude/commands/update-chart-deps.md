@@ -50,7 +50,7 @@ You are executing the update-chart-deps command. Arguments: `$ARGUMENTS`
 
 ```bash
 export PATH="/home/cl/.local/bin:$PATH"
-git status --short                         # must be clean (no release or other session running)
+git status --short                         # must be clean and committed, on devel (a release stops on any other change)
 python3 .tools/bump-pins.py --check-offline   # every pin must already be lower than its chart version
 ```
 

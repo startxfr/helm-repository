@@ -75,7 +75,7 @@ help:
 	@echo "    make archive                        Push active archive repos  (HELM_REPO_ARCHIVE_RELEASES in .tools/config)"
 	@echo "    make archive-legacy                 Push legacy archive repos  (HELM_REPO_LEGACY_RELEASES in .tools/config)"
 	@echo "    make sync-pull                      S3 → local .reposync (download)"
-	@echo "    make sync-push                      local .reposync → S3 (upload + delete)"
+	@echo "    make sync-push                      local .reposync → S3 (creates the missing keys only, no replace, no delete)"
 	@echo ""
 	@echo "  Danger"
 	@echo "    make delete      CHART=<name>       Delete chart from disk, git, and S3"

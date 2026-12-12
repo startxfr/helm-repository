@@ -16,7 +16,7 @@ No arguments. The version is inherited from the master branch state (already pro
 2. Merges `master` → `stable`
 3. Runs `make publish` - regenerates stable + noschema + release-XX repos and uploads to S3
 6. Pushes `stable` to `origin` and `gitlab`
-7. Creates a signed git tag for the release (`git tag -s`, verified with `git tag -v` before it is pushed)
+7. Creates a git tag signed by the pinned key (`git tag -u <RELEASE_TAG_SIGNKEY>`, verified with `git tag -v` before it is pushed)
 8. Returns to `devel`
 
 **Does NOT** bump chart versions (that was done by `/release-devel`).
@@ -79,6 +79,8 @@ git merge master --no-edit -m "chore: merge master into stable for release <vers
 
 **Step 5 - Publish stable+noschema+current repos**
 
+Before publishing, refresh the local mirror: `./sx-helm syncfroms3` (asks for a confirmation). The new index is compared with the one that is served and the publish stops when the mirror lacks a served version; published packages are never replaced and nothing is deleted (see "Release guards" in CLAUDE.md).
+
 ```bash
 make publish
 ```
@@ -92,7 +94,7 @@ The propagation to the `stable-4.x` branches is retired (decision 2026-11-19): t
 The tag is signed with the key of the release owner (ADR-0010). The owner types the passphrase or touches the token when gpg asks for it: a session never types, reads or stores it, and never uses another key. The expected signer is the key "Startx DevTeam <dev@startx.fr>", fingerprint `FAC998719FEFFB2E03E119EE0F36B25015D3A34D` (`RELEASE_TAG_SIGNKEY` in `.tools/config`; it also signs every package). Its public key is `docs/pgp_keys.asc`: anyone verifies a tag with `gpg --import docs/pgp_keys.asc` then `git tag -v <version>`, and the `Primary key fingerprint` line must be that fingerprint. Check it before the push. Never push a tag that does not verify, or that is signed by another key. An unsigned tag is only created by the repository release with `RELEASE_UNSIGNED_TAG=yes` set by the owner, and says UNSIGNED in its message.
 
 ```bash
-git tag -s "<version>" -m "[release/<version>] stable release"
+git tag -u FAC998719FEFFB2E03E119EE0F36B25015D3A34D "<version>" -m "[release/<version>] stable release"
 git tag -v "<version>"      # must report a good signature of the release owner key
 git push origin "<version>"
 git push gitlab "<version>"

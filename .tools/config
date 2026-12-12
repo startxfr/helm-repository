@@ -68,7 +68,7 @@ RELEASE_CHANGED_ONLY="true"
 # Release guard (ADR-0010, WP-0004): a release commits only the files it writes (Chart.yaml, README.md and the docs copy of the chart;
 # .tools/repo-release, README.md and docs/index.md for the repository) and stops when git lists any other change in the chart directory
 # (untracked and ignored files included) or, for a repository release, anywhere in the tree. It also refuses to run outside $WORK_BRANCH.
-# Environment variable, not a setting of this file: RELEASE_ALLOW_PATHS="path ..." lists repository relative files or directories that
+# Environment variable, not a setting of this file: RELEASE_ALLOW_PATHS="path ..." lists repository relative FILES (never directories) that
 # one release may carry. They are printed, committed with the chart bump and named in its commit message. Leave it unset by default.
 
 # Release tags AND packages are signed with ONE key, pinned here by its full fingerprint (ADR-0008, ADR-0010, WP-0003): the key

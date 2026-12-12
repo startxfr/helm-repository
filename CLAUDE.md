@@ -53,7 +53,7 @@ Never edit hardcoded values inside `.tools/cli` or `sx-helm`; all tunables are i
 
 ### Key .tools/config variables
 
-`STABLE_MAINRELEASE` / `STABLE_SUBRELEASE` · `WORK_BRANCH` / `MASTER_BRANCH` / `STABLE_BRANCH` · `HELM_REPO_AWSBUCKET` / `HELM_REPO_AWSDC` · `HELM_REPO_BASEURL` · `DOC_ADD_HISTORY` · `HELM_REPO_ARCHIVE_RELEASES` / `HELM_REPO_LEGACY_RELEASES` · `HISTORY_PRUNE` / `HISTORY_KEEP_RECENT` / `HISTORY_GENERIC_REGEX`
+`STABLE_MAINRELEASE` / `STABLE_SUBRELEASE` · `WORK_BRANCH` / `MASTER_BRANCH` / `STABLE_BRANCH` · `HELM_REPO_AWSBUCKET` / `HELM_REPO_AWSDC` / `HELM_REPO_AWSPROFILE` · `HELM_REPO_BASEURL` · `RELEASE_TAG_SIGN` / `RELEASE_TAG_SIGNKEY` / `SXHELM_SIGN_KEY` · `DOC_ADD_HISTORY` · `HELM_REPO_ARCHIVE_RELEASES` / `HELM_REPO_LEGACY_RELEASES` · `HISTORY_PRUNE` / `HISTORY_KEEP_RECENT` / `HISTORY_GENERIC_REGEX`
 
 ### README History pruning
 
@@ -92,18 +92,19 @@ make publish-chart  CHART=cluster-nmstate
 make lint/test/schema/package  CHART=cluster-nmstate
 make lint-all / test-all / package-all
 make archive / archive-legacy
-make sync-pull  # S3 → local .reposync
-make sync-push  # local .reposync → S3 (--delete, use with care)
-make delete     CHART=cluster-nmstate [FORCE_DELETE=yes]
+make sync-pull  # S3 → local .reposync (same as ./sx-helm syncfroms3)
+make sync-push  # local .reposync → S3: creates the missing keys only, never replaces or deletes
+make delete     CHART=cluster-nmstate [FORCE_DELETE=yes]  # needs RELEASE_CONFIRM_S3_DELETE=yes, see Release guards
 ```
 
-`INTERACTIVE=false` by default in Makefile. `sync-push` deletes remote files not present locally — always `sync-pull` first.
+`INTERACTIVE=false` by default in Makefile. Run `make sync-pull` (`./sx-helm syncfroms3`) before every `make publish`: the new index is compared with the one that is served, and a local mirror that lacks a served version stops the publish (see Release guards).
 
 ### Release flow (single chart)
 
-1. `make release CHART=<name>` — bumps Chart.yaml, replaces `targetRevision` in README, appends history row, syncs to `docs/charts/`, signs, packages, uploads `.tgz`+`.prov` to `.reposync/stable/` **and** `.reposync/$STABLE_MAINRELEASE/`, uploads to S3.
+0. Edit, review and **commit** the chart changes on `devel`: a release commits only the files it writes and stops on any other change (see Release guards).
+1. `make release CHART=<name>` — bumps Chart.yaml, replaces `targetRevision` in README, appends history row, syncs to `docs/charts/`, signs (the pinned key), packages, uploads `.tgz`+`.prov` to `.reposync/stable/` **and** `.reposync/$STABLE_MAINRELEASE/`, uploads to S3 (a published package is never replaced).
 2. `make publish` — regenerates Helm index for stable/current repos (noschema is frozen), syncs to S3.
-3. Commit and push (`devel` → `master` → `stable` → tag).
+3. Push (`devel` → `master` → `stable` → signed tag).
 
 **Pins**: `make release` rewrites the internal pins of the chart on the published versions below its new version (ADR-0006) and stops, writing nothing, when the index is unreachable or a dependency has no published version. A fix in `project`/`operator` does **not** reach its dependents by itself: (1) release and publish the dependency, (2) release the dependents that must take it **at a version above the dependency's** (project fixed and published as 21.3.413: `VERSION=21.3.414 make release CHART=<name>`; at 21.3.413 the pin would resolve to the version below, and the release prints a `WARNING` saying so). `sx-helm changed-charts` lists the dependents to release again and the version to exceed (`.tools/bump-pins.py --lagging`). `ci-check.sh static` proves offline that every pin is lower than its chart version; `.tools/bump-pins.py --check` and `release-preflight.sh` prove online that it is published; `release-verify.sh` checks the packages after a release.
 
@@ -115,7 +116,7 @@ The release owner runs the chain by hand, nothing is merged, tagged or pushed be
 2. `.tools/release-preflight.sh` — read-only checks (pins published, schema, ArgoCD examples, contract and pin tests).
 3. `make publish` — regenerates the indexes (stable, release-N).
 4. `.tools/release-postflight.sh` and `.tools/release-verify.sh <next> [chart ...]` — read-only checks of what is served.
-5. Promotion to `stable` and annotated tag, by hand.
+5. Promotion to `stable` and signed annotated tag (`git tag -u <RELEASE_TAG_SIGNKEY>`, the pinned key, verified with `git tag -v`), by hand.
 
 `make release-all` does steps 1 to 5 in one go (bump + merge devel→master→stable + tag + push): it is not the normal path, use it only when the release owner asks for it.
 
@@ -124,6 +125,21 @@ The release owner runs the chain by hand, nothing is merged, tagged or pushed be
 **Repository version**: a single-chart release (`make release CHART=`) does **not** update `.tools/repo-release`. After a batch of partial releases, set it by hand to the highest released version and commit it (the tag of `/release-stable` uses it, and an existing tag cannot be reused).
 `make publish` itself merges `devel` into `master` and pushes both. Before releasing after a long network outage, make sure the Helm repository cache is fresh (`helm repo update`), otherwise dependency resolution fails and nothing is packaged.
 
+### Release guards (security phase 0)
+
+The release tooling refuses what it cannot prove; none of these is bypassed by a session. Owner-only variables are set by the release owner for one run, never by a session on its own.
+
+- **Commit before releasing, on `devel` only.** A release runs on `$WORK_BRANCH` (`devel`) and stops anywhere else. It commits explicit paths only (the files it writes: `Chart.yaml`, `README.md`, the `docs/charts/` copy; for the repository release `.tools/repo-release`, `README.md`, `docs/index.md`) and stops, before bumping anything, on any other change in the chart directory (untracked and ignored files included) or, for a repository release, in the tree. Nothing is staged when a release starts. `RELEASE_ALLOW_PATHS="path ..."` (owner only) names **files** that exist, or tracked files deleted on purpose, that one release may carry; directories are refused, and the paths are printed and named in the commit message.
+- **One key signs the tags and the packages.** `RELEASE_TAG_SIGNKEY` in `.tools/config` pins the full fingerprint (public key: `docs/pgp_keys.asc`). The tag is created with `git tag -u`, verified, and its signer compared with the pin; after each package the signer of its `.prov` is verified with gpg against `docs/pgp_keys.asc`, and a package signed by another key is deleted and the release stops. `SXHELM_SIGN_KEY` stays a user id (helm cannot select a key by fingerprint) and must match the pinned key alone in the signing keyring. `RELEASE_UNSIGNED_TAG=yes` (owner only) makes one unsigned tag, marked UNSIGNED and warned about at every step. Never push a tag that does not verify.
+- **A published object is never replaced.** Packages and `.prov` files are created with a conditional write (`put-object --if-none-match '*'`); an existing object with the same SHA-256 is skipped, any other bytes, or a doubt (no checksum and no download), refuse the upload. `make sync-push` creates the missing keys only. `make publish` syncs packages first, the index last, never with `--delete`.
+- **An index never loses a version.** Before a publish, the new `index.yaml` is compared with the served one (`.tools/index-guard.py`: versions, digests, urls). A stale or incomplete local mirror stops the publish: run `./sx-helm syncfroms3` first. `INDEX_ALLOW_REMOVE` lists the versions that may disappear: it is set by the tool after a confirmed delete, a session never sets it (`make publish` also reads it from the environment, and it then passes the guard).
+- **A delete names its keys.** `make delete CHART=<name>` lists the objects of that chart and needs `RELEASE_CONFIRM_S3_DELETE=yes` (owner only) plus the chart name typed when interactive. `.claude/settings.json` denies, among others, `make delete`, `make sync-push`, `./sx-helm synctos3` and `aws s3 rm` to sessions.
+- **One AWS entry point.** Every call goes through `awsCmd`, which adds `--profile $HELM_REPO_AWSPROFILE` when set (the owner opens the session, MFA included; the tooling never assumes a role).
+
+The owner-only variables (`RELEASE_ALLOW_PATHS`, `RELEASE_UNSIGNED_TAG`, `RELEASE_CONFIRM_S3_DELETE`, `INDEX_ALLOW_REMOVE`, `FORCE_DELETE`) are protected by this rule only: the deny list of `.claude/settings.json` does not cover them (residual risk of ADR-0012).
+
+Tests of these guards: `tests/release/` (`explicit-paths.sh`, `signed-tags.sh`, `immutable-publication.sh`, `package-signer.sh`), run with fake `aws`, `curl`, `git` pushes and temporary `HOME` and `GNUPGHOME`; nothing reaches S3 or the git remotes.
+
 ### Environment variables (cli)
 
 | Variable       | Default | Purpose                                            |
@@ -131,7 +147,11 @@ The release owner runs the chain by hand, nothing is merged, tagged or pushed be
 | `INTERACTIVE`  | `true`  | `false` = skip `read -r` prompts (mandatory in CI) |
 | `VERSION`      | `""`    | Force specific version instead of auto-increment   |
 | `DESC`         | `""`    | Force release description                          |
-| `FORCE_DELETE` | `""`    | `yes` = skip delete confirmation                   |
+| `FORCE_DELETE` | `""`    | release owner only: `yes` = skip delete confirmation |
+| `RELEASE_ALLOW_PATHS` | `""` | release owner only: files (not directories) that one release may commit besides its own |
+| `RELEASE_UNSIGNED_TAG` | `""` | release owner only: `yes` = one unsigned tag, marked UNSIGNED |
+| `RELEASE_CONFIRM_S3_DELETE` | `""` | release owner only: `yes` = allow `make delete` to remove the objects of one chart |
+| `INDEX_ALLOW_REMOVE` | `""` | release owner only: versions the new index may lose; set by the tool after a confirmed delete, never by a session |
 
 ---
 
@@ -326,7 +346,7 @@ for item in d['items']:
 1. Update `appVersion` in `Chart.yaml`
 2. Update version, channel, namespace names in `values.yaml` and all `values-startx*.yaml`
 3. Add `## Deploy with ArgoCD` section to `README.md`; `cp README.md docs/charts/<name>.md`
-4. `make release CHART=<name>` then `make publish` — publishes to S3
+4. Review and commit steps 1–3 on `devel`, then `make release CHART=<name>` and `make publish` — publishes to S3 (a release stops on uncommitted changes)
 5. Deploy the 3 ArgoCD Applications on test cluster using the newly published `targetRevision`
 6. Verify sync; fix values/templates if needed; re-release if needed
 7. Update CLAUDE.md charts-done list

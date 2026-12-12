@@ -64,13 +64,13 @@ If confirmed: `git checkout devel`. If not, stop.
 
 Run: `git status --short`
 
-If there are uncommitted changes, print:
+If there are uncommitted changes, stop:
 ```
-⚠ Working tree has uncommitted changes:
+✗ Working tree has uncommitted changes:
 <status output>
-Continue anyway? [y/N]
+Review and commit them first: the release commits only the files it writes and stops on any other change.
 ```
-Stop if not confirmed.
+A file that must travel with the release is named by the owner in `RELEASE_ALLOW_PATHS="path ..."` (files, never directories): never set it on your own.
 
 **Step 3 - Show current state and ask confirmation**
 
@@ -101,6 +101,8 @@ INTERACTIVE=false VERSION=<new_version> DESC="<desc>" make release-charts
 ```
 
 **Step 5 - Publish devel repo**
+
+Before publishing, refresh the local mirror: `./sx-helm syncfroms3` (asks for a confirmation). The new index is compared with the one that is served and the publish stops when the mirror lacks a served version; published packages are never replaced and nothing is deleted (see "Release guards" in CLAUDE.md).
 
 Run:
 ```bash

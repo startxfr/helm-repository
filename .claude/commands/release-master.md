@@ -80,6 +80,8 @@ git merge devel --no-edit -m "chore: merge devel into master for release <versio
 
 **Step 5 - Publish stable+noschema+current repos**
 
+Before publishing, refresh the local mirror: `./sx-helm syncfroms3` (asks for a confirmation). The new index is compared with the one that is served and the publish stops when the mirror lacks a served version; published packages are never replaced and nothing is deleted (see "Release guards" in CLAUDE.md).
+
 ```bash
 make publish
 ```

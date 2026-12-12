@@ -17,7 +17,7 @@ Examples:
 
 ## What this command does
 
-1. Verifies the current branch is `devel` (warns and asks confirmation otherwise)
+1. Verifies the current branch is `devel` and that every change is committed (a release runs on `devel` only and stops on any other change: commit first)
 2. Shows the chart's current version and proposes the next patch version
 3. Asks for confirmation (version + description) before making any change
 4. Runs `make release CHART=<name>` - bumps Chart.yaml, re-resolves the internal dependency pins on the published versions below the new version (ADR-0006), adds README history row, packages, uploads .tgz to S3
@@ -50,13 +50,13 @@ Set `CHART_NAME`, `FORCE_VERSION` (empty if not given), `FORCE_DESC` (empty if n
 
 Run: `git branch --show-current`
 
-If not `devel`, print a warning:
+If not `devel`, stop: the release tool refuses to run on another branch.
 ```
-⚠ Current branch is <branch>, not devel.
-The release-chart skill is designed to run on devel.
-Continue anyway? [y/N]
+✗ Current branch is <branch>, not devel. A release runs on devel only.
 ```
-Stop if not confirmed.
+
+Run: `git status --short`
+If anything is listed, stop and ask the owner to review and commit it first (`make release` commits only the files it writes and stops on any other change in the chart directory). A file that must travel with the release is named by the owner in `RELEASE_ALLOW_PATHS="path ..."` (files, never directories): never set it on your own.
 
 **Step 2 - Check chart exists**
 
@@ -90,6 +90,8 @@ INTERACTIVE=false VERSION=<new_version> DESC="<desc>" make release CHART=$CHART_
 ```
 
 **Step 5 - Publish devel repo**
+
+Before publishing, refresh the local mirror: `./sx-helm syncfroms3` (asks for a confirmation). The new index is compared with the one that is served and the publish stops when the mirror lacks a served version; published packages are never replaced and nothing is deleted (see "Release guards" in CLAUDE.md).
 
 Run:
 ```bash
