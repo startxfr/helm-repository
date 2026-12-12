@@ -10,6 +10,38 @@ This chart is part of the [cluster-xxx startx helm chart series](https://helm-re
 Read the [startx helm-repository homepage](https://helm-repository.readthedocs.io) for
 more information on how to use these resources.
 
+### Secret of the admin account
+
+The chart ships **no admin password hash and no token signing key**. The Kargo API reads both from an existing `Secret`
+(`kargo.api.secret.name`, default `kargo-api-admin`), which you create in the namespace of the release before the API starts
+(the pod waits for it). Never put these values in Git, in a values file or in an ArgoCD `Application`:
+
+```bash
+PASS=$(openssl rand -base64 24)                                # the admin password: keep it in your password manager
+HASH=$(htpasswd -bnBC 10 "" "$PASS" | tr -d ':\n')              # bcrypt hash of that password
+KEY=$(openssl rand -base64 48 | tr -d '=+/' | head -c 32)       # key that signs the admin tokens
+oc create secret generic kargo-api-admin -n <namespace> \
+  --from-literal=ADMIN_ACCOUNT_PASSWORD_HASH="$HASH" \
+  --from-literal=ADMIN_ACCOUNT_TOKEN_SIGNING_KEY="$KEY"
+```
+
+For real users configure OIDC (`kargo.api.oidc`) and disable the admin account (`kargo.api.adminAccount.enabled: false`) once it works.
+With the Helm CLI you can instead set `kargo.api.secret.name: ""` and pass `kargo.api.adminAccount.passwordHash` and
+`kargo.api.adminAccount.tokenSigningKey` on the command line (`--set`, never in a file kept in Git): the upstream chart then
+builds the Secret and stops with an error when one of the two values is missing.
+
+### Upgrading a Kargo deployed with an earlier version
+
+Earlier packages shipped a fixed admin password hash (whose password was written next to it) and a fixed token signing key, both
+public. A Kargo installed with them can be logged into as admin and can have its admin tokens forged: treat it as exposed.
+
+1. Create the Secret `kargo-api-admin` as above, with a new password hash and a new signing key.
+2. Upgrade to this version. The chart stops creating the Secret `kargo-api`, and the API restarts on the new one.
+3. Every token signed with the old key is now refused, and the old password no longer works. Check who used the admin account (audit
+   logs of the API, `oc logs deploy/kargo-api`) and rotate anything the admin account could reach.
+
+Packages already published keep their old values (they are immutable): do not install an earlier version of this chart.
+
 ## Deploy this helm chart on openshift
 
 ### 1. Connect to your Openshift cluster
@@ -65,6 +97,9 @@ Values files without a detailed section above (each one is a complete set of val
 
 ## Deploy with ArgoCD
 
+The Secret `kargo-api-admin` is a prerequisite (see "Secret of the admin account"): create it in `kargo-system` once the
+namespace exists (after the project wave), outside Git. The API pod stays pending until it exists, then starts without a new sync.
+
 ### AppProject
 
 ```bash
@@ -100,3 +135,4 @@ oc apply -k .
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.472 | 2026-12-12 | Security: no default admin password hash nor token signing key, use the existing Secret kargo-api-admin and rotate the credentials of any Kargo deployed with earlier defaults |
