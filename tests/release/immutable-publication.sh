@@ -15,7 +15,7 @@ sha() { sha256sum "$1" | cut -d' ' -f1; }
 put() { mkdir -p "$(dirname "$B/$1")"; printf '%s' "$2" > "$B/$1"; openssl dgst -sha256 -binary "$B/$1" | base64 -w0 > "$B/$1.sha256"; }
 file() { printf '%s' "$2" > "$W/$1"; echo "$W/$1"; }
 puts() { grep -c 'put-object' "$W/aws.log"; }
-newrepo() { cat "$W/aws.log" >> "$W/aws-all.log" 2>/dev/null; mkrepo; reset_logs; rm -rf "$FAKE_S3_DIR" "$FAKE_SERVED"; mkdir -p "$B" "$FAKE_SERVED"; unset FAKE_S3_NO_CHECKSUM FAKE_S3_MULTIPART FAKE_S3_HEAD_STATUS FAKE_CURL_CODE FAKE_HELM_INDEX INDEX_ALLOW_REMOVE; }
+newrepo() { cat "$W/aws.log" >> "$W/aws-all.log" 2>/dev/null; mkrepo; reset_logs; rm -rf "$FAKE_S3_DIR" "$FAKE_SERVED"; mkdir -p "$B" "$FAKE_SERVED"; unset FAKE_S3_NO_CHECKSUM FAKE_S3_COMPOSITE FAKE_S3_MULTIPART FAKE_S3_HEAD_STATUS FAKE_CURL_CODE FAKE_HELM_INDEX INDEX_ALLOW_REMOVE; }
 
 # 1. a package or provenance file is created once, never replaced
 newrepo; put stable/demo-21.3.2.tgz "published bytes"
@@ -38,6 +38,16 @@ FAKE_S3_NO_CHECKSUM=1 FAKE_S3_MULTIPART=1 run awsS3FileUpload "$(file old-1.0.0.
 check "[[ $rc -ne 0 ]] && [[ \"\$(cat $B/stable/old-1.0.0.tgz)\" == 'multipart bytes' ]] && [[ \$(puts) -eq 0 ]]" "no checksum on S3 and different bytes: refused"
 FAKE_S3_NO_CHECKSUM=1 FAKE_CURL_CODE=500 run awsS3FileUpload "$(file old-1.0.0.tgz 'multipart bytes')" stable > "$W/o6" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'cannot be downloaded to compare' '$W/o6' && [[ \$(puts) -eq 0 ]]" "no checksum and the download fails: refused (never overwritten on a doubt)"
+# 2b. a composite checksum ("<base64>-<parts>", a multipart upload) is no proof: it is treated as absent and the object is downloaded and compared
+newrepo; put stable/old-1.0.0.tgz "multipart bytes"
+: > "$FAKE_CURL_LOG"
+FAKE_S3_COMPOSITE=1 FAKE_S3_MULTIPART=1 run awsS3FileUpload "$(file old-1.0.0.tgz 'multipart bytes')" stable > "$W/o4b" 2>&1; rc=$?
+check "[[ $rc -eq 0 ]] && grep -q 'identical: skipped' '$W/o4b' && grep -q 'curl.*--proto =https' '$FAKE_CURL_LOG' && [[ \$(puts) -eq 0 ]]" "a composite checksum on S3: the object is downloaded and compared by SHA-256, identical is kept"
+FAKE_S3_COMPOSITE=1 FAKE_S3_MULTIPART=1 run awsS3FileUpload "$(file old-1.0.0.tgz 'different bytes')" stable > "$W/o4c" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && grep -q 'other bytes: refused' '$W/o4c' && [[ \"\$(cat $B/stable/old-1.0.0.tgz)\" == 'multipart bytes' ]] && [[ \$(puts) -eq 0 ]]" "a composite checksum and different bytes: refused, the object is unchanged"
+FAKE_S3_COMPOSITE=1 FAKE_CURL_CODE=500 run awsS3FileUpload "$(file old-1.0.0.tgz 'multipart bytes')" stable > "$W/o4d" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && grep -q 'cannot be downloaded to compare' '$W/o4d' && [[ \$(puts) -eq 0 ]]" "a composite checksum and the download fails: refused (no proof, no overwrite)"
+
 FAKE_S3_HEAD_STATUS=403 run awsS3FileUpload "$(file new-1.0.0.tgz 'x')" stable > "$W/o7" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'cannot tell whether' '$W/o7' && [[ \$(puts) -eq 0 ]] && [[ ! -e $B/stable/new-1.0.0.tgz ]]" "an answer that is not a clean 404 (here 403) refuses the upload"
 

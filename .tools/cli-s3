@@ -41,7 +41,7 @@ function awsS3ContentType {
 }
 
 # Is the object s3://$2/$3 byte for byte the local file $1 ? Returns 0 identical, 1 different, 3 absent, 2 not provable (refuse then).
-# The proof is the SHA-256 of the object: the checksum S3 holds when there is one, else the object downloaded over the public HTTPS URL.
+# The proof is the SHA-256 of the object: the checksum S3 holds when it is a whole-object one, else the object downloaded over the public HTTPS URL.
 # An ETag is not used: it is a MD5 only for a single part upload, and older packages were uploaded in several parts.
 function awsS3ObjectIdentical {
     local file=$1 bucket=$2 key=$3 head local_b64 remote_b64 tmp local_hex remote_hex
@@ -53,6 +53,9 @@ function awsS3ObjectIdentical {
     fi
     local_b64=$(openssl dgst -sha256 -binary "$file" | base64 -w0)
     remote_b64=$(python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("ChecksumSHA256",""))' <<<"$head" 2>/dev/null)
+    # A multipart upload holds a composite checksum ("<base64>-<parts>"), a checksum of the part checksums: it never equals the SHA-256 of the
+    # whole file, so it proves nothing either way. Treated as absent, the object is downloaded and compared (a plain base64 has no "-").
+    [[ "$remote_b64" == *-* ]] && remote_b64=""
     if [[ -n "$remote_b64" ]]; then
         [[ "$remote_b64" == "$local_b64" ]] && return 0
         return 1

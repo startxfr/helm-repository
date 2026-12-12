@@ -3,6 +3,7 @@
 
 Called as `fake-s3.py aws ...` and `fake-s3.py curl ...` by the two wrappers of the test PATH. Every aws call is appended to $FAKE_AWS_LOG. Switches (environment):
   FAKE_S3_NO_CHECKSUM=1  head-object returns no ChecksumSHA256 (an object uploaded in several parts)
+  FAKE_S3_COMPOSITE=1    head-object returns a composite ChecksumSHA256 ("<base64>-2", what S3 holds for a multipart upload) that is not the SHA-256 of the file
   FAKE_S3_MULTIPART=1    the ETag of every object looks like a multipart one (md5-2)
   FAKE_S3_HEAD_STATUS=403  head-object fails with that status instead of answering
   FAKE_CURL_CODE=500     curl answers that HTTP status whatever the URL
@@ -65,7 +66,7 @@ def aws(argv):
         etag = md5(p) + ('-2' if os.environ.get('FAKE_S3_MULTIPART') else '')
         out = '{"ContentLength": %d, "ETag": "\\"%s\\""' % (os.path.getsize(p), etag)
         if not os.environ.get('FAKE_S3_NO_CHECKSUM') and os.path.exists(p + '.sha256'):
-            out += ', "ChecksumSHA256": "%s"' % open(p + '.sha256').read().strip()
+            out += ', "ChecksumSHA256": "%s%s"' % (open(p + '.sha256').read().strip() if not os.environ.get('FAKE_S3_COMPOSITE') else base64.b64encode(hashlib.sha256(b'parts').digest()).decode(), '-2' if os.environ.get('FAKE_S3_COMPOSITE') else '')
         print(out + '}')
         return 0
     if args[:2] == ['s3api', 'put-object']:
