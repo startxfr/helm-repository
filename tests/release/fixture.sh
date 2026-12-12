@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Shared fixture of tests/release/explicit-paths.sh and tests/release/signed-tags.sh: a throw-away git repository with the real
 # .tools/cli, isolated from the workstation (temporary HOME and GNUPGHOME, AWS_* unset, AWS config files set to /dev/null) and fake aws,
-# helm, git (it refuses and logs every push) and, unless FIXTURE_REAL_GPG=yes, gpg first on PATH. Source it, then call mkrepo and run.
+# helm (unless FIXTURE_REAL_HELM=yes), git (it refuses and logs every push) and, unless FIXTURE_REAL_GPG=yes, gpg first on PATH. The config of the
+# repository has SXHELM_SIGN disabled and no pinned key. Source it, then call mkrepo and run.
 set -uo pipefail
 export LC_ALL=C
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -30,6 +31,7 @@ echo "gpg \$*" >> "$W/gpg.log"
 exit 1
 S
 fi
+if [[ "${FIXTURE_REAL_HELM:-no}" != "yes" ]]; then
 cat > "$W/bin/helm" <<S
 #!/usr/bin/env bash
 echo "helm \$*" >> "$W/helm.log"
@@ -43,6 +45,7 @@ if [[ "\$1" == "package" ]]; then
 fi
 exit 0
 S
+fi
 cat > "$W/bin/git" <<S
 #!/usr/bin/env bash
 for a in "\$@"; do [[ "\$a" == "push" ]] && { echo "git \$*" >> "$W/push.log"; [[ -n "\${FAKE_GIT_PUSH_FAIL:-}" ]] && exit 1; exit 0; }; done
@@ -61,6 +64,8 @@ G() { "$REALGIT" -C "$W/repo" "$@"; }
 mkrepo() {
   rm -rf "$W/repo"; mkdir -p "$W/repo/.tools" "$W/repo/charts/demo/templates" "$W/repo/charts/other" "$W/repo/docs/charts" "$W/repo/docs/repos/stable" "$W/repo/.reposync/stable" "$W/repo/.reposync/21"
   for f in cli cli-s3 config bump-pins.py history-prune.py index-guard.py; do cp "$ROOT/.tools/$f" "$W/repo/.tools/$f"; done
+  # the tests build their own keys: no package signing and no pinned key unless a test asks for them
+  sed -i 's/^SXHELM_SIGN=.*/SXHELM_SIGN="disabled"/; s/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY=""/' "$W/repo/.tools/config"
   echo 21.3.1 > "$W/repo/.tools/repo-release"
   printf 'charts/*/charts\ncharts/*/Chart.lock\n.reposync/*\ncharts/demo/ignored.env\n' > "$W/repo/.gitignore"
   for c in demo other; do

@@ -89,7 +89,7 @@ The propagation to the `stable-4.x` branches is retired (decision 2026-11-19): t
 
 **Step 7 - Create release tag**
 
-The tag is signed with the key of the release owner (ADR-0010). The owner types the passphrase or touches the token when gpg asks for it: a session never types, reads or stores it, and never uses another key. Check that the fingerprint reported by `git tag -v` (the `Primary key fingerprint` line) is the one of the release owner (`RELEASE_TAG_SIGNKEY` in `.tools/config`, or the key of `git config user.signingkey`). Never push a tag that does not verify, or that is signed by another key. An unsigned tag is only created by the repository release with `RELEASE_UNSIGNED_TAG=yes` set by the owner, and says UNSIGNED in its message.
+The tag is signed with the key of the release owner (ADR-0010). The owner types the passphrase or touches the token when gpg asks for it: a session never types, reads or stores it, and never uses another key. The expected signer is the key "Startx DevTeam <dev@startx.fr>", fingerprint `FAC998719FEFFB2E03E119EE0F36B25015D3A34D` (`RELEASE_TAG_SIGNKEY` in `.tools/config`; it also signs every package). Its public key is `docs/pgp_keys.asc`: anyone verifies a tag with `gpg --import docs/pgp_keys.asc` then `git tag -v <version>`, and the `Primary key fingerprint` line must be that fingerprint. Check it before the push. Never push a tag that does not verify, or that is signed by another key. An unsigned tag is only created by the repository release with `RELEASE_UNSIGNED_TAG=yes` set by the owner, and says UNSIGNED in its message.
 
 ```bash
 git tag -s "<version>" -m "[release/<version>] stable release"

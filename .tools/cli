@@ -132,6 +132,104 @@ function gitPushRemotes {
     return $failed
 }
 
+# The fingerprint that must sign the packages and the tags of a release: RELEASE_TAG_SIGNKEY (a full fingerprint, .tools/config), else the
+# key of git user.signingkey. helm package --sign --key takes a user id or an e-mail, never a fingerprint, so the signer is CHECKED after
+# the package is built (releasePackageVerifySigner) instead of being selected by the fingerprint.
+function releaseSigningFingerprint {
+    local key="${RELEASE_TAG_SIGNKEY:-}"
+    if [[ "$key" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+        echo "${key^^}"
+        return 0
+    fi
+    releaseTagFingerprint
+}
+
+# Build a keyring that holds ONLY the pinned public key $1 (a full fingerprint), from the docs/pgp_keys.asc of the repository (reviewed in git,
+# never the served key), in a temporary directory. Prints the path of the keyring; the caller removes its directory (dirname). Fails when
+# docs/pgp_keys.asc does not hold that fingerprint.
+function releasePinnedKeyring {
+    local fpr=${1^^} dir
+    dir=$(mktemp -d) || return 1
+    chmod 700 "$dir"
+    if ! GNUPGHOME=$dir gpg --batch --quiet --import "$PROJECT_PATH/docs/pgp_keys.asc" &>/dev/null \
+        || ! GNUPGHOME=$dir gpg --batch --export "$fpr" > "$dir/pinned.gpg" 2>/dev/null || [[ ! -s "$dir/pinned.gpg" ]]; then
+        rm -rf "$dir"
+        echo -e "\e[31mRelease\e[0m docs/pgp_keys.asc does not hold the pinned key $fpr: nothing can be verified" >&2
+        return 1
+    fi
+    echo "$dir/pinned.gpg"
+}
+
+# Check that the provenance file $1 of a package is signed by the key $2 (a full fingerprint). The signature is verified by gpgv against a
+# keyring that holds only that key (releasePinnedKeyring), and its VALIDSIG status carries the primary key fingerprint of the signer. A
+# signature by any other key, a bad signature, or a pinned key that docs/pgp_keys.asc does not hold is refused.
+function releasePackageVerifySigner {
+    local prov=$1 expected=${2^^} ring status got
+    [[ -s "$prov" ]] || { echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m no provenance file $prov" >&2; return 1; }
+    ring=$(releasePinnedKeyring "$expected") || return 1
+    status=$(gpgv --homedir "$(dirname "$ring")" --keyring "$ring" --status-fd 1 "$prov" 2>/dev/null)
+    rm -rf "$(dirname "$ring")"
+    got=$(awk '/^\[GNUPG:\] VALIDSIG / {print $NF}' <<<"$status" | tail -1)
+    if [[ -z "$got" || "${got^^}" != "$expected" ]]; then
+        echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m $(basename "$prov") has no good signature of the pinned key $expected${got:+ (signed by $got)}" >&2
+        return 1
+    fi
+    echo -e "\e[34mPackage\e[0m $(basename "$prov") signed by $expected"
+}
+
+# Before anything is bumped: helm package --sign picks the FIRST key of the legacy keyring whose user id matches SXHELM_SIGN_KEY. So the
+# keyring must hold the pinned key, and SXHELM_SIGN_KEY must match that key ALONE among the primary keys of the keyring (a second key with
+# the same user id, after a rotation for example, would sign silently); and the pinned public key must be in docs/pgp_keys.asc. Only the
+# fingerprints and user ids of the keyring are read, nothing secret is printed. Checked once per process.
+function releaseSigningPreflight {
+    if [[ "${SXHELM_SIGN:-}" != "enabled" ]]; then
+        echo -e "\e[33mRelease\e[0m \e[33mWARN\e[0m the packages will be UNSIGNED (SXHELM_SIGN is not enabled)" >&2
+        return 0
+    fi
+    [[ "${RELEASE_SIGNING_CHECKED:-}" == "yes" ]] && return 0
+    local fpr listing report ring
+    fpr=$(releaseSigningFingerprint) || return 1
+    if [[ ! -r "$SXHELM_SIGN_KEYRING" ]]; then
+        echo -e "\e[31mRelease\e[0m stopped: the signing keyring $SXHELM_SIGN_KEYRING cannot be read" >&2
+        return 1
+    fi
+    listing=$(gpg --batch --show-keys --with-colons --with-fingerprint "$SXHELM_SIGN_KEYRING" 2>/dev/null)
+    report=$(python3 -I -c '
+import sys
+key, pinned = sys.argv[1], sys.argv[2].upper()
+keys, cur = [], None
+for line in sys.stdin:
+    f = line.rstrip("\n").split(":")
+    if f[0] == "sec":
+        cur = {"fpr": None, "uids": []}
+        keys.append(cur)
+    elif f[0] == "fpr" and cur is not None and cur["fpr"] is None:
+        cur["fpr"] = f[9].upper()
+    elif f[0] == "uid" and cur is not None:
+        cur["uids"].append(f[9])
+    elif f[0] in ("pub", "sub", "ssb"):
+        if f[0] == "pub":
+            cur = None
+print("keys", len(keys))
+print("pinned", "yes" if any(k["fpr"] == pinned for k in keys) else "no")
+print("matching", " ".join(k["fpr"] for k in keys if any(key in u for u in k["uids"])))
+' "$SXHELM_SIGN_KEY" "$fpr" <<<"$listing")
+    if [[ "$(awk '$1=="pinned" {print $2}' <<<"$report")" != "yes" ]]; then
+        echo -e "\e[31mRelease\e[0m stopped: the signing keyring $SXHELM_SIGN_KEYRING does not hold the pinned key $fpr" >&2
+        return 1
+    fi
+    local matching
+    matching=$(awk '$1=="matching" {$1=""; sub(/^ /,""); print}' <<<"$report")
+    if [[ "$matching" != "$fpr" ]]; then
+        echo -e "\e[31mRelease\e[0m stopped: SXHELM_SIGN_KEY '$SXHELM_SIGN_KEY' must match the pinned key $fpr alone in $SXHELM_SIGN_KEYRING, it matches: ${matching:-nothing} (helm signs with the first key that matches)" >&2
+        return 1
+    fi
+    ring=$(releasePinnedKeyring "$fpr") || return 1
+    rm -rf "$(dirname "$ring")"
+    RELEASE_SIGNING_CHECKED=yes
+    echo -e "\e[37mRelease\e[0m the packages will be signed by $fpr (checked after each package)"
+}
+
 # Stop when something is staged: a merge commit (or a checkout, which carries the index along) would take it without anyone naming it.
 function releaseIndexClean {
     local staged
@@ -513,6 +611,7 @@ function routerRelease {
 
     releaseOnWorkBranch || return 1
     releaseTagPreflight || return 1
+    releaseSigningPreflight || return 1
     releaseGuard "repository release" "." || return 1
     echo -e "\e[36mRelease\e[0m committing release to all charts"
     releaseAllCharts "$next_release" "$next_description" || {
@@ -830,7 +929,14 @@ function routerChartPackage {
                 --key "$SXHELM_SIGN_KEY" \
                 --keyring "$SXHELM_SIGN_KEYRING" \
                 --passphrase-file "$SXHELM_SIGN_KEYPASSPHRASEFILE" || package_status=1
+            # The key was chosen by user id: the package only goes on when the signer is the pinned fingerprint
+            if [[ $package_status -eq 0 ]]; then
+                local expected_signer
+                expected_signer=$(releaseSigningFingerprint) && releasePackageVerifySigner "${chart_name}-${current_release}.tgz.prov" "$expected_signer" || package_status=1
+                [[ $package_status -ne 0 ]] && rm -f "${chart_name}-${current_release}.tgz" "${chart_name}-${current_release}.tgz.prov"
+            fi
         else
+            echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m the package of \e[1m$chart_name\e[0m will be UNSIGNED (SXHELM_SIGN is not enabled)" >&2
             echo -e "\e[34mPackage\e[0m package \e[1m$chart_name\e[0m v$current_release"
             helm package "$chart_name" || package_status=1
         fi
@@ -900,6 +1006,7 @@ function routerChartRelease {
 
         local packagename="${chart_name}-${next_release}.tgz"
         releaseOnWorkBranch || return 1
+        releaseSigningPreflight || return 1
         local chart_rel="${chart_dir#"$PROJECT_PATH"/}" docs_copy="docs/charts/${chart_name}.md"
         # Ignored files of the chart directory are looked at too (helm package ships them), except what helm itself writes there
         IGNORED=yes releaseGuard "$chart_name" "$chart_rel $docs_copy" "$chart_rel/Chart.lock" "$chart_rel/charts" || return 1

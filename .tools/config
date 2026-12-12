@@ -30,6 +30,7 @@ HELM_REPO_AWSPROFILE=""
 
 # -- Package signing -----------------------------------------------------------
 SXHELM_SIGN="enabled"
+# User id that selects the key in the legacy keyring (helm cannot select it by fingerprint): the signer is verified against RELEASE_TAG_SIGNKEY
 SXHELM_SIGN_KEY="dev@startx.fr"
 SXHELM_SIGN_KEYRING="${HOME}/.gnupg/secring.gpg"
 SXHELM_SIGN_KEYPASSPHRASEFILE="${HOME}/.ssh/pgp-dev_startx-private_key-passphrase.txt"
@@ -70,14 +71,19 @@ RELEASE_CHANGED_ONLY="true"
 # Environment variable, not a setting of this file: RELEASE_ALLOW_PATHS="path ..." lists repository relative files or directories that
 # one release may carry. They are printed, committed with the chart bump and named in its commit message. Leave it unset by default.
 
-# Release tags are signed (ADR-0010, WP-0003): the repository release creates the tag with git tag -u and checks the signature against the
-# fingerprint of the key, and stops BEFORE bumping anything when gpg or the secret key is missing. RELEASE_TAG_SIGNKEY is the full
-# 40 character fingerprint of the primary secret key of the release owner; empty = the key named by git user.signingkey, resolved to its
-# fingerprint (printed at the start of the release). Only that fingerprint is accepted at verification: git tag -v alone accepts any key
-# of the keyring. Environment variable, not a setting of this file: RELEASE_UNSIGNED_TAG=yes makes one release create an unsigned tag,
-# marked UNSIGNED in its message, with a WARN on every step. The owner types the passphrase (or touches the token): a session never does.
+# Release tags AND packages are signed with ONE key, pinned here by its full fingerprint (ADR-0008, ADR-0010, WP-0003): the key
+# "Startx DevTeam <dev@startx.fr>" whose public part is docs/pgp_keys.asc, so that consumers verify tags and packages with it.
+# - The repository release creates the tag with git tag -u and checks the signature against this fingerprint, and stops BEFORE bumping
+#   anything when gpg or the secret key is missing. git tag -v alone accepts any key of the keyring: only this fingerprint is accepted.
+# - helm package --sign --key cannot take a fingerprint (only a user id or an e-mail, see SXHELM_SIGN_KEY below): after each package the
+#   signer of its .prov is verified with gpg and the package is dropped, and the release stops, if its primary key is not this one.
+# Empty = the key named by git user.signingkey, resolved to its fingerprint (printed at the start of the release).
+# The passphrase of the key is read from a file (SXHELM_SIGN_KEYPASSPHRASEFILE): a session under the owner's account can sign without a
+# prompt. The owner chose this knowingly; the phase 1 fix is a hardware token (WP-0005).
+# Environment variable, not a setting of this file: RELEASE_UNSIGNED_TAG=yes makes one release create an unsigned tag, marked UNSIGNED in
+# its message, with a WARN on every step.
 RELEASE_TAG_SIGN="enabled"
-RELEASE_TAG_SIGNKEY=""
+RELEASE_TAG_SIGNKEY="FAC998719FEFFB2E03E119EE0F36B25015D3A34D"
 
 # noschema is a frozen legacy repository: publish no longer regenerates it. Set to true (or export it) to regenerate.
 HELM_REPO_REPUBLISH_NOSCHEMA="false"

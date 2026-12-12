@@ -19,7 +19,7 @@ check "[[ $rc -eq 0 ]]" "a clean chart releases (rc=$rc)"
 check "[[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md docs/charts/demo.md ' ]]" "the bump commit holds exactly Chart.yaml, README.md and the docs copy ($(files_of_head))"
 check "grep -q '^version: 21.3.2' '$W/repo/charts/demo/Chart.yaml'" "the chart is bumped to 21.3.2"
 check "[[ \$(calls '$W/aws.log') -ge 3 ]] && ! grep -v '^aws s3 ls\|^aws s3api \(head-object\|put-object\)' '$W/aws.log' | grep -q . && grep -q 'put-object.*--if-none-match' '$W/aws.log' && ! grep -q 's3 cp' '$W/aws.log'" "the fake aws saw only s3 ls, head-object and put-object (the package and its provenance are created once, in stable and in 21)"
-check "grep -q '^helm package demo --sign' '$W/helm.log'" "the package was built by the fake helm, signed by it (no real signing)"
+check "grep -q '^helm package demo' '$W/helm.log' && ! grep -q -e '--sign' '$W/helm.log'" "the package was built by the fake helm, unsigned (the signer check has its own test)"
 
 # 2. an untracked file in the chart directory stops the release before anything is bumped
 mkrepo; reset_logs; echo x > "$W/repo/charts/demo/stray.txt"
