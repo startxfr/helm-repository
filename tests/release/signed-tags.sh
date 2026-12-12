@@ -72,7 +72,7 @@ check "[[ $rc -eq 0 ]] && [[ \"\$(validsig 21.3.2)\" == \"$OTHER\" ]]" "the pin 
 mkrepo; reset_logs
 RELEASE_UNSIGNED_TAG=yes release > "$W/out7" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && ! G tag -v 21.3.2 >/dev/null 2>&1 && G tag -l --format='%(contents)' 21.3.2 | grepq -q 'UNSIGNED' && grep -c 'UNSIGNED' '$W/out7' | grepq -q '[2-9]'" "RELEASE_UNSIGNED_TAG=yes gives an UNSIGNED tag, said in its message and warned about at the start and at the tag"
-check "grep -q '^RELEASE_TAG_SIGN=\"enabled\"' '$ROOT/.tools/config' && ! grep -q 'RELEASE_UNSIGNED_TAG' '$ROOT/.tools/config' | grep -v '^#'; grep -v '^#' '$ROOT/.tools/config' | grepq -q 'RELEASE_UNSIGNED_TAG' && false || true" "the default is enabled and the escape is not set in .tools/config"
+check "grep -q '^RELEASE_TAG_SIGN=\"enabled\"' '$ROOT/.tools/config' && ! grep -v '^[[:space:]]*#' '$ROOT/.tools/config' | grepq -q 'RELEASE_UNSIGNED_TAG'" "the default is enabled and the escape is not set in .tools/config (comments aside)"
 
 # 6. nothing of the keyring of the owner was touched, and the agent is stopped
 check "[[ -d '$GNUPGHOME' && \"\$GNUPGHOME\" == '$W/gnupg' && \"\$HOME\" == '$W/home' ]] && [[ ! -s '$W/gpg.log' ]]" "the keyring is the temporary one (GNUPGHOME and HOME under $W)"

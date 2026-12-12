@@ -5,6 +5,8 @@
 source "$PROJECT_LIBPATH/config"
 
 # Path-dependent variables - require PROJECT_PATH / PROJECT_LIBPATH set by the caller (sx-helm)
+# The signing preflight runs once per process: its flag is never inherited from the environment.
+unset RELEASE_SIGNING_CHECKED
 SHARED_TEMPLATE_NAME=_startx.tpl
 SHARED_TEMPLATE=.tools/$SHARED_TEMPLATE_NAME
 SHARED_NAME=_sample_
@@ -144,15 +146,19 @@ function releaseSigningFingerprint {
     releaseTagFingerprint
 }
 
-# Build a keyring that holds ONLY the pinned public key $1 (a full fingerprint), from the docs/pgp_keys.asc of the repository (reviewed in git,
-# never the served key), in a temporary directory. Prints the path of the keyring; the caller removes its directory (dirname). Fails when
-# docs/pgp_keys.asc does not hold that fingerprint.
+# Build, from the docs/pgp_keys.asc of the repository (reviewed in git, never the served key), a keyring of public keys in a temporary directory,
+# and check that the pinned key $1 (a full fingerprint) is one of them. Prints the path of the keyring; the caller removes its directory (dirname).
+# The file may hold several keys (old and new during a rotation): the signer is decided by the VALIDSIG fingerprint, not by this keyring. The
+# keys are only passed through gpg (--import-options import-export), never imported: no agent is started and nothing is left to stop, whatever
+# interrupts the release. Fails when docs/pgp_keys.asc does not hold that fingerprint.
 function releasePinnedKeyring {
     local fpr=${1^^} dir
     dir=$(mktemp -d) || return 1
     chmod 700 "$dir"
-    if ! GNUPGHOME=$dir gpg --batch --quiet --import "$PROJECT_PATH/docs/pgp_keys.asc" &>/dev/null \
-        || ! GNUPGHOME=$dir gpg --batch --export "$fpr" > "$dir/pinned.gpg" 2>/dev/null || [[ ! -s "$dir/pinned.gpg" ]]; then
+    if ! GNUPGHOME=$dir gpg --batch --quiet --import-options import-export --import "$PROJECT_PATH/docs/pgp_keys.asc" > "$dir/pinned.gpg" 2>/dev/null \
+        || [[ ! -s "$dir/pinned.gpg" ]] \
+        || ! GNUPGHOME=$dir gpg --batch --show-keys --with-colons --with-fingerprint "$dir/pinned.gpg" 2>/dev/null \
+            | awk -F: -v want="$fpr" '$1=="pub" {first=1; next} $1=="fpr" && first {if (toupper($10)==want) found=1; first=0} END {exit !found}'; then
         rm -rf "$dir"
         echo -e "\e[31mRelease\e[0m docs/pgp_keys.asc does not hold the pinned key $fpr: nothing can be verified" >&2
         return 1
@@ -161,8 +167,8 @@ function releasePinnedKeyring {
 }
 
 # Check that the provenance file $1 of a package is signed by the key $2 (a full fingerprint). The signature is verified by gpgv against a
-# keyring that holds only that key (releasePinnedKeyring), and its VALIDSIG status carries the primary key fingerprint of the signer. A
-# signature by any other key, a bad signature, or a pinned key that docs/pgp_keys.asc does not hold is refused.
+# keyring of docs/pgp_keys.asc (releasePinnedKeyring), and its VALIDSIG status carries the primary key fingerprint of the signer, which must be
+# the pinned one. A signature by any other key, even one of that file, a bad signature, or a pinned key that docs/pgp_keys.asc does not hold is refused.
 function releasePackageVerifySigner {
     local prov=$1 expected=${2^^} ring status got
     [[ -s "$prov" ]] || { echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m no provenance file $prov" >&2; return 1; }
@@ -177,10 +183,11 @@ function releasePackageVerifySigner {
     echo -e "\e[34mPackage\e[0m $(basename "$prov") signed by $expected"
 }
 
-# Before anything is bumped: helm package --sign picks the FIRST key of the legacy keyring whose user id matches SXHELM_SIGN_KEY. So the
-# keyring must hold the pinned key, and SXHELM_SIGN_KEY must match that key ALONE among the primary keys of the keyring (a second key with
-# the same user id, after a rotation for example, would sign silently); and the pinned public key must be in docs/pgp_keys.asc. Only the
-# fingerprints and user ids of the keyring are read, nothing secret is printed. Checked once per process.
+# Before anything is bumped: helm package --sign selects the key of the legacy keyring by user id, never by fingerprint (helm 3.19: a user id
+# equal to the name wins, otherwise the one key whose user id contains the name, and several such keys are an error). So the keyring must hold
+# the pinned key, and SXHELM_SIGN_KEY must match that key ALONE among the primary keys of the keyring (stricter than helm: a second key with
+# the same user id, after a rotation for example, stops the release here, before anything is bumped); and the pinned public key must be in
+# docs/pgp_keys.asc. Only the fingerprints and user ids of the keyring are read, nothing secret is printed. Checked once per process.
 function releaseSigningPreflight {
     if [[ "${SXHELM_SIGN:-}" != "enabled" ]]; then
         echo -e "\e[33mRelease\e[0m \e[33mWARN\e[0m the packages will be UNSIGNED (SXHELM_SIGN is not enabled)" >&2
@@ -221,7 +228,7 @@ print("matching", " ".join(k["fpr"] for k in keys if any(key in u for u in k["ui
     local matching
     matching=$(awk '$1=="matching" {$1=""; sub(/^ /,""); print}' <<<"$report")
     if [[ "$matching" != "$fpr" ]]; then
-        echo -e "\e[31mRelease\e[0m stopped: SXHELM_SIGN_KEY '$SXHELM_SIGN_KEY' must match the pinned key $fpr alone in $SXHELM_SIGN_KEYRING, it matches: ${matching:-nothing} (helm signs with the first key that matches)" >&2
+        echo -e "\e[31mRelease\e[0m stopped: SXHELM_SIGN_KEY '$SXHELM_SIGN_KEY' must match the pinned key $fpr alone in $SXHELM_SIGN_KEYRING, it matches: ${matching:-nothing} (a second key with this user id is refused, remove it from the keyring or make the name more specific)" >&2
         return 1
     fi
     ring=$(releasePinnedKeyring "$fpr") || return 1

@@ -2,7 +2,7 @@
 # Tests (real helm and real gpg in a throw-away GNUPGHOME with RSA keys generated here, real git in a throw-away repository, fake bucket,
 # no network) of the key that signs the packages (ADR-0008, WP-0003): helm package --sign --key takes a user id, never a fingerprint, so the
 # release checks BEFORE bumping that the pinned key is in the signing keyring and that the user id matches it alone, and checks AFTER each
-# package that the .prov is signed by the pinned fingerprint, against a keyring that holds only the pinned public key.
+# package that the .prov is signed by the pinned fingerprint, against the public keys of docs/pgp_keys.asc, which must hold the pin (it may hold more, during a rotation).
 # Nothing of the owner's keyring is read: HOME and GNUPGHOME are temporary. Usage: tests/release/package-signer.sh
 set -uo pipefail
 export LC_ALL=C
@@ -77,7 +77,20 @@ check "[[ $rc -eq 0 ]] && grep -q 'UNSIGNED' '$W/o8' && [[ ! -e $W/repo/.reposyn
 PIN=FAC998719FEFFB2E03E119EE0F36B25015D3A34D
 check "[[ \$(grep -c '^RELEASE_TAG_SIGNKEY=' '$ROOT/.tools/config') -eq 1 ]] && grep -q '^RELEASE_TAG_SIGNKEY=\"$PIN\"' '$ROOT/.tools/config' && ! grep -q '^SXHELM_SIGN_KEY=\"[0-9A-F]\\{16,\\}\"' '$ROOT/.tools/config'" ".tools/config pins $PIN once for the tags and the packages, and the package user id is not a second fingerprint"
 real_ring=$( (export PROJECT_PATH=$ROOT PATH="$W/bin:$PATH"; set +u; source "$ROOT/.tools/cli"; releasePinnedKeyring "$PIN") 2>/dev/null )
-check "[[ -s \"\$real_ring\" ]] && [[ \"\$(gpg --batch --show-keys --with-colons --with-fingerprint \"\$real_ring\" | awk -F: '/^pub/ {n++} /^fpr/ && !f {print \$10; f=1} END {print n}' | tr '\\n' ' ')\" == '$PIN 1 ' ]]; rm -rf \"\$(dirname \"\${real_ring:-/nonexistent}\")\"" "docs/pgp_keys.asc of the repository holds the pinned key, and the pinned keyring built from it holds that key only"
+check "[[ -s \"\$real_ring\" ]] && gpg --batch --show-keys --with-colons --with-fingerprint \"\$real_ring\" | grepq -q '^fpr:::::::::$PIN:'; rm -rf \"\$(dirname \"\${real_ring:-/nonexistent}\")\"" "docs/pgp_keys.asc of the repository holds the pinned key (and may hold more, for a rotation)"
+
+# 8b. a flag in the environment never skips the preflight: the pin is not in the signing keyring, the release stops although the flag is set
+setup noowner owner@example.com "$OWNER" "$OWNER" "$OTHER"
+RELEASE_SIGNING_CHECKED=yes release > "$W/o9" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && grep -q 'does not hold the pinned key $OWNER' '$W/o9' && ! bumped" "RELEASE_SIGNING_CHECKED=yes in the environment does not skip the signing preflight"
+
+# 8c. the pinned keyring is built without a gpg agent: a whole signed release leaves no temporary directory and no agent that serves one
+mkdir -p "$W/tmp"
+setup several owner@example.com "$OWNER" "$OWNER" "$OTHER"
+TMPDIR="$W/tmp" release > "$W/o10" 2>&1; rc=$?
+check "[[ $rc -eq 0 ]] && [[ \$(ls -A '$W/tmp' | grep -c '^tmp\.') -eq 0 ]] && ! pgrep -af 'gpg-agent|scdaemon|keyboxd|dirmngr' | grep -F -q '$W/tmp'" "a signed release leaves no temporary keyring directory and no gpg-agent, scdaemon or keyboxd serving one (rc=$rc)"
+TMPDIR="$W/tmp" run releasePackageVerifySigner "$W/repo/.reposync/stable/demo-21.3.2.tgz.prov" "$OWNER" > "$W/o11" 2>&1; rc=$?
+check "[[ $rc -eq 0 ]] && [[ \$(ls -A '$W/tmp' | grep -c '^tmp\.') -eq 0 ]] && ! pgrep -af 'gpg-agent|scdaemon|keyboxd|dirmngr' | grep -F -q '$W/tmp'" "right after a signer check no gpg-agent, scdaemon or keyboxd serving the removed directory is running (rc=$rc)"
 
 # 9. nothing of the owner's keyring was touched, and no agent is left
 check "[[ \"\$GNUPGHOME\" == '$W/gnupg' && \"\$HOME\" == '$W/home' ]]" "the keyring is the temporary one"
