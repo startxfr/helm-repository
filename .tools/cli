@@ -21,6 +21,128 @@ INTERACTIVE="${INTERACTIVE:-true}"
 #####################
 ## GENERIC FUNCTIONS
 
+# Paths git sees as changed under the given pathspecs (relative to PROJECT_PATH): modified or deleted, staged, and untracked
+# files that are not ignored; with IGNORED=yes also the files git ignores (helm package ships them all). NUL separated, no duplicates.
+function gitChangedPaths {
+    local scope
+    for scope in "$@"; do
+        git -C "$PROJECT_PATH" diff --name-only -z -- "$scope"
+        git -C "$PROJECT_PATH" diff --cached --name-only -z -- "$scope"
+        git -C "$PROJECT_PATH" ls-files --others --exclude-standard -z -- "$scope"
+        [[ "${IGNORED:-no}" == "yes" ]] && git -C "$PROJECT_PATH" ls-files --others --ignored --exclude-standard -z -- "$scope"
+    done | sort -z -u
+}
+
+# RELEASE_ALLOW_PATHS names FILES, nothing else: repository relative paths of files that exist, or of tracked files deleted on purpose.
+# A directory, ".", "..", an absolute path or a path outside the repository is refused (it would sweep files nobody named).
+function releaseAllowedPaths {
+    local p bad=()
+    local list=()
+    read -r -a list <<< "${RELEASE_ALLOW_PATHS:-}"
+    for p in "${list[@]}"; do
+        if [[ "$p" == /* || "$p" == "." || "$p" == ".." || "$p" == ../* || "$p" == */.. || "$p" == */../* || "$p" == */ || "$p" == *"*"* || "$p" == *"?"* || "$p" == *"["* ]]; then
+            bad+=("$p")
+        elif [[ -f "$PROJECT_PATH/$p" && ! -L "$PROJECT_PATH/$p" ]]; then
+            :
+        elif [[ ! -e "$PROJECT_PATH/$p" ]] && git -C "$PROJECT_PATH" ls-files --error-unmatch -- "$p" &>/dev/null; then
+            :
+        else
+            bad+=("$p")
+        fi
+    done
+    if [[ ${#bad[@]} -gt 0 ]]; then
+        echo -e "\\e[31mRelease\\e[0m stopped: RELEASE_ALLOW_PATHS only takes repository relative files that exist (or tracked files deleted on purpose), refused: ${bad[*]}" >&2
+        return 1
+    fi
+}
+
+# Stop a release step when git sees changes that the step does not own (ADR-0010, WP-0004): an untracked or unreviewed file would
+# end up in a signed package or in a pushed commit.
+# $1 = label for the messages, $2 = space separated pathspecs to look at (relative to PROJECT_PATH), then the paths the step may
+# leave changed (a file, or a directory with everything under it). IGNORED=yes also looks at the ignored files of the scope.
+# RELEASE_ALLOW_PATHS adds repository relative paths that the owner accepts for this run: they are printed here.
+# Returns 1 and lists the unexpected paths when there are some. Files staged outside the scope are listed as a warning.
+function releaseGuard {
+    local label=$1 scopes=$2
+    shift 2
+    local allowed=("$@") path a ok
+    local unexpected=() staged=()
+    local extra=()
+    releaseAllowedPaths || return 1
+    read -r -a extra <<< "${RELEASE_ALLOW_PATHS:-}"
+    if [[ ${#extra[@]} -gt 0 ]]; then
+        echo -e "\e[33mRelease\e[0m \e[1m$label\e[0m RELEASE_ALLOW_PATHS accepts these files: ${extra[*]}" >&2
+        allowed+=("${extra[@]}")
+    fi
+    # shellcheck disable=SC2086
+    while IFS= read -r -d '' path; do
+        ok=no
+        for a in "${allowed[@]}"; do
+            a=${a#"$PROJECT_PATH"/}
+            a=${a%/}
+            [[ -n "$a" && ( "$path" == "$a" || "$path" == "$a"/* ) ]] && { ok=yes; break; }
+        done
+        [[ "$ok" == "no" ]] && unexpected+=("$path")
+    done < <(gitChangedPaths $scopes)
+    # What is staged outside the scope is not committed by this step (the commits name their paths), but the owner should know
+    local s
+    while IFS= read -r -d '' path; do
+        ok=no
+        for s in $scopes; do
+            s=${s%/}
+            [[ "$s" == "." || "$path" == "$s" || "$path" == "$s"/* ]] && { ok=yes; break; }
+        done
+        [[ "$ok" == "no" ]] && staged+=("$path")
+    done < <(git -C "$PROJECT_PATH" diff --cached --name-only -z)
+    if [[ ${#staged[@]} -gt 0 ]]; then
+        echo -e "\e[33mRelease\e[0m \e[1m$label\e[0m WARN ${#staged[@]} file(s) staged outside this step, they are not committed by it: ${staged[*]:0:5}" >&2
+    fi
+    if [[ ${#unexpected[@]} -gt 0 ]]; then
+        echo -e "\e[31mRelease\e[0m \e[1m$label\e[0m stopped: git lists ${#unexpected[@]} path(s) this step does not own (a release only commits and packages reviewed files):" >&2
+        printf '    %s\n' "${unexpected[@]:0:10}" >&2
+        [[ ${#unexpected[@]} -gt 10 ]] && echo "    ... and $((${#unexpected[@]} - 10)) more" >&2
+        echo "  Commit or remove them first, or list them in RELEASE_ALLOW_PATHS=\"path ...\" if this release must carry them." >&2
+        return 1
+    fi
+}
+
+# Commit exactly the given paths (relative to PROJECT_PATH), never anything else that is staged or modified.
+# $1 = commit message, then the paths (literal paths, no pathspec magic). Nothing to commit is not an error, a failed add or commit is.
+function gitCommitPaths {
+    local message=$1 out
+    shift
+    if ! out=$(git -C "$PROJECT_PATH" --literal-pathspecs add -A -- "$@" 2>&1); then
+        echo -e "\e[31mRelease\e[0m git add failed: $out" >&2
+        return 1
+    fi
+    git -C "$PROJECT_PATH" --literal-pathspecs diff --cached --quiet -- "$@" && return 0
+    if ! out=$(git -C "$PROJECT_PATH" --literal-pathspecs commit -m "$message" -- "$@" 2>&1); then
+        echo -e "\e[31mRelease\e[0m git commit failed: $out" >&2
+        return 1
+    fi
+}
+
+# Stop when something is staged: a merge commit (or a checkout, which carries the index along) would take it without anyone naming it.
+function releaseIndexClean {
+    local staged
+    staged=$(git -C "$PROJECT_PATH" diff --cached --name-only)
+    if [[ -n "$staged" ]]; then
+        echo -e "\e[31mRelease\e[0m \e[1m$1\e[0m stopped: files are staged and a merge would commit them (unstage or commit them first):" >&2
+        printf '    %s\n' $staged | head -10 >&2
+        return 1
+    fi
+}
+
+# Stop unless the shared working tree is on the work branch: a release never switches branches by itself (WP-0004).
+function releaseOnWorkBranch {
+    local branch
+    branch=$(git -C "$PROJECT_PATH" branch --show-current)
+    if [[ "$branch" != "$WORK_BRANCH" ]]; then
+        echo -e "\e[31mRelease\e[0m stopped: a release runs on $WORK_BRANCH, the current branch is '${branch:-detached HEAD}'" >&2
+        return 1
+    fi
+}
+
 # Read chart version from Chart.yaml
 function chartReadVersion {
     [[ -n "$1" ]] && yq .version "$PROJECT_CHARTPATH/$1/Chart.yaml" | tr -d \"
@@ -313,6 +435,8 @@ function routerRelease {
         [[ "$nextDesc" != "" ]] && next_description="$nextDesc"
     fi
 
+    releaseOnWorkBranch || return 1
+    releaseGuard "repository release" "." || return 1
     echo -e "\e[36mRelease\e[0m committing release to all charts"
     releaseAllCharts "$next_release" "$next_description" || {
         echo -e "\e[31mRelease\e[0m repository release stopped before merge and tag : fix the failed charts first" >&2
@@ -323,10 +447,12 @@ function routerRelease {
     echo "$next_release" > "${PROJECT_PATH}/.tools/repo-release"
     sed -i "s/latest-v$current_release/latest-v$next_release/" "$PROJECT_PATH/README.md"
     sed -i "s/latest-v$current_release/latest-v$next_release/" "$PROJECT_PATH/docs/index.md"
-    git add "$PROJECT_PATH" &>/dev/null
-    echo -e "\e[37mRelease\e[0m commit all changes to $GITHUB_REPOSITORY $WORK_BRANCH"
-    git commit -m "[docs] update repository content to $next_release" "$PROJECT_PATH" &>/dev/null
+    # Only the three files this step writes: a stray file stops the release before the merge, it is never committed
+    releaseGuard "repository release" "." .tools/repo-release README.md docs/index.md || return 1
+    echo -e "\e[37mRelease\e[0m commit the release files to $GITHUB_REPOSITORY $WORK_BRANCH"
+    gitCommitPaths "[docs] update repository content to $next_release" .tools/repo-release README.md docs/index.md || return 1
     echo -e "\e[37mRelease\e[0m merge to $MASTER_BRANCH"
+    releaseIndexClean "repository release" || return 1
     git checkout $MASTER_BRANCH &>/dev/null || { echo "Release: cannot checkout $MASTER_BRANCH" >&2; return 1; }
     gitMergeBranch $WORK_BRANCH || { git checkout $WORK_BRANCH &>/dev/null; return 1; }
     echo -e "\e[37mRelease\e[0m merge to $STABLE_BRANCH"
@@ -351,6 +477,8 @@ function routerRelease {
 function gitMergeBranch {
     local from="$1"
     local unmerged other
+    # The merge commit, and the one that resolves a generated index conflict below, commit the whole index: nothing else may be staged
+    releaseIndexClean "merge of $from" || return 1
     git merge "$from" --commit --no-edit && return 0
     unmerged=$(git diff --name-only --diff-filter=U)
     other=$(grep -vE '^docs/repos/[^/]+/index\.yaml$' <<<"$unmerged")
@@ -395,6 +523,7 @@ function doHelmrepositoryRefresh {
         return 0
     fi
     echo -e "\e[${color}m${action}\e[0m merge \e[1m$WORK_BRANCH\e[0m → \e[1m$MASTER_BRANCH\e[0m"
+    releaseIndexClean "publish" || return 1
     git checkout $MASTER_BRANCH &>/dev/null || { echo "Publish: cannot checkout $MASTER_BRANCH" >&2; return 1; }
     gitMergeBranch $WORK_BRANCH || { git checkout $WORK_BRANCH &>/dev/null; return 1; }
     echo -e "\e[${color}m${action}\e[0m push \e[1m$WORK_BRANCH\e[0m and \e[1m$MASTER_BRANCH\e[0m"
@@ -553,7 +682,8 @@ function routerChartSchemagen {
     fi
 }
 
-# Commit, resolve dependencies, and package (sign if enabled)
+# Resolve dependencies and package (sign if enabled). Args: chart_name [release]
+# "release" (set by routerChartRelease) stops the package when git sees files that were not committed in the chart directory.
 function routerChartPackage {
     local chart_name=$1
     local chart_dir=$PROJECT_CHARTPATH/$chart_name
@@ -561,9 +691,14 @@ function routerChartPackage {
     if [[ -r $chart_dir ]]; then
         current_release=$(chartReadVersion "$chart_name")
         echo -e "\e[34mPackage\e[0m \e[1m$chart_name\e[0m v$current_release"
+        # A package of a release is built from the chart directory as it is on disk: it must be what git holds (WP-0004).
+        # A local package (sx-helm <chart> package, package-all) is not checked and no longer commits anything.
+        if [[ "${2:-}" == "release" ]]; then
+            local chart_rel="${chart_dir#"$PROJECT_PATH"/}"
+            # Everything is committed by now, RELEASE_ALLOW_PATHS included: any leftover change is unexpected
+            RELEASE_ALLOW_PATHS="" IGNORED=yes releaseGuard "$chart_name" "$chart_rel" "$chart_rel/Chart.lock" "$chart_rel/charts" || return 1
+        fi
         cd "$PROJECT_CHARTPATH" || exit 1
-        git add "$chart_name"/* &>/dev/null
-        git commit -m "[chart/$chart_name] package version $current_release" "$chart_name" &>/dev/null
         echo -e "\e[34mPackage\e[0m download dependencies for \e[1m$chart_name\e[0m"
         # A package built without its dependencies must never reach the repository
         # Inside a multi-chart release the repositories were refreshed once (releaseAllCharts): do not refresh them for each chart.
@@ -654,7 +789,10 @@ function routerChartRelease {
         fi
 
         local packagename="${chart_name}-${next_release}.tgz"
-        git checkout $WORK_BRANCH &>/dev/null
+        releaseOnWorkBranch || return 1
+        local chart_rel="${chart_dir#"$PROJECT_PATH"/}" docs_copy="docs/charts/${chart_name}.md"
+        # Ignored files of the chart directory are looked at too (helm package ships them), except what helm itself writes there
+        IGNORED=yes releaseGuard "$chart_name" "$chart_rel $docs_copy" "$chart_rel/Chart.lock" "$chart_rel/charts" || return 1
         # Pins on the charts of this repository : the latest version already published, strictly below this release (ADR-0006).
         # Nothing is written when one of them cannot be resolved or when the index is unreachable.
         if ! python3 -I "$PROJECT_LIBPATH/bump-pins.py" --apply --only "$chart_name" --below "$next_release"; then
@@ -671,12 +809,18 @@ function routerChartRelease {
                 echo "| $next_release | $(date +%Y-%m-%d) | $next_description |" >> "${chart_dir}/README.md"
             fi
             cp "$chart_dir/README.md" "$PROJECT_PATH/docs/charts/${chart_name}.md" &>/dev/null
-            git add "$PROJECT_PATH/docs/charts/${chart_name}.md"
         fi
-        git add "$chart_dir"
-        git commit -m "[chart/$chart_name] $current_release → $next_release : $next_description" \
-            "$chart_dir" "$PROJECT_PATH/docs/charts/${chart_name}.md" &>/dev/null
-        routerChartPackage "$chart_name" || {
+        # Only the files this step writes, plus what the owner listed in RELEASE_ALLOW_PATHS
+        local extra_paths=()
+        read -r -a extra_paths <<< "${RELEASE_ALLOW_PATHS:-}"
+        local commit_message="[chart/$chart_name] $current_release → $next_release : $next_description"
+        [[ ${#extra_paths[@]} -gt 0 ]] && commit_message+=$'\n\n'"Also committed, listed in RELEASE_ALLOW_PATHS: ${extra_paths[*]}"
+        gitCommitPaths "$commit_message" \
+            "$chart_rel/Chart.yaml" "$chart_rel/README.md" "$docs_copy" "${extra_paths[@]}" || {
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m bump not committed, nothing packaged" >&2
+            return 1
+        }
+        routerChartPackage "$chart_name" release || {
             echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m not uploaded : the bump commit stays in git, fix the chart and release it again" >&2
             return 1
         }
@@ -743,11 +887,9 @@ function routerChartDelete {
         fi
 
         rm -f "$PROJECT_PATH/docs/charts/${chart_name}.md" &>/dev/null
-        git add "$PROJECT_PATH/docs/charts/${chart_name}.md" &>/dev/null
         rm -rf "$chart_dir" &>/dev/null
-        git add "$chart_dir" &>/dev/null
         echo -e "\e[31mDelete\e[0m commit deletion of \e[1m$chart_name\e[0m"
-        git commit -m "[chart/$chart_name] deleted chart $chart_name" "$chart_dir" "$PROJECT_PATH" &>/dev/null
+        gitCommitPaths "[chart/$chart_name] deleted chart $chart_name" "${chart_dir#"$PROJECT_PATH"/}" "docs/charts/${chart_name}.md" || return 1
 
         if [[ "$remove_repository" == "yes" ]]; then
             rm -rf "${HELM_REPO_LOCALSYNC}"/*/"${chart_name}"-*.tg* &>/dev/null
