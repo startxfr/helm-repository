@@ -27,6 +27,9 @@ scc:
   name: lsn-opensearch
   # UID, fsGroup and supplemental group the OpenSearch image runs with
   uid: 1000
+  # Host user namespaces policy (AllowHostLevel or RequirePodLevel), the value the API server stores when the field is not
+  # set. Set to "" to leave the field out on an OpenShift release whose SCC API has no userNamespaceLevel
+  userNamespaceLevel: AllowHostLevel
 
 # Tuned profile (Node Tuning Operator) setting vm.max_map_count, which OpenSearch needs at 262144 or more on its node.
 # The sysctl is set at runtime: no MachineConfig, no reboot, no node drain. The profile only applies to the nodes that carry

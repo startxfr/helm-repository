@@ -32,6 +32,12 @@
                     "description": "UID, fsGroup and supplemental group the OpenSearch image runs with",
                     "default": 1000,
                     "minimum": 1
+                },
+                "userNamespaceLevel": {
+                    "type": "string",
+                    "description": "Host user namespaces policy of the SCC (the API server stores AllowHostLevel when the field is not set). Empty leaves the field out, for an OpenShift release whose SCC API has no userNamespaceLevel",
+                    "default": "AllowHostLevel",
+                    "enum": ["", "AllowHostLevel", "RequirePodLevel"]
                 }
             }
         },
