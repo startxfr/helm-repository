@@ -1,6 +1,6 @@
 # release-stable
 
-Promote `master` to `stable`: merge, publish stable/noschema/current repos.
+Promote `master` to `stable`: merge, publish stable and the current release-N repos.
 
 ## Usage
 
@@ -14,7 +14,7 @@ No arguments. The version is inherited from the master branch state (already pro
 
 1. Verifies `master` is clean, committed, and pushed
 2. Merges `master` → `stable`
-3. Runs `make publish` - regenerates stable + noschema + release-XX repos and uploads to S3
+3. Runs `make publish` - regenerates stable + release-XX repos and uploads to S3
 6. Pushes `stable` to `origin` and `gitlab`
 7. Creates a git tag signed by the pinned key (`git tag -u <RELEASE_TAG_SIGNKEY>`, verified with `git tag -v` before it is pushed)
 8. Returns to `devel`
@@ -62,7 +62,7 @@ Read `.tools/repo-release` for the version being promoted.
 ```
 Merging master → stable
 Version   : <version from .tools/repo-release>
-Repos     : stable, noschema, release-<STABLE_MAINRELEASE>
+Repos     : stable, release-<STABLE_MAINRELEASE>
 Branches  : stable only
 Tag       : <version>
 
@@ -77,7 +77,7 @@ git checkout stable
 git merge master --no-edit -m "chore: merge master into stable for release <version>"
 ```
 
-**Step 5 - Publish stable+noschema+current repos**
+**Step 5 - Publish stable and current repos**
 
 Before publishing, refresh the local mirror: `./sx-helm syncfroms3` (asks for a confirmation). The new index is compared with the one that is served and the publish stops when the mirror lacks a served version; published packages are never replaced and nothing is deleted (see "Release guards" in CLAUDE.md).
 
@@ -114,7 +114,7 @@ git checkout devel
 ✓ stable released - version <version>
 
 Tag             : <version>
-Published repos : stable, noschema, release-<STABLE_MAINRELEASE>
+Published repos : stable, release-<STABLE_MAINRELEASE>
 Propagated to   : (retired)
 Skipped (conflict): ... (list failed branches, if any)
 

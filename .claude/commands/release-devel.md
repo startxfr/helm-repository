@@ -25,7 +25,7 @@ Examples:
 6. Pushes `devel` to `origin` and `gitlab`
 7. Reports summary
 
-**Does NOT** merge to master or stable, does NOT create a git tag, does NOT touch the stable/noschema/release-XX repos.
+**Does NOT** merge to master or stable, does NOT create a git tag, does NOT touch the stable/release-XX repos.
 Use `/release-master` to promote to master once satisfied with the devel state.
 
 ## Owner confirmation (ADR-0012)
@@ -128,5 +128,5 @@ Index        : docs/repos/devel/index.yaml
 To add the devel repo:
   helm repo add startx-devel <HELM_REPO_BASEURL>/devel
 
-Next: run /release-master to promote devel → master and publish stable/noschema/release-XX.
+Next: run /release-master to promote devel → master and publish stable/release-XX.
 ```

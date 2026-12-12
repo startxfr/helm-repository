@@ -1,6 +1,6 @@
 # release-master
 
-Promote the `devel` branch to `master`: merge, publish stable/noschema/current repos.
+Promote the `devel` branch to `master`: merge, publish stable and the current release-N repos.
 
 ## Usage
 
@@ -14,7 +14,7 @@ No arguments. The version is inherited from the devel branch state (already bump
 
 1. Verifies `devel` is clean, committed, and pushed
 2. Merges `devel` → `master`
-3. Runs `make publish` - regenerates stable + noschema + release-XX repos and uploads to S3
+3. Runs `make publish` - regenerates stable + release-XX repos and uploads to S3
 6. Pushes `master` to `origin` and `gitlab`
 7. Returns to `devel`
 
@@ -64,7 +64,7 @@ Read `.tools/repo-release` for the version being promoted.
 ```
 Merging devel → master
 Version   : <version from .tools/repo-release>
-Repos     : stable, noschema, release-<STABLE_MAINRELEASE>
+Repos     : stable, release-<STABLE_MAINRELEASE>
 Branches  : master only
 
 Proceed? [y/N]
@@ -78,7 +78,7 @@ git checkout master
 git merge devel --no-edit -m "chore: merge devel into master for release <version>"
 ```
 
-**Step 5 - Publish stable+noschema+current repos**
+**Step 5 - Publish stable and current repos**
 
 Before publishing, refresh the local mirror: `./sx-helm syncfroms3` (asks for a confirmation). The new index is compared with the one that is served and the publish stops when the mirror lacks a served version; published packages are never replaced and nothing is deleted (see "Release guards" in CLAUDE.md).
 
@@ -103,7 +103,7 @@ git checkout devel
 ```
 ✓ master released - version <version>
 
-Published repos : stable, noschema, release-<STABLE_MAINRELEASE>
+Published repos : stable, release-<STABLE_MAINRELEASE>
 Propagated to   : (retired)
 Skipped (conflict): ... (list failed branches, if any)
 
