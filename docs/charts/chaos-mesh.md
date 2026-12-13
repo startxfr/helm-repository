@@ -76,6 +76,9 @@ installs them at the first install and never upgrades them.
 
 ## Values files
 
+The custom SCCs `privileged-mesh` and `anyuid-mesh` and the RoleBinding `privileged-mesh-scc-rb` name the ServiceAccounts of the chart (`chaos-daemon`, `chaos-controller-manager`, `chaos-dashboard`, `chaos-dns-server`) and no longer the `default` ServiceAccount of the namespace : a pod that does not name its ServiceAccount does not run privileged any more. No pod of the chart uses `default`.
+
+
 - **startx-project** : [values-startx-project.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/chaos-mesh/values-startx-project.yaml), namespace `startx-chaos-mesh` only
 - **startx-deploy** : [values-startx-deploy.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/chaos-mesh/values-startx-deploy.yaml), chaos-mesh in the namespace `startx-chaos-mesh`, 3 controller replicas
 
