@@ -24,8 +24,13 @@ HELM_REPO_BASEURL="https://${HELM_REPO_AWSBUCKET}.s3.${HELM_REPO_AWSDC}.amazonaw
 HELM_REPO_SUBDEFAULT="stable"
 HELM_REPO_SUBDEV="devel"
 
+# Named AWS profile used by EVERY AWS call of the tooling (cli-s3 and release-preflight.sh). Empty = the default credential chain.
+# It only selects a profile: the tooling never assumes a role or opens a session by itself (the release owner does, with MFA).
+HELM_REPO_AWSPROFILE=""
+
 # -- Package signing -----------------------------------------------------------
 SXHELM_SIGN="enabled"
+# User id that selects the key in the legacy keyring (helm cannot select it by fingerprint): the signer is verified against RELEASE_TAG_SIGNKEY
 SXHELM_SIGN_KEY="dev@startx.fr"
 SXHELM_SIGN_KEYRING="${HOME}/.gnupg/secring.gpg"
 SXHELM_SIGN_KEYPASSPHRASEFILE="${HOME}/.ssh/pgp-dev_startx-private_key-passphrase.txt"
@@ -59,6 +64,26 @@ HELM_REPO_LEGACY_RELEASES="17 15 13 12 11 10 9 8 7 6x"
 # Release policy (ADR-0001): a release only handles the charts changed since the latest release tag.
 # Set to false, or export RELEASE_ALL=true, to release every chart.
 RELEASE_CHANGED_ONLY="true"
+
+# Release guard (ADR-0010, WP-0004): a release commits only the files it writes (Chart.yaml, README.md and the docs copy of the chart;
+# .tools/repo-release, README.md and docs/index.md for the repository) and stops when git lists any other change in the chart directory
+# (untracked and ignored files included) or, for a repository release, anywhere in the tree. It also refuses to run outside $WORK_BRANCH.
+# Environment variable, not a setting of this file: RELEASE_ALLOW_PATHS="path ..." lists repository relative FILES (never directories) that
+# one release may carry. They are printed, committed with the chart bump and named in its commit message. Leave it unset by default.
+
+# Release tags AND packages are signed with ONE key, pinned here by its full fingerprint (ADR-0008, ADR-0010, WP-0003): the key
+# "Startx DevTeam <dev@startx.fr>" whose public part is docs/pgp_keys.asc, so that consumers verify tags and packages with it.
+# - The repository release creates the tag with git tag -u and checks the signature against this fingerprint, and stops BEFORE bumping
+#   anything when gpg or the secret key is missing. git tag -v alone accepts any key of the keyring: only this fingerprint is accepted.
+# - helm package --sign --key cannot take a fingerprint (only a user id or an e-mail, see SXHELM_SIGN_KEY below): after each package the
+#   signer of its .prov is verified with gpg and the package is dropped, and the release stops, if its primary key is not this one.
+# Empty = the key named by git user.signingkey, resolved to its fingerprint (printed at the start of the release).
+# The passphrase of the key is read from a file (SXHELM_SIGN_KEYPASSPHRASEFILE): a session under the owner's account can sign without a
+# prompt. The owner chose this knowingly; the phase 1 fix is a hardware token (WP-0005).
+# Environment variable, not a setting of this file: RELEASE_UNSIGNED_TAG=yes makes one release create an unsigned tag, marked UNSIGNED in
+# its message, with a WARN on every step.
+RELEASE_TAG_SIGN="enabled"
+RELEASE_TAG_SIGNKEY="FAC998719FEFFB2E03E119EE0F36B25015D3A34D" # gitleaks:allow (fingerprint of the public key published in docs/pgp_keys.asc)
 
 # noschema is a frozen legacy repository: publish no longer regenerates it. Set to true (or export it) to regenerate.
 HELM_REPO_REPUBLISH_NOSCHEMA="false"

@@ -199,7 +199,7 @@ static / schema / argocd / conventions: <result of each>
 ### TODOs before first release
 - [ ] Confirm appVersion against the actual upstream release
 - [ ] Confirm subscription.operator.channel is the current stable channel
-- [ ] Release the chart, then run `make publish`, before releasing any chart that depends on it (ADR-0006); its own dependencies (project, operator...) must already be published
+- [ ] Have the chart reviewed and committed on `devel` (a release stops on uncommitted changes), release it, then run `make publish`, before releasing any chart that depends on it (ADR-0006); its own dependencies (project, operator...) must already be published
 - [ ] Add the chart to the list *Charts with ArgoCD examples* of CLAUDE.md (cluster-*, chaos-*)
 - [ ] Replace docs/img/<family>-<short-name>.svg with a dedicated icon
 ```

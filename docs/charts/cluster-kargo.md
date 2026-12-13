@@ -17,23 +17,29 @@ The chart ships **no admin password hash and no token signing key**. The Kargo A
 (the pod waits for it). Never put these values in Git, in a values file or in an ArgoCD `Application`:
 
 ```bash
-PASS=$(openssl rand -base64 24)                                # the admin password: keep it in your password manager
-HASH=$(htpasswd -bnBC 10 "" "$PASS" | tr -d ':\n')              # bcrypt hash of that password
+read -rs -p 'Admin password: ' PASS; echo                      # typed here, so never in the shell history; keep it in your password manager
+HASH=$(printf '%s' "$PASS" | htpasswd -niBC 10 "" | tr -d ':\n') # bcrypt hash of that password
 KEY=$(openssl rand -base64 48 | tr -d '=+/' | head -c 32)       # key that signs the admin tokens
 oc create secret generic kargo-api-admin -n <namespace> \
-  --from-literal=ADMIN_ACCOUNT_PASSWORD_HASH="$HASH" \
-  --from-literal=ADMIN_ACCOUNT_TOKEN_SIGNING_KEY="$KEY"
+  --from-file=ADMIN_ACCOUNT_PASSWORD_HASH=<(printf '%s' "$HASH") \
+  --from-file=ADMIN_ACCOUNT_TOKEN_SIGNING_KEY=<(printf '%s' "$KEY")
+unset PASS HASH KEY
 ```
+
+The values are read from variables and passed through `<(...)`, so they appear neither in the shell history nor in the argument list of `oc`.
 
 For real users configure OIDC (`kargo.api.oidc`) and disable the admin account (`kargo.api.adminAccount.enabled: false`) once it works.
 With the Helm CLI you can instead set `kargo.api.secret.name: ""` and pass `kargo.api.adminAccount.passwordHash` and
-`kargo.api.adminAccount.tokenSigningKey` on the command line (`--set`, never in a file kept in Git): the upstream chart then
+`kargo.api.adminAccount.tokenSigningKey` on the command line (`--set ...="$HASH"` from variables read as above, never in a file kept in Git): the upstream chart then
 builds the Secret and stops with an error when one of the two values is missing.
 
 ### Upgrading a Kargo deployed with an earlier version
 
 Earlier packages shipped a fixed admin password hash (whose password was written next to it) and a fixed token signing key, both
 public. A Kargo installed with them can be logged into as admin and can have its admin tokens forged: treat it as exposed.
+
+Until the upgrade the old admin password and the old tokens still work: either upgrade right after creating the Secret, or first
+disable the admin account (`kargo.api.adminAccount.enabled: false`) on the running version.
 
 1. Create the Secret `kargo-api-admin` as above, with a new password hash and a new signing key.
 2. Upgrade to this version. The chart stops creating the Secret `kargo-api`, and the API restarts on the new one.
