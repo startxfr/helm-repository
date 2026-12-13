@@ -233,3 +233,4 @@ finalizer : a namespace can be slow to terminate).
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.476 | 2026-12-13 | Replace the privileged grant of the namespace default ServiceAccount with the standard nonroot-v2 SCC |
