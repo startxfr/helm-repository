@@ -67,4 +67,6 @@ annotations:
   artifacthub.io/changes: |
     - kind: changed
       description: "Align chart name, icon, metadata, sync-waves and documentation to repository conventions"
-  artifacthub.io/containsSecurityUpdates: "false"
+    - kind: security
+      description: "Pin the third-party etcd backup image (v1.9.7) by digest instead of latest (new etcdBackup.image.digest key, pull policy IfNotPresent); the README documents what this privileged image can reach and the existing secret path for the S3 keys"
+  artifacthub.io/containsSecurityUpdates: "true"

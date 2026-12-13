@@ -15,6 +15,13 @@ more information on how to use these resources.
 
 - An S3-compatible bucket and an access key / secret key pair with write access
 - The backup pods run on a control-plane node with the `privileged` SCC (granted by the chart)
+- The image is the third-party [adfinis/openshift-etcd-backup](https://github.com/adfinis/openshift-etcd-backup) image
+  (AGPL-3.0, built on `ubi9-minimal`). It runs `privileged`, with `hostPID`, `hostNetwork` and the host root mounted on
+  `/host`, because its script runs `chroot /host cluster-backup.sh` : the `hostPath` cannot be narrowed below `/`, and the
+  image has full access to the node and to etcd. The chart pins it by digest (`etcdBackup.image.tag` and
+  `etcdBackup.image.digest`, `v1.9.7` today) instead of `latest`, so a new image reaches the cluster only when you move the
+  digest after reviewing the release ; mirror the image in your own registry with `etcdBackup.image.repository` if you
+  need to control the supply chain.
 
 ## What the chart renders
 
@@ -32,6 +39,7 @@ more information on how to use these resources.
 
 S3 credentials can either be rendered by the chart (fill `etcdBackup.s3_secret.s3_access_key` and `s3_secret_key`)
 or referenced from an existing secret (set `etcdBackup.s3_secret.secretName`, with keys `OCP_BACKUP_S3_ACCESS_KEY` and `OCP_BACKUP_S3_SECRET_KEY`).
+The existing secret is the way to keep the keys out of the values, of the Helm release and of the ArgoCD manifests : prefer it.
 
 ## Deploy this helm chart on openshift
 
