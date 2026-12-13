@@ -189,3 +189,4 @@ The Applications read the chart from the Helm repository: `targetRevision: 21.3.
 | 21.3.467 | 2026-12-11 | lsn-operator v0.8.1: golang.org/x/net security fix, Drive SDK values when the Suite runs Messages |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.471 | 2026-12-12 | Default Suite 2027.1.0-alpha.11 |
+| 21.3.473 | 2026-12-13 | Security: lsn-operator v0.10.0 (security fixes), catalog pinned by digest, startingCSV lsn-operator.v0.10.0 |
