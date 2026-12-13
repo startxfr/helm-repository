@@ -2,6 +2,8 @@ annotations:
   artifacthub.io/category: integration-delivery
   artifacthub.io/changes: |
     - kind: security
+      description: "The namespace default ServiceAccount is no longer granted the custom privileged-litmus SCC (it made every pod of the namespace privileged): it is bound to the standard nonroot-v2 SCC instead (RoleBinding default-nonroot-v2-scc-rb), because the portal Deployments run as default with runAsUser 2000. Every pod of the namespace that does not name its ServiceAccount now runs under nonroot-v2 (less than privileged, more than the restricted-v2 of a pod without any binding): an Argo workflow pod that does not name its ServiceAccount no longer runs privileged. The other ServiceAccounts keep privileged-litmus until the SCC rework"
+    - kind: security
       description: "Breaking : no default password any more ; litmus.enabled requires litmus.existingSecret or adminConfig.ADMIN_PASSWORD, and litmus.mongodb.auth.existingSecret or rootPassword"
     - kind: changed
       description: "Breaking : the example Argo Workflow startx-workflow is only created with litmus.exampleWorkflow=true"

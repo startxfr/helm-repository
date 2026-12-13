@@ -17,7 +17,6 @@ metadata:
 users:
 - system:serviceaccount:{{- $namespace -}}:argo
 - system:serviceaccount:{{- $namespace -}}:argo-chaos
-- system:serviceaccount:{{- $namespace -}}:default
 - system:serviceaccount:{{- $namespace -}}:event-tracker-sa
 - system:serviceaccount:{{- $namespace -}}:litmus
 - system:serviceaccount:{{- $namespace -}}:litmus-admin
@@ -84,8 +83,6 @@ subjects:
   - kind: ServiceAccount
     name: argo-chaos
   - kind: ServiceAccount
-    name: default
-  - kind: ServiceAccount
     name: event-tracker-sa
   - kind: ServiceAccount
     name: litmus
@@ -100,5 +97,27 @@ subjects:
 roleRef:
   kind: Role
   name: privileged-litmus-scc-role
+  apiGroup: rbac.authorization.k8s.io
+---
+{{- /* The namespace default ServiceAccount is not in the privileged SCC any more. The portal Deployments (auth-server, frontend, server) run as default
+       with runAsUser 2000, which restricted-v2 refuses, because the upstream chart (3.26.0) ignores portal.server.serviceAccountName: default is bound
+       to the standard nonroot-v2 SCC instead. An Argo workflow pod that does not name its ServiceAccount gets nonroot-v2 and no longer runs privileged.
+       Moving the portal off runAsUser 2000 to an arbitrary UID is part of the SCC rework */ -}}
+kind: RoleBinding
+apiVersion: rbac.authorization.k8s.io/v1
+metadata:
+  name: default-nonroot-v2-scc-rb
+  namespace: {{ $namespace | default "default" | quote }}
+  labels:
+    app.kubernetes.io/name: "default-nonroot-v2-scc-rb"
+    {{- include "chaos-litmus.labels" $ | nindent 4 }}
+  annotations:
+    {{- include "chaos-litmus.annotations" $ | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: default
+roleRef:
+  kind: ClusterRole
+  name: system:openshift:scc:nonroot-v2
   apiGroup: rbac.authorization.k8s.io
 {{- end -}}

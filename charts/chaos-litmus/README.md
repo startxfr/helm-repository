@@ -104,6 +104,9 @@ portal Deployments by the upstream chart.
 
 ## Values files
 
+The custom SCC `privileged-litmus` and its RoleBinding no longer name the `default` ServiceAccount of the namespace. The portal Deployments (`auth-server`, `frontend`, `server`) run as `default` with `runAsUser: 2000` (the upstream chart ignores `portal.server.serviceAccountName`), which `restricted-v2` refuses : the RoleBinding `default-nonroot-v2-scc-rb` binds `default` to the standard `nonroot-v2` SCC, which accepts it. **Every pod of the namespace that does not name its ServiceAccount now runs under `nonroot-v2`** : less than `privileged`, more than the `restricted-v2` a pod gets without any binding. An Argo workflow pod that does not name its ServiceAccount therefore gets `nonroot-v2` and no longer runs privileged ; name one of the other ServiceAccounts (`argo`, `argo-chaos`, `litmus-admin`...) for a workflow that needs `privileged-litmus`. The other ServiceAccounts keep `privileged-litmus` until the SCC rework.
+
+
 - **startx-project** : [values-startx-project.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/chaos-litmus/values-startx-project.yaml), namespace `startx-chaos-litmus` only
 - **startx-deploy** : [values-startx-deploy.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/chaos-litmus/values-startx-deploy.yaml), litmus portal in the namespace `startx-chaos-litmus` ; it expects the Secrets `litmus-admin` and `litmus-mongodb` in that namespace (see step 4 above)
 
