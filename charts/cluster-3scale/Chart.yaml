@@ -82,6 +82,8 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: fixed
+      description: "examples/argocd: the project Application sets externalComponents.redis.enabled and externalComponents.database.enabled to false, so that the Secrets system-database, system-redis, backend-redis and zync (database and Redis credentials) are rendered by the app Application only, not by two waves. Upgrading from the previous example can prune them from the project Application: see the README before syncing"
     - kind: added
       description: "Align all charts to v21.3.370"
   artifacthub.io/containsSecurityUpdates: "false"

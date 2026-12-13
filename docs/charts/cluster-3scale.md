@@ -85,6 +85,15 @@ oc apply -k .
 
 > **Passwords**: update `externalComponents.database.password`, `externalComponents.zync.password`, and `externalComponents.zync.secretKeyBase` in your ArgoCD Application values (or use a Sealed Secret / ExternalSecret). The `initScript` in `clusterCrunchy.cluster.list[0]` must use the **same passwords**.
 
+> **One owner per Secret**: the `-project` Application sets `externalComponents.redis.enabled` and
+> `externalComponents.database.enabled` to `false`, so the Secrets `system-database`, `system-redis`, `backend-redis`
+> and `zync` are rendered by the `-app` Application alone. Before, the project and the app Applications both rendered
+> them and each one owned them. If you deployed with the previous examples, **the prune of the `-project` Application
+> can delete these four Secrets and the 3scale pods lose their database and Redis settings until `-app` syncs again** :
+> before syncing `-project`, annotate them with `argocd.argoproj.io/sync-options=Prune=false`
+> (`oc annotate secret system-database system-redis backend-redis zync -n startx-3scale argocd.argoproj.io/sync-options=Prune=false`),
+> then sync `-project`, then `-app`, and remove the annotation. This order has not been run on a cluster.
+
 > **Node selector**: the 3scale operator deployment requests `node-role.kubernetes.io/infra` nodes. On clusters without dedicated infra nodes, set `operator.subscription.operator.config.infra: false` in the `-operator` Application values.
 
 ## History
