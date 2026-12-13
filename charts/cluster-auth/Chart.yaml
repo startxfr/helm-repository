@@ -54,4 +54,8 @@ annotations:
   artifacthub.io/changes: |
     - kind: changed
       description: "Align all charts to v21.3.370"
-  artifacthub.io/containsSecurityUpdates: "false"
+    - kind: security
+      description: "BREAKING for the values files that held htpasswd users (startx, startx_noinfra, cdf-poc, chd-d1, devoteam, lahsc, mg, odhf-d1, prgmk, ubisoft): the users, hashes and generation commands are removed because they documented the passwords in clear, and the htpasswd Secret (and its openshift-authentication copy) is no longer rendered, so an upgrade or an ArgoCD sync with prune deletes it and htpasswd logins stop. Each htpasswd backend now sets existingSecret (new key) and uses a Secret you create apart. Follow the upgrade order of the README section Htpasswd users before upgrading, rotate any password that was set from these files, and never roll back past this version (a rollback writes the old Secret back)"
+    - kind: added
+      description: "values-example.yaml: generic example with an htpasswd backend from an existing Secret"
+  artifacthub.io/containsSecurityUpdates: "true"
