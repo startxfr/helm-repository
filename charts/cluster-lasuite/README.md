@@ -200,3 +200,4 @@ The Applications read the chart from the Helm repository: `targetRevision: 21.3.
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.471 | 2026-12-12 | Default Suite 2027.1.0-alpha.11 |
 | 21.3.473 | 2026-12-13 | Security: lsn-operator v0.10.0 (results of its security audit, with the known limits that remain until v0.11: see its release notes), catalog pinned by digest, startingCSV lsn-operator.v0.10.0 |
+| 21.3.474 | 2026-12-13 | Default Suite 2027.1.0-alpha.12 (signed from main); move existing Suites before an operator from v0.11 |
