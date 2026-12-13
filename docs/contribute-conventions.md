@@ -58,7 +58,7 @@ Every field keeps the one-line comment above it (`# Kube minimum version`, ...),
 - No secret value in a committed values file: use an Argo CD Vault Plugin placeholder (`<path:...>`) or a values
   file kept out of Git. **[review]**
 - Every `values-startx*.yaml` file must render (`helm template`) and validate against the schema. **[CI]**
-- Operator namespaces follow the naming table of `CLAUDE.md` (*Operator namespace naming rules*). **[review]**
+- Operator namespaces follow the naming table of `charts/CLAUDE.md` (*Operator namespace naming rules*). **[review]**
 
 ## 4. values.schema.json
 
@@ -132,7 +132,7 @@ Titles not to use any more, and their replacement:
   that parses; an AppProject has `sourceRepos` and `destinations`; a Kustomization lists files that exist; the file ends with a
   line break. **[CI]** (`ci-check.sh argocd`)
 - The full pattern (flags set to `false` in every Application, finalizers, deletion order, `ignoreDifferences`,
-  sync waves) is in `CLAUDE.md`, *ArgoCD deployment pattern*. **[review]**
+  sync waves) is in `charts/CLAUDE.md`, *ArgoCD deployment pattern*. **[review]**
 
 ### 5.4 History
 
@@ -156,7 +156,7 @@ For every `cluster-*` chart (and every chart with an ArgoCD section):
 | `CLAUDE.md` list *Charts with ArgoCD examples* | the chart is listed | [review] |
 
 Naming: AppProject `infra-<name>` for `cluster-*`, `chaos-<name>` for `chaos-*`, `app-<name>` for `example-*`;
-Applications add `-project`, `-operator`, `-app` (details in `CLAUDE.md`, *cluster-argocd values-app pattern*). A chart
+Applications add `-project`, `-operator`, `-app` (details in `charts/CLAUDE.md`, *cluster-argocd values-app pattern*). A chart
 with a single workload wave may use `-instance` (12 examples today: `chaos-*`, `chaos-pipeline`); `.tools/generate-values-app.py`
 derives the `values-app-*` names from the example files, so renaming an example means regenerating its `values-app-*` file.
 A chart split by feature uses one suffix per feature (`-monitoring`, `-registry`, ...).

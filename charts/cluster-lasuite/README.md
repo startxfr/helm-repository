@@ -2,7 +2,7 @@
 
 [![Artifacthub](https://img.shields.io/badge/ArtifactHub-STARTX_cluster--lasuite-8A2BE2.svg)](https://artifacthub.io/packages/search?ts_query_web=cluster+lasuite+startx)
 
-This helm chart is used to install the operator of [La Suite numerique](https://lasuite.numerique.gouv.fr) (lsn-operator v0.8.1: Docs, Drive and Messages, and an opt-in file scanner) at the cluster level
+This helm chart is used to install the operator of [La Suite numerique](https://lasuite.numerique.gouv.fr) (lsn-operator v0.10.0: Docs, Drive and Messages, and an opt-in file scanner) at the cluster level
 and, optionally, to declare its `SuitePlatform` and its `Suite`.
 
 This chart is part of the [cluster-xxx startx helm chart series](https://helm-repository.readthedocs.io#cluster-helm-charts) that doesn't necessarily deploy pods but rather represent a cluster configuration state orchestrated by gitops tools like ArgoCD.
@@ -32,7 +32,7 @@ more information on how to use these resources.
 | ----------------------- | ------------------------------------------------------------------------------------------------------------ | --------- |
 | `project.enabled`       | the `lasuite-operator` namespace (chart `project`)                                                           | -10       |
 | `catalogSource.enabled` | `CatalogSource` `lsn-operator` in `openshift-marketplace`, image pinned by digest                            | -7        |
-| `operator.enabled`      | `OperatorGroup` (all namespaces) and `Subscription` `lsn-operator` (channel `candidate-v0`, starting CSV `lsn-operator.v0.8.1`, `Automatic`) | -6, -5 |
+| `operator.enabled`      | `OperatorGroup` (all namespaces) and `Subscription` `lsn-operator` (channel `candidate-v0`, starting CSV `lsn-operator.v0.10.0`, `Automatic`) | -6, -5 |
 | `suitePlatform.enabled` | the cluster scoped `SuitePlatform` (`SkipDryRunOnMissingResource`, the CRD comes with the operator)         | 15        |
 | `suite.enabled`         | the `Suite` in `suite.namespace` (default: the namespace of the release), release `2027.1.0-alpha.11`        | 30        |
 
@@ -105,7 +105,7 @@ Values files without a detailed section above (each one is a complete set of val
 | `catalogSource.namespace`  | `openshift-marketplace`                | namespace of the `CatalogSource`                             |
 | `catalogSource.displayName` | `La Suite numérique (STARTX)`         | name shown in the OperatorHub                                |
 | `catalogSource.publisher`  | `STARTX`                               | publisher shown in the OperatorHub                           |
-| `catalogSource.image`      | `quay.io/startx_lsn/lsn-operator-catalog@sha256:b7c115bb…` | catalog image, lsn-operator v0.8.1, pinned by digest |
+| `catalogSource.image`      | `quay.io/startx_lsn/lsn-operator-catalog@sha256:5154782b…` | catalog image, lsn-operator v0.10.0, pinned by digest |
 
 ### suitePlatform
 
@@ -134,7 +134,9 @@ Values files without a detailed section above (each one is a complete set of val
 
 Values of the [project chart](https://helm-repository.readthedocs.io/en/latest/charts/project) (`project.enabled` is `false`, namespace `lasuite-operator`) and of the
 [operator chart](https://helm-repository.readthedocs.io/en/latest/charts/operator) (`operator.enabled` is `false`): package `lsn-operator`, channel `candidate-v0`, source `lsn-operator`,
-`installPlanApproval: Automatic`, `csv: lsn-operator` with `subscription.version: v0.8.1` (starting CSV `lsn-operator.v0.8.1`), and an `OperatorGroup` with `target: all-ns`.
+`installPlanApproval: Automatic`, `csv: lsn-operator` with `subscription.version: v0.10.0` (starting CSV `lsn-operator.v0.10.0`), and an `OperatorGroup` with `target: all-ns`.
+
+The `Subscription` is `Automatic`: the catalog is pinned by digest, but when this chart installs a new catalog digest (as it does with lsn-operator v0.10.0, security fixes) the clusters that run the chart follow it and upgrade the operator on their own. In the channel `candidate-v0` the operator goes from v0.8.1 to v0.10.0 directly (v0.10.0 skips v0.8.1).
 
 ## Argo CD health checks
 
@@ -187,3 +189,4 @@ The Applications read the chart from the Helm repository: `targetRevision: 21.3.
 | 21.3.467 | 2026-12-11 | lsn-operator v0.8.1: golang.org/x/net security fix, Drive SDK values when the Suite runs Messages |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.471 | 2026-12-12 | Default Suite 2027.1.0-alpha.11 |
+| 21.3.473 | 2026-12-13 | Security: lsn-operator v0.10.0 (security fixes), catalog pinned by digest, startingCSV lsn-operator.v0.10.0 |
