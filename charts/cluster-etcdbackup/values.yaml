@@ -28,8 +28,12 @@ etcdBackup:
   # Container image
   image:
     repository: ghcr.io/adfinis/openshift-etcd-backup
-    tag: latest
-    pullPolicy: Always
+    # Image tag, kept for the reader: with a digest below the digest is what is pulled
+    tag: v1.9.7
+    # Digest of the image index (immutable). Empty pulls the tag, which a rolling tag such as latest changes under you.
+    # The third-party image of Adfinis AG (AGPL-3.0) runs privileged on a control plane node: review a release before moving the digest
+    digest: "sha256:8083aadfdef5de117702ec4b4f1702fb99d751d65fe4b589b980be737c77d814"
+    pullPolicy: IfNotPresent
 
   # Resources
   resources:

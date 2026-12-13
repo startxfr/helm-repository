@@ -6,7 +6,7 @@ description: Helm chart used to configure a Red Hat Quay registry at the cluster
 # Helm chart application
 type: application
 # Version of this helm chart (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release guidelines)
-version: 21.3.470
+version: 21.3.476
 # Version name of the quay operator (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release history)
 appVersion: "3.18.0"
 # Icon of this helm-chart
@@ -43,32 +43,32 @@ maintainers:
 dependencies:
   - name: project
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.467"
+    version: "21.3.475"
     alias: project
     condition: project.enabled
   - name: operator
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.467"
+    version: "21.3.470"
     alias: operator
     condition: operator.enabled
   - name: operator
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.467"
+    version: "21.3.470"
     alias: operatorsec
     condition: operatorsec.enabled
   - name: cluster-crunchy
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.467"
+    version: "21.3.470"
     alias: crunchy
     condition: crunchy.enabled
   - name: cluster-cloudnativedb
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.467"
+    version: "21.3.470"
     alias: cloudnativedb
     condition: cloudnativedb.enabled
   - name: cluster-percona
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.467"
+    version: "21.3.470"
     alias: percona
     condition: percona.enabled
 
@@ -103,6 +103,10 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: security
+      description: "The admin Secret <app>-adminuser no longer has a default password: values.yaml and the startx values files no longer set the published password mysecret123, and the Secret is rendered only when quay.admin.password is set (a notice says so otherwise). Upgrading from a release that rendered it deletes that informational Secret (nothing reads it): change the Quay super user password if you used the published one, and create the first super user through the API with a password of your own"
+    - kind: fixed
+      description: "examples/argocd: the project and operator Applications set rhn.enabled and route.enabled to false, so that the pull Secret, the Route and the Service are rendered by the app Application only (they were rendered, and owned, by the three waves)"
     - kind: added
       description: "[cluster-quay] Config bundle rendered by the chart (quay.config): external S3 storage, OIDC login, extra CA certificates, custom TLS certificate"
     - kind: added
@@ -113,4 +117,4 @@ annotations:
       description: "[cluster-quay] quay-operator 3.18 (channel stable-3.18), dependencies 21.3.278, QuayRegistry rendered with every component kind"
     - kind: removed
       description: "[cluster-quay] Unused values quay.image, quay.size, quay.storageClass and quay.storageAccess"
-  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/containsSecurityUpdates: "true"

@@ -174,7 +174,7 @@ Argo CD Vault Plugin or from a values file kept out of Git.
 | --- | --- | --- |
 | `enabled`, `hooked` | `true`, `false` | Render the `QuayRegistry` (and the bundle, budgets); as a helm hook |
 | `name` | `""` | Name of the `QuayRegistry`; empty: the application name of the context. Every object of the operator is prefixed with it |
-| `pullSecretEnabled`, `admin.*` | `true`, admin user | Previous releases: registry.redhat.io pull Secret and admin user Secret (informational; `admin.enabled: false` drops it) |
+| `pullSecretEnabled`, `admin.*` | `true`, admin user | Previous releases: registry.redhat.io pull Secret and admin user Secret (informational). The admin Secret is rendered only when `admin.password` is set, which has no default: an upgrade from a release that rendered it with the published password deletes it (nothing reads it), change the Quay super user password if you used that one |
 | `config.enabled` | `false` | `false`: no config bundle, the operator generates the configuration and manages every component (`storage.mode: operator`, `database.mode: quayOperator` enforced). `true`: `config.yaml` rendered in `Secret <name>-config-bundle` |
 | `config.hostname` | `""` | `SERVER_HOSTNAME`; empty: default route `<name>-quay-<namespace>.apps...` |
 | `config.superUsers` | `[quayadmin]` | `SUPER_USERS` |
@@ -361,6 +361,19 @@ The `examples/argocd` folder holds the AppProject and the three Applications (pr
 pattern with `values-startx_noinfra-quay.yaml`: the registry of the previous releases, every component managed by the
 operator.
 
+The project and operator Applications set `rhn.enabled: false` and `route.enabled: false` : the pull Secret
+`<app>-pull-auth` (registry.redhat.io credentials, given in the app Application only) and the legacy `Route` and `Service`
+are rendered by the app Application alone. Before, the three Applications rendered them, so each one owned them and the
+prune or the deletion of one removed them for the others. After an upgrade from a release that rendered them three times,
+sync `cluster-quay-project` and `cluster-quay-operator` first (they stop owning them, and prune them), then
+`cluster-quay-app`, which recreates them : **the registry Route and the pull Secret are unavailable between those syncs**,
+so do them one after the other, at a quiet time.
+
+This upgrade also **deletes the informational Secret `<app>-adminuser`** : the chart renders it only when
+`quay.admin.password` is set, and no longer carries a default password. Nothing reads that Secret, but if you installed
+with the published password (`mysecret123`, from `values.yaml` or the startx values files), **change the password of the
+Quay super user** : it is public.
+
 ### Highly available registry
 
 `examples/argocd-ha` holds the same three Applications for `values-startx_noinfra-quay-ha-crunchy.yaml`
@@ -479,3 +492,4 @@ touching anything else.
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.476 | 2026-12-13 | BREAKING: no default superuser password, and each Secret rendered by one ArgoCD wave only |

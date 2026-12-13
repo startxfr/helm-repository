@@ -15,8 +15,9 @@ etcdBackup:
 
   image:
     repository: ghcr.io/adfinis/openshift-etcd-backup
-    tag: latest
-    pullPolicy: Always
+    tag: v1.9.7
+    digest: "sha256:8083aadfdef5de117702ec4b4f1702fb99d751d65fe4b589b980be737c77d814"
+    pullPolicy: IfNotPresent
 
   resources:
     requests: { cpu: 500m, memory: 128Mi }
