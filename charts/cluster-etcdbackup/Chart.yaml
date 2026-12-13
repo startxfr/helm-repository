@@ -6,7 +6,7 @@ description: Helm chart used to deploy a CronJob that backs up OpenShift etcd to
 # Helm chart application
 type: application
 # Version of this helm chart (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release guidelines)
-version: 21.3.470
+version: 21.3.476
 # Version name of the openshift-etcd-backup image (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release history)
 appVersion: "1.0.0"
 # Icon of this helm-chart
@@ -42,7 +42,7 @@ maintainers:
 dependencies:
   - name: project
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.467"
+    version: "21.3.475"
     alias: project
     condition: project.enabled
 
@@ -67,4 +67,6 @@ annotations:
   artifacthub.io/changes: |
     - kind: changed
       description: "Align chart name, icon, metadata, sync-waves and documentation to repository conventions"
-  artifacthub.io/containsSecurityUpdates: "false"
+    - kind: security
+      description: "Pin the third-party etcd backup image (v1.9.7) by digest instead of latest (new etcdBackup.image.digest key, pull policy IfNotPresent); the README documents what this privileged image can reach and the existing secret path for the S3 keys"
+  artifacthub.io/containsSecurityUpdates: "true"

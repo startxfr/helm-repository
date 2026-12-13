@@ -28,10 +28,6 @@ metadata:
     {{- end}}
   annotations:
     {{- include "project.annotations" $ | nindent 4 }}
-    template.openshift.io/expose-registry: "{{- .registry | default "docker.io" -}}"
-    template.openshift.io/expose-username: "{{- .username | default "username" -}}"
-    template.openshift.io/expose-email: "{{- .email | default "mail@example.com" -}}"
-    template.openshift.io/expose-password: "{{- .password | default "password" -}}"
     template.openshift.io/base64-expose-dockerconfig: "{.data['\\.dockerconfigjson']}"
     {{- if $.Values.dockercfg.additionalAnnotations }}
     {{- include "project.extra" $.Values.dockercfg.additionalAnnotations | nindent 4 }}

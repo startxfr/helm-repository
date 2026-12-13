@@ -23,8 +23,13 @@ spec:
           enabled: false
         manager:
           enabled: false
+        # Secrets are owned by one wave only (the app wave): every flag that is not relevant here is false, sub-keys included
         externalComponents:
           enabled: false
+          redis:
+            enabled: false
+          database:
+            enabled: false
         clusterRedis:
           enabled: false
         clusterCrunchy:

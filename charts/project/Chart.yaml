@@ -6,7 +6,7 @@ description: Helm chart used to create a project, or namespace, with various opt
 # Helm chart application
 type: application
 # Version of this helm chart (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release guidelines)
-version: 21.3.470
+version: 21.3.475
 # Version name of this application (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release history)
 appVersion: "4.21.19"
 # Icon of this helm-chart
@@ -56,4 +56,6 @@ annotations:
   artifacthub.io/changes: |
     - kind: added
       description: "dockercfg.list[].existingSecret : use a registry Secret that already exists instead of clear-text credentials (no Secret is rendered for the entry)"
-  artifacthub.io/containsSecurityUpdates: "false"
+    - kind: security
+      description: "dockercfg: the generated registry Secret no longer copies its registry, username, email and password in clear into template.openshift.io/expose-* annotations (ArgoCD masks Secret data, not annotations). The annotations are removed; the Secret content is unchanged"
+  artifacthub.io/containsSecurityUpdates: "true"

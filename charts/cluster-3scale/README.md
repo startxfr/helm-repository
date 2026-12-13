@@ -85,6 +85,15 @@ oc apply -k .
 
 > **Passwords**: update `externalComponents.database.password`, `externalComponents.zync.password`, and `externalComponents.zync.secretKeyBase` in your ArgoCD Application values (or use a Sealed Secret / ExternalSecret). The `initScript` in `clusterCrunchy.cluster.list[0]` must use the **same passwords**.
 
+> **One owner per Secret**: the `-project` Application sets `externalComponents.redis.enabled` and
+> `externalComponents.database.enabled` to `false`, so the Secrets `system-database`, `system-redis`, `backend-redis`
+> and `zync` are rendered by the `-app` Application alone. Before, the project and the app Applications both rendered
+> them and each one owned them. If you deployed with the previous examples, **the prune of the `-project` Application
+> can delete these four Secrets and the 3scale pods lose their database and Redis settings until `-app` syncs again** :
+> before syncing `-project`, annotate them with `argocd.argoproj.io/sync-options=Prune=false`
+> (`oc annotate secret system-database system-redis backend-redis zync -n startx-3scale argocd.argoproj.io/sync-options=Prune=false`),
+> then sync `-project`, then `-app`, and remove the annotation. This order has not been run on a cluster.
+
 > **Node selector**: the 3scale operator deployment requests `node-role.kubernetes.io/infra` nodes. On clusters without dedicated infra nodes, set `operator.subscription.operator.config.infra: false` in the `-operator` Application values.
 
 ## History
@@ -120,3 +129,4 @@ oc apply -k .
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.476 | 2026-12-13 | Render the database and Redis Secrets in one ArgoCD wave only, and embed project 21.3.475 |

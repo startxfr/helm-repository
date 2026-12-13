@@ -239,6 +239,8 @@ serviceAccounts:
 An entry sets `existingSecret` **or** `registry`, `username`, `password` and `email` : both together fail the render,
 and `name` is only accepted when it equals `existingSecret`. Entries of the two kinds can share the same list.
 
+A generated Secret (clear-text entry) holds the credentials in its `stringData` only. It no longer copies the registry, the username, the email and the password into `template.openshift.io/expose-*` annotations : ArgoCD masks the `data` and `stringData` of a Secret, not its annotations, so those copies showed the password in the ArgoCD UI and in the diffs. The `existingSecret` path above still avoids putting any credential in the values.
+
 ## Deploy with ArgoCD
 
 ### Deploy via ArgoCD Application
@@ -287,3 +289,4 @@ The automated sync policy ensures ArgoCD reconciles the namespace whenever the c
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.475 | 2026-12-13 | Stop copying the registry password in clear into the dockercfg Secret annotations |

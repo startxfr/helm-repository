@@ -117,6 +117,41 @@ helm install example-catalog startx/example-catalog -f https://raw.githubusercon
 | sxapi.replicas        | 1          | Define the number of replicas for this sxapi instance |
 | sxapi.data            | string     | Files to load into the application                    |
 
+## Elasticsearch demo
+
+The `demo.elasticsearch` demo (`values-elasticsearch.yaml`) renders an `Elasticsearch` resource named `demo`. The OpenShift
+Elasticsearch operator reads the certificates and keys of the cluster from a Secret of the same name (`demo`) in the
+namespace of the demo (`demo-elasticsearch` by default). **The chart no longer renders that Secret** : it used to ship a
+certificate authority, three certificates and their private keys, now public in the git history and in the published
+packages (the three leaf certificates expired in September 2023 and the certificate authority in September 2026). Do not reuse those keys. This is breaking for a cluster installed
+with a previous version : an upgrade, or an ArgoCD sync with prune, deletes the old `demo` Secret ; create the new one apart,
+with your own authority, in the namespace of the demo and before the `Elasticsearch` resource starts :
+
+```bash
+umask 077 ; cd "$(mktemp -d)"
+ns=demo-elasticsearch
+openssl req -x509 -newkey rsa:4096 -nodes -keyout ca.key -out admin-ca -days 365 -subj "/CN=openshift-cluster-logging-signer"
+cat > san.cnf <<EOF
+subjectAltName = IP:127.0.0.1, IP:::1, DNS:localhost, DNS:elasticsearch, DNS:elasticsearch.${ns}.svc, DNS:elasticsearch-cluster, DNS:elasticsearch-cluster.${ns}.svc
+keyUsage = critical, digitalSignature, keyEncipherment
+extendedKeyUsage = serverAuth, clientAuth
+EOF
+for cn in system.admin elasticsearch logging-es; do
+  openssl req -new -newkey rsa:4096 -nodes -keyout $cn.key -out $cn.csr -subj "/O=Logging/OU=OpenShift/CN=$cn"
+  openssl x509 -req -in $cn.csr -CA admin-ca -CAkey ca.key -CAcreateserial -days 365 -extfile san.cnf -out $cn.crt
+done
+oc create secret generic demo -n $ns --from-file=admin-ca \
+  --from-file=admin-cert=system.admin.crt --from-file=admin-key=system.admin.key \
+  --from-file=elasticsearch.crt --from-file=elasticsearch.key \
+  --from-file=logging-es.crt --from-file=logging-es.key
+
+# the Secret holds the keys now : delete the *.key files, and keep ca.key in your own secret store (or delete it)
+```
+
+The names and the subjects (`O=Logging, OU=OpenShift, CN=system.admin`, `elasticsearch`, `logging-es`) are those of the
+certificates the chart used to ship ; the `openssl` commands were run to check that they produce them, the result was not
+tried against the operator.
+
 ## Deploy with ArgoCD
 
 ### Deploy via ArgoCD Application
@@ -138,7 +173,7 @@ spec:
     repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
     chart: example-catalog
     # pin an exact version in production (ADR-0004)
-    targetRevision: 21.3.470
+    targetRevision: 21.3.476
     helm:
       valueFiles:
         - values.yaml
@@ -184,3 +219,4 @@ spec:
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.476 | 2026-12-13 | BREAKING for the Elasticsearch demo: stop shipping the demo certificate authority and private keys, create the demo Secret apart |
