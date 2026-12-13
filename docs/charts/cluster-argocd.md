@@ -264,3 +264,4 @@ chart version in `rev`), see [Application, tracking and health check options](#a
 | 21.3.467 | 2026-12-11 | The La Suite numerique root installs cluster-lasuite 21.3.467 (lsn-operator v0.8.1) |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.471 | 2026-12-12 | The root values-aoa-lasuite.yaml installs cluster-opensearch and cluster-lasuite 21.3.471 and labels the La Suite namespaces managed-by |
+| 21.3.473 | 2026-12-13 | The root values-aoa-lasuite.yaml installs cluster-lasuite 21.3.473 (lsn-operator v0.10.0) |
