@@ -239,6 +239,8 @@ serviceAccounts:
 An entry sets `existingSecret` **or** `registry`, `username`, `password` and `email` : both together fail the render,
 and `name` is only accepted when it equals `existingSecret`. Entries of the two kinds can share the same list.
 
+A generated Secret (clear-text entry) holds the credentials in its `stringData` only. It no longer copies the registry, the username, the email and the password into `template.openshift.io/expose-*` annotations : ArgoCD masks the `data` and `stringData` of a Secret, not its annotations, so those copies showed the password in the ArgoCD UI and in the diffs. The `existingSecret` path above still avoids putting any credential in the values.
+
 ## Deploy with ArgoCD
 
 ### Deploy via ArgoCD Application

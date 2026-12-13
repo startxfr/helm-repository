@@ -56,4 +56,6 @@ annotations:
   artifacthub.io/changes: |
     - kind: added
       description: "dockercfg.list[].existingSecret : use a registry Secret that already exists instead of clear-text credentials (no Secret is rendered for the entry)"
-  artifacthub.io/containsSecurityUpdates: "false"
+    - kind: security
+      description: "dockercfg: the generated registry Secret no longer copies its registry, username, email and password in clear into template.openshift.io/expose-* annotations (ArgoCD masks Secret data, not annotations). The annotations are removed; the Secret content is unchanged"
+  artifacthub.io/containsSecurityUpdates: "true"
