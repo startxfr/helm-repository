@@ -18,6 +18,11 @@ spec:
       valueFiles:
         - values-startx_noinfra-quay.yaml
       values: |
+        # Secrets and shared objects are owned by one wave only (the app wave): every flag that is not relevant here is false
+        rhn:
+          enabled: false
+        route:
+          enabled: false
         operator:
           enabled: true
   destination:

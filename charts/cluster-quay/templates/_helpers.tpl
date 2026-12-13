@@ -18,6 +18,9 @@ app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
 -- Quay registry -------------------
 {{- if .quay }}{{- if .quay.enabled }}
          quay : enabled
+{{- if .quay.admin }}{{- if and .quay.admin.enabled (not .quay.admin.password) }}
+        admin : no Secret rendered (quay.admin.password is empty), create the first super user through the API with a password of your own
+{{- end }}{{- end }}
 {{- if .quay.config }}{{- if .quay.config.enabled }}
        config : rendered by the chart (storage {{ .storage.mode }}, database {{ .database.mode }}{{ if .oidc.enabled }}, OIDC login {{ .oidc.serviceName }}{{ end }})
 {{- else }}

@@ -49,8 +49,9 @@ quay:
     enabled: true
     # username of the admin user
     username: "admin"
-    # password for the admin user
-    password: "mysecret123"
+    # password for the admin user. Empty (default): the Secret is not rendered. A value here is kept in clear in the Helm release
+    # and in the ArgoCD manifests: prefer creating the first super user through the API with a password of your own
+    password: ""
     # email of the admin user
     email: "mail@example.com"
   # Configuration bundle (config.yaml) of the registry, rendered by the chart in the Secret <name>-config-bundle.
