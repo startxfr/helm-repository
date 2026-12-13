@@ -456,9 +456,34 @@ function routerPublishDevel {
     doHelmrepositoryRefresh "$HELM_REPO_SUBDEV" "$HELM_REPO_SUBDEV" "$HELM_REPO_BASEURL" Publish 36 no
 }
 
-# Charts whose content changed since the latest release tag (ADR-0001). Same output format as chartList.
+# A retired chart (RETIRED_CHARTS in .tools/config, space separated names, exact match) stays in the repository, its published packages stay
+# installable, but no release selects it: not release-charts, not release-all, not changed-charts, not an explicit `release CHART=`.
+function chartIsRetired {
+    local name="${1#./}" retired
+    local -a list=()
+    read -r -a list <<< "${RETIRED_CHARTS:-}"
+    for retired in "${list[@]}"; do
+        [[ "$retired" == "$name" ]] && return 0
+    done
+    return 1
+}
+
+# Filter of a chart list (format of chartList : one chart per line, spaces and ./ allowed) that drops the retired charts
+function chartFilterRetired {
+    local line
+    while IFS= read -r line; do
+        [[ -z "${line//[[:space:]]/}" ]] && continue
+        chartIsRetired "${line//[[:space:]]/}" || echo "$line"
+    done
+}
+
+# Charts whose content changed since the latest release tag (ADR-0001), without the retired ones. Same output format as chartList.
 # Without any release tag, every chart is listed.
 function chartListChanged {
+    chartListChangedAll | chartFilterRetired
+}
+
+function chartListChangedAll {
     local last chart
     last=$(git -C "$PROJECT_PATH" tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
     if [[ -z "$last" ]]; then
@@ -476,7 +501,7 @@ function chartListChanged {
 # when RELEASE_ALL=true is exported (new OpenShift release, change of the shared tooling).
 function chartListToRelease {
     if [[ "${RELEASE_ALL:-}" == "true" || "${RELEASE_CHANGED_ONLY:-true}" != "true" ]]; then
-        chartList
+        chartList | chartFilterRetired
     else
         chartListChanged
     fi
@@ -486,11 +511,14 @@ function chartListToRelease {
 function routerListChanged {
     local last
     last=$(git -C "$PROJECT_PATH" tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
-    echo "Charts changed since release tag ${last:-<none>} :"
+    echo "Charts changed since release tag ${last:-<none>} (retired charts left out: ${RETIRED_CHARTS:-none}) :"
     chartListChanged
     # A changed dependency does not reach its dependents by itself (ADR-0006): list the pins that are behind the index
     echo "Dependents pinned on an older version than the latest published one (ADR-0006) :"
-    python3 -I "$PROJECT_LIBPATH/bump-pins.py" --lagging 2>&1 | sed 's/^/ /'
+    # (a line starts with the dependent chart name and a colon: the retired ones are dropped)
+    python3 -I "$PROJECT_LIBPATH/bump-pins.py" --lagging 2>&1 \
+        | awk -v retired="${RETIRED_CHARTS:-}" 'BEGIN { n = split(retired, a, " "); for (i = 1; i <= n; i++) r[a[i]] = 1 } { c = $0; sub(/:.*/, "", c); if (!(c in r)) print }' \
+        | sed 's/^/ /'
 }
 
 # Set the chart version in the ArgoCD examples of a README : only the YAML lines `targetRevision: <value>` (alone on their line, after
@@ -978,6 +1006,10 @@ function routerChartRelease {
         [[ -n "${3:-}" && -z "$force_description" ]] && force_description="${3}"
     fi
 
+    if chartIsRetired "$chart_name"; then
+        echo -e "\e[31mRelease\e[0m ERROR $chart_name is retired (RETIRED_CHARTS in .tools/config) : a retired chart is never released" >&2
+        return 1
+    fi
     local chart_dir=$PROJECT_CHARTPATH/$chart_name
     local next_description="Improve $chart_name options"
     local next_date current_release next_release
