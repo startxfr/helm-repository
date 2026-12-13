@@ -492,3 +492,4 @@ touching anything else.
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.476 | 2026-12-13 | BREAKING: no default superuser password, and each Secret rendered by one ArgoCD wave only |
