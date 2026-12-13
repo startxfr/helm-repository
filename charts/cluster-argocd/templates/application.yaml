@@ -10,8 +10,7 @@
 {{- $wave := .wave | default "10" -}}
 {{- /* templated: true runs destinationNamespace and helm through tpl with {vars, Values}; unset, the strings are rendered as they are */ -}}
 {{- $ctx := dict "vars" ($.Values.application.vars | default dict) "Values" $.Values -}}
-{{- if .templated }}{{- $destinationNamespace = tpl $destinationNamespace $ctx -}}{{- end -}}
----
+{{- if .templated }}{{- $destinationNamespace = tpl $destinationNamespace $ctx -}}{{- end }}
 kind: Application
 apiVersion: argoproj.io/v1alpha1
 metadata:

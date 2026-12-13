@@ -5,7 +5,7 @@
 # Usage:
 #   .github/scripts/ci-check.sh static                   JSON schemas, docs/charts copies, misspellings, internal pins < chart version
 #   .github/scripts/ci-check.sh charts ["pattern ..."]   helm lint + helm template of the matching charts (default: all)
-#   .github/scripts/ci-check.sh argocd                   render the values-app files and check the ArgoCD examples
+#   .github/scripts/ci-check.sh argocd                   render and lint the values-app files and check the ArgoCD examples
 #   .github/scripts/ci-check.sh schema                   values.yaml keys missing from values.schema.json (blocking;
 #                                                        fails by default; CI_SCHEMA_STRICT=false = report only)
 #   .github/scripts/ci-check.sh toggles [chart ...]      every <key>.enabled switched on alone must render
@@ -183,6 +183,10 @@ check_argocd() {
         if ! helm template argocd-ci "$tmp/cluster-argocd" -f "$f" >"$tmp/out.yaml" 2>"$tmp/err.log"; then
             log "FAIL $name: helm template failed: $(tail -1 "$tmp/err.log")"; rc=1; continue
         fi
+        # helm lint is stricter than helm template (a duplicate document separator is refused by lint only)
+        if ! helm lint "$tmp/cluster-argocd" -f "$f" >"$tmp/lint.log" 2>&1; then
+            log "FAIL $name: helm lint failed: $(grep -m1 'ERROR' "$tmp/lint.log")"; rc=1
+        fi
         yq e '.application.list[] | .name + "\t" + ((.source.rev // .source.targetRevision // "") | tostring)' "$f" >"$tmp/explicit.tsv" 2>/dev/null
         yq e 'select(.kind == "Application") | .metadata.name + "\t" + (.spec.source.repoURL // "") + "\t" + (.spec.source.targetRevision // "") + "\t" + (.spec.destination.namespace // "")' "$tmp/out.yaml" >"$tmp/apps.tsv" 2>/dev/null
         n=0
@@ -199,6 +203,10 @@ check_argocd() {
         done <"$tmp/apps.tsv"
         [[ $n -gt 0 ]] || { log "FAIL $name: no Application is rendered"; rc=1; }
     done
+    # the root of La Suite numerique (it has defaults for its variables) must lint too
+    if ! helm lint "$tmp/cluster-argocd" -f charts/cluster-argocd/values-aoa-lasuite.yaml >"$tmp/lint.log" 2>&1; then
+        log "FAIL values-aoa-lasuite.yaml: helm lint failed: $(grep -m1 'ERROR' "$tmp/lint.log")"; rc=1
+    fi
     for f in charts/*/examples/argocd/*.yaml; do
         if ! yq e '.' "$f" >/dev/null 2>"$tmp/err.log"; then log "FAIL $f does not parse: $(head -1 "$tmp/err.log")"; rc=1; continue; fi
         while IFS= read -r rev; do
