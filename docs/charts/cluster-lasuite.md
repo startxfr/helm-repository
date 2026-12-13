@@ -34,7 +34,7 @@ more information on how to use these resources.
 | `catalogSource.enabled` | `CatalogSource` `lsn-operator` in `openshift-marketplace`, image pinned by digest                            | -7        |
 | `operator.enabled`      | `OperatorGroup` (all namespaces) and `Subscription` `lsn-operator` (channel `candidate-v0`, starting CSV `lsn-operator.v0.10.0`, `Automatic`) | -6, -5 |
 | `suitePlatform.enabled` | the cluster scoped `SuitePlatform` (`SkipDryRunOnMissingResource`, the CRD comes with the operator)         | 15        |
-| `suite.enabled`         | the `Suite` in `suite.namespace` (default: the namespace of the release), release `2027.1.0-alpha.11`        | 30        |
+| `suite.enabled`         | the `Suite` in `suite.namespace` (default: the namespace of the release), release `2027.1.0-alpha.12`        | 30        |
 
 Nothing is rendered by default: every switch is `false`. `installPlanApproval` is `Automatic`: a catalog that moves is followed.
 
@@ -130,6 +130,16 @@ Values files without a detailed section above (each one is a complete set of val
 
 `suite.spec.apps.fileScanner.enabled` turns on the file scanner (ClamAV) of a `Suite`. The field exists in the `Suite` CRD of lsn-operator since v0.7.0 (default `false`); the chart now sets it explicitly to `false` in `values.yaml` and `values-demo.yaml`. According to the lsn-operator v0.8.0 release notes the scanner is opt-in, requests about 3 GiB of memory per `Suite` and runs on `amd64` only. What v0.8.0 adds is that the operator creates `NetworkPolicy` objects for the suites: its ClusterServiceVersion asks for the `networking.k8s.io` `networkpolicies` rights, which v0.7.0 does not.
 
+The default release of the `Suite` is `2027.1.0-alpha.12`, given as the plain version (the `Suite` CRD of lsn-operator v0.10.0 refuses the `version@sha256:...` form; it is accepted from v0.11). It is the content of `2027.1.0-alpha.11` (same charts, same images, same values and capabilities, `minOperatorVersion` 0.8.0) published again from the `main` branch of lsn-operator: `alpha.1` to `alpha.11` were published from `devel` and carry the signing identity `suite-releases.yml@refs/heads/devel`, `alpha.12` carries `suite-releases.yml@refs/heads/main`.
+
+A `Suite` that already exists keeps its release until it is moved. Move it with an ordinary upgrade (with its backup before the upgrade when the `Suite` has backups configured, and no app restarts, the charts and images being the same):
+
+```bash
+kubectl -n <namespace> patch suite <name> --type merge -p '{"spec":{"version":"2027.1.0-alpha.12"}}'
+```
+
+This step is required before you install an operator from v0.11, which by default (`--release-signature=enforce`) refuses the releases that are not signed from `main`; the cluster admin can set `warn` or `off`. The operator of this chart stays v0.10.0.
+
 ### project and operator
 
 Values of the [project chart](https://helm-repository.readthedocs.io/en/latest/charts/project) (`project.enabled` is `false`, namespace `lasuite-operator`) and of the
@@ -189,4 +199,5 @@ The Applications read the chart from the Helm repository: `targetRevision: 21.3.
 | 21.3.467 | 2026-12-11 | lsn-operator v0.8.1: golang.org/x/net security fix, Drive SDK values when the Suite runs Messages |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.471 | 2026-12-12 | Default Suite 2027.1.0-alpha.11 |
-| 21.3.473 | 2026-12-13 | Security: lsn-operator v0.10.0 (security fixes), catalog pinned by digest, startingCSV lsn-operator.v0.10.0 |
+| 21.3.473 | 2026-12-13 | Security: lsn-operator v0.10.0 (results of its security audit, with the known limits that remain until v0.11: see its release notes), catalog pinned by digest, startingCSV lsn-operator.v0.10.0 |
+| 21.3.474 | 2026-12-13 | Default Suite 2027.1.0-alpha.12 (signed from main); move existing Suites before an operator from v0.11 |

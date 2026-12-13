@@ -6,7 +6,7 @@ description: Helm chart used to install the La Suite numerique operator (lsn-ope
 # Helm chart application
 type: application
 # Version of this helm chart (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release guidelines)
-version: 21.3.473
+version: 21.3.474
 # Version of the La Suite numerique operator (lsn-operator) installed by this chart
 appVersion: "v0.10.0"
 # Icon of this helm-chart
@@ -76,8 +76,10 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: changed
+      description: "Default Suite release 2027.1.0-alpha.12: the content of alpha.11 (same charts, images, values and capabilities) published again from the main branch of lsn-operator, whose signing identity (suite-releases.yml@refs/heads/main) is the one that an operator from v0.11 verifies. The version is the plain one (the v0.10.0 CRD refuses the form with a digest). minOperatorVersion 0.8.0, lsn-operator stays v0.10.0. Existing Suites move to it with an ordinary upgrade, see the README"
     - kind: security
-      description: "Update lsn-operator to v0.10.0 (security fixes of the operator): catalog pinned by digest, Subscription pinned on the starting CSV lsn-operator.v0.10.0, channel candidate-v0 (v0.10.0 replaces v0.9.0-rc.1 and skips v0.8.1, so a cluster on v0.8.1 upgrades directly). The Subscription is Automatic: a cluster that runs the chart follows the new catalog"
+      description: "Update lsn-operator to v0.10.0, catalog pinned by digest and Subscription pinned on the starting CSV lsn-operator.v0.10.0. Its release notes (https://github.com/startxfr/lsn-operator/releases/tag/v0.10.0) report the results of its security audit: Pod Security labels on the namespaces of the Suites, privileged and host-level workloads refused after the render, a hardened manager. The notes also list the known security limits that remain until v0.11 (WP-0012, WP-0013, ADR-0022 to ADR-0025). They also bring safe Suite upgrades, a scanner that survives a stopped pod and mail for Messages. A cluster on v0.8.1 upgrades directly (channel candidate-v0). The Subscription is Automatic: a cluster that runs the chart follows the new catalog"
     - kind: changed
       description: "Default Suite release 2027.1.0-alpha.11 (was alpha.8): Drive backend 1.2.0-startx.4 (re-scan of items left without a verdict) and the malware re-scan capability for Docs and Drive, used by lsn-operator v0.9 and later. minOperatorVersion 0.8.0, lsn-operator stays v0.8.1"
     - kind: changed
