@@ -76,7 +76,7 @@ helm install cluster-kasten-operator startx/cluster-kasten --set project.enabled
 helm install cluster-kasten-instance startx/cluster-kasten --set project.enabled=false,operator.enabled=false,k10.enabled=true
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : Kasten K10 operator and instance (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-kasten/values-startx.yaml))
 

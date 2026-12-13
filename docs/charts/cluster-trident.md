@@ -73,7 +73,7 @@ helm install cluster-trident-operator startx/cluster-trident --set project.enabl
 helm install cluster-trident-instance startx/cluster-trident -f my-backends.yaml --set project.enabled=false,operator.enabled=false,orchestrator.enabled=true,backends.enabled=true,storageClasses.enabled=true,volumeSnapshotClasses.enabled=true
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : Trident operator, orchestrator, ONTAP-NAS backend and storage classes (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-trident/values-startx.yaml))
 

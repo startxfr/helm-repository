@@ -53,7 +53,7 @@ helm install cluster-nfd-operator startx/cluster-nfd --set project.enabled=false
 helm install cluster-nfd-instance startx/cluster-nfd --set project.enabled=false,operator.enabled=false,nfd.enabled=true,nfr.enabled=true
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : NFD operator (see [values.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-nfd/values-startx.yaml))
 

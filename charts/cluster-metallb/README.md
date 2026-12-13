@@ -190,7 +190,7 @@ secrets:
             property: password
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : MetalLB instance with the controller on the infra nodes and the operator on the infra nodes; a `startx` pool and its layer 2 advertisement are declared with a documentation range and left disabled (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-metallb/values-startx.yaml))
 - **startx_noinfra** : same deployment without infra nodes placement (see [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-metallb/values-startx_noinfra.yaml))

@@ -27,16 +27,17 @@ CI_JOBS=${CI_JOBS:-4}
 CI_SPELLING=${CI_SPELLING:-all}
 
 # Misspellings that CLAUDE.md asks to fix on sight (ERE, case insensitive)
-SPELLING='theses resources|environement|plateform|ressource|functionnal|organisational|recommandations|others values availables|projet'
+SPELLING='theses resources|environement|plateform|ressource|functionnal|organisational|recommandations|others values availables|other available values|projet'
 SPELLING_GRAPHANA='graphana'
 # the two scripts that test the old cluster-dvo keys (the matrix of inputs names them on purpose) are allowed too, exactly these two files
 SPELLING_GRAPHANA_EXCLUDES=(':!charts/cluster-dvo' ':!docs/charts/cluster-dvo.md' ':!.tools/quality/dvo-matrix.py' ':!.tools/quality/dvo-matrix2.py')
-# Not checked: CLAUDE.md, the conventions page and checker (they quote the misspellings) and the roadmap/ADR pages, the generated indexes, the French
+# Not checked: CLAUDE.md, the conventions page and checker and the three .tools/quality scripts that rename or look for the old title
+# 'Other available values' (they quote the misspellings) and the roadmap/ADR pages, the generated indexes, the French
 # web templates, the French console links of cluster-console (plateforme, ressources...) and the cluster-dvo values
 # keys named graphana (kept for compatibility, never rename them)
 # "graphana" alone is allowed in the cluster-dvo chart and in its documentation copy, in the full and in the added-lines mode; the other
 # misspellings and every other path stay refused
-SPELLING_EXCLUDES=(':!CLAUDE.md' ':!webtpl' ':!**/webtpl/**' ':!docs/repos' ':!docs/roadmap' ':!docs/adr' ':!*.tgz' ':!*.prov' ':!*.asc' ':!.github/scripts/ci-check.sh' ':!.github/scripts/readme-conventions.py' ':!docs/contribute-conventions.md' ':!charts/cluster-console/values-m*.yaml')
+SPELLING_EXCLUDES=(':!CLAUDE.md' ':!webtpl' ':!**/webtpl/**' ':!docs/repos' ':!docs/roadmap' ':!docs/adr' ':!*.tgz' ':!*.prov' ':!*.asc' ':!.github/scripts/ci-check.sh' ':!.github/scripts/readme-conventions.py' ':!docs/contribute-conventions.md' ':!.tools/quality/order-title-fix.py' ':!.tools/quality/readme-layout-check.py' ':!.tools/quality/values-files-reorg.py' ':!charts/cluster-console/values-m*.yaml')
 
 log() { printf '%s\n' "$*"; }
 

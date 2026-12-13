@@ -162,7 +162,7 @@ nncp:
           state: present
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : STARTX demo tenants (`startx-cudn-blue` on a Layer2 primary cluster network, `startx-cudn-green` on a Layer3 namespaced network), see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-cudn/values-startx.yaml)
 - **startx_noinfra** : same content, used by the ArgoCD examples, see [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-cudn/values-startx_noinfra.yaml)

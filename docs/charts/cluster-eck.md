@@ -163,7 +163,7 @@ helm upgrade cluster-eck startx/cluster-eck -f my-eck.yaml \
 
 Follow the deployment with `oc -n default-eck get elasticsearch,kibana`: the cluster is ready when its health is `green`.
 
-#### Other available values
+#### Other values files
 
 - **startx** : `startx` Elasticsearch cluster (3 nodes, 4Gi of memory and a 50Gi volume each) and its Kibana (with a route) on the infra nodes, `vm.max_map_count` raised on the infra nodes, operator on the infra nodes (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-eck/values-startx.yaml))
 - **startx_noinfra** : same deployment on the worker nodes (see [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-eck/values-startx_noinfra.yaml))
