@@ -1,8 +1,8 @@
 # ADR-0014 Version scheme, release lines and maintenance
 
-- Status: proposed (2026-12-13). The owner read it in the release lead's session and decided on 2026-12-13, as relayed by the release lead
-  (`kubeVersion`: minimum only, decision 6; the rest accepted as written). It becomes accepted when the quality reviewer and the
-  security reviewer have given their GO and the commit is made
+- Status: accepted (2026-12-13). The owner read it in the release lead's session and decided on 2026-12-13, as relayed by the release lead
+  (`kubeVersion`: minimum only, decision 6; the rest accepted as written). The quality reviewer and the security reviewer gave their GO
+  on the patch of sha256 8f7ba98a4a89d8c18a9a81e7c55d99193fcd9cad0041fd823c4bb0583a8b2fff, committed as 39cf41b5bf
 - Deciders: the owner, with the release lead
 - Numbering: 0007 to 0013 belong to the security ADRs (distribution channels, release permissions...), held in a separate patch and not yet
   in the tree. ADR-0012 (permission model, owner decision of 2026-12-12) is cited here from that series; until it is committed, its text is
@@ -56,7 +56,7 @@ Facts used here (Red Hat documentation, read on 2026-12-13 through a web search;
    - **Publication of two lines.** Read the Docs builds the documentation from `master`, and users install from the index served on S3 and
      committed under `docs/repos/<N>/index.yaml` (and `docs/repos/stable/index.yaml`). The branch that commits the index of line `<N>` is
      `master-<N>` (the `master` of the newest line commits `stable` and its own `release-<N>`); a line never rewrites the index of
-     another line. The index guard (no version lost, ADR-0006 and phase 0) runs against the served index of each repository before every
+     another line. The index guard (no version lost, phase 0 of the security work, WP-0002) runs against the served index of each repository before every
      publish, so one line's publish cannot drop the versions of the other.
 6. **Protection between lines.** Every line sets a **minimum** `kubeVersion` and **no maximum** (owner decision of 2026-12-13):
 

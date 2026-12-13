@@ -24,7 +24,9 @@ charts/<name>/
   templates/_helpers.tpl · _startx.tpl · NOTES.txt · *.yaml
 ```
 
-**Chart.yaml rules**: `type: application`; `version` aligned to OCP (`MAJOR.MINOR.PATCH`); `appVersion` = upstream version; `kubeVersion` always set; `annotations.artifacthub.io/changes` updated each release; `prerelease: "true"/"false"`.
+**Chart.yaml rules**: `type: application`; `version` = `MAJOR.MINOR.PATCH` with the MAJOR aligned to OCP (21 = OCP 4.21, see ADR-0014); `appVersion` = upstream version; `kubeVersion` always set, as a minimum only; `annotations.artifacthub.io/changes` updated each release; `prerelease: "true"/"false"`.
+
+**Version scheme and release lines** (ADR-0014): the MAJOR is the OpenShift release (21 for OCP 4.21, 22 for OCP 4.22; from OpenShift 5, 100 x the OpenShift major + minor: 500, 501, 600, so `21 < 22 < 500`: a tool never assumes a MAJOR of two digits). The MINOR is the compatibility wave of a line and starts at the OpenShift z-stream at the opening of the line; the PATCH is the atomic change. Line 21 goes into security-only maintenance when line 22 opens, on branches `devel-21`, `master-21`, `stable-21` (each with its own `.tools/config`, protected on GitHub and GitLab before the first push, the same tooling on every line, one index per line). `kubeVersion` is a minimum only, no maximum: the separation between lines is the `release-<N>` repository a consumer pins. A line reaches `stable` at its general availability only.
 
 **Internal dependency pins** (ADR-0006): every `dependencies[]` item served by this repository bucket (`project`, `operator`, `sxapi`, `cluster-rbac`, `chaos-*`...) is pinned on the **highest version already published** (index of its `repository`) of the same `MAJOR.MINOR`, **strictly lower than the version of the chart that carries the pin** — never equal to it, or the chart cannot be rebuilt before its dependency is published. The release resolves them (`.tools/bump-pins.py --below <next version>`, called by `routerChartRelease`); never write one by hand. Upstream dependencies (kargo, vault, qdrant, gitlab, chaos-mesh, litmus, kube-monkey) keep their upstream version. A new chart, or the first release of a minor, is refused until its dependencies are published (release them first, alone).
 
@@ -77,7 +79,7 @@ The active table is the last table of the `## History` section (`cluster-acm` an
 | `devel`       | Pre-release from devel branch  | `make publish-devel` / `/release-chart` / `/release-devel` |
 | `stable`      | Production stable              | `make publish`                                             |
 | `noschema`    | **Legacy**, frozen at 18.11.71 | not republished (`HELM_REPO_REPUBLISH_NOSCHEMA=true` forces it) |
-| `release-<N>` | Charts for OCP minor release N | `make publish` / `make archive`                            |
+| `release-<N>` | Charts of the line N (the chart MAJOR, ADR-0014) | `make publish` / `make archive`                    |
 
 **`noschema` is legacy.** Its packages (`<chart>-<version>-noschema.tgz`, 1194 files) were built once, up to 18.11.71 (OCP 4.18), by a process that no longer exists in this repository: nothing generates new `-noschema` packages, and `make release` / `make release-all` never touch it. `make publish` no longer touches it (set `HELM_REPO_REPUBLISH_NOSCHEMA=true` to re-index the frozen files in `docs/repos/noschema/index.yaml`); its index never contains a 21.x chart. Do not expect a new chart or version there, do not add it to new documentation, and send users of recent releases to `stable` or `release-<N>`. Keep the S3 path and the index published so that existing `helm repo add` commands keep working. Reviving it would require a new build step that strips `values.schema.json` from each package.
 

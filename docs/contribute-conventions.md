@@ -34,9 +34,9 @@ charts/<name>/
 | `name` | the directory name | [CI] (`helm lint`) |
 | `description` | one sentence that names the product the chart configures; no copy of another chart's description | [review] |
 | `type` | `application` | [CI-report] |
-| `version` | `MAJOR.MINOR.PATCH`, MAJOR aligned to the OpenShift minor (see [Release notes](contribute-releases.md)); set by the release tooling, never by hand | [review] |
+| `version` | `MAJOR.MINOR.PATCH`, MAJOR aligned to the OpenShift release (21 for OCP 4.21; from OpenShift 5, 100 x major + minor: 500; see [Release notes](contribute-releases.md) and ADR-0014); set by the release tooling, never by hand | [review] |
 | `appVersion` | the upstream version (operator CSV, image tag), quoted | [review] |
-| `kubeVersion` | always set, as a lower bound (`">=1.30.0-0"`) | [CI-report] |
+| `kubeVersion` | always set, as a lower bound only (`">=1.30.0-0"`), never an upper bound (ADR-0014) | [CI-report] |
 | `icon`, `home`, `sources`, `maintainers`, `keywords` | always set; `icon` points to `img/<name>.svg` | [CI-report] |
 | `dependencies[].version` | exact pin: for a chart served by this bucket, the highest version already published of the same `MAJOR.MINOR`, strictly lower than the chart version (`.tools/bump-pins.py`, ADR-0006) | [CI] (`ci-check.sh static`, offline: pin < chart version) |
 | `annotations."artifacthub.io/changes"` | describes this release; updated at each release | [review] |
