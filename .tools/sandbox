@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Run a command with no way to reach a cluster or an AWS account: the preparation and the tests of a patch must never touch either.
+#
+#   .tools/sandbox <command> [args...]
+#
+# KUBECONFIG and the AWS configuration files point at /dev/null, the instance metadata service is disabled, and every variable that
+# carries credentials or a cluster address of the workstation is removed (AWS_*, AZURE_*, GOOGLE_*, GCP_*, KUBERNETES_*, OPENSHIFT_*, HELM_KUBE*).
+# oc, kubectl, helm (with a cluster) and aws then find no configuration and stop before any call. A `helm repo` or `helm dependency` access to a
+# public chart repository is not a cluster or AWS call and still works. The exit code of the command is the exit code of the sandbox.
+#
+# The sandbox REFUSES (exit 3, "not in the sandbox: run it outside, with the owner's go") the commands that release, sign, publish or change a
+# remote and that the permission rules of .claude/settings.json ask about: make and sx-helm (any target), gpg, aws, git push, tag, merge and config
+# (and git -c, --config-env, --exec-path), helm push, plugin and --post-renderer, and env, sudo, bash -c or sh -c that carry one of them. Without
+# this list the wrapper would be a way to run those commands under a name the rules do not match. oc and kubectl stay allowed: inside the
+# sandbox they cannot reach a cluster, which is the point.
+#
+# This is an ACCIDENT guard, not a security boundary: it does not stop `oc --kubeconfig <file>`, `--server` and `--token`, `aws --profile` with a
+# file outside the default paths, git or ssh with their own credentials, or a command wrapped in another interpreter. The refusal list is a
+# substring check on the wrapped command. Tests: tests/security/sandbox.sh.
+#
+# Why: on 2026-12-13 a malformed heredoc ran `oc create secret` in a patch preparation; the client refused it at argument parsing, which was luck.
+set -uo pipefail
+[[ $# -gt 0 ]] || { echo "usage: .tools/sandbox <command> [args...]" >&2; exit 2; }
+
+refuse() { echo "sandbox: refused '$*': not in the sandbox, run it outside, with the owner's go" >&2; exit 3; }
+
+# true when the text carries a command the sandbox refuses (substring check, used on the payload of bash -c and sh -c)
+carries_refused() {
+    local re='(^|[^[:alnum:]_.-])(make|sx-helm|gpg2?|aws)([^[:alnum:]_-]|$)|git[[:space:]]+(-[^[:space:]]+[[:space:]]+)*(push|tag|merge|config)([^[:alnum:]_-]|$)|git[[:space:]].*(-c[[:space:]]|--config-env|--exec-path)|helm[[:space:]]+(-[^[:space:]]+[[:space:]]+)*(push|plugin)([^[:alnum:]_-]|$)|--post-renderer'
+    [[ $1 =~ $re ]]
+}
+
+check_command() {
+    local cmd; cmd=$(basename -- "$1"); shift
+    local a
+    case $cmd in
+        make|sx-helm|gpg|gpg2|aws) refuse "$cmd $*" ;;
+        git)
+            # any argument that names a refused subcommand or option refuses, wherever it sits (git --git-dir x push, git -C d tag...)
+            for a in "$@"; do case $a in push|tag|merge|config|-c|-c?*|--config-env|--config-env=*|--exec-path|--exec-path=*) refuse "git $*" ;; esac; done ;;
+        helm)
+            for a in "$@"; do case $a in push|plugin|--post-renderer|--post-renderer=*) refuse "helm $*" ;; esac; done ;;
+        env|sudo|nice|nohup|time|timeout|xargs|exec)
+            for a in "$@"; do carries_refused "$cmd $a" && refuse "$cmd $*"; done
+            local x; for x in "$@"; do case $x in -*|*=*) continue ;; esac; [[ $x != "$cmd" ]] && check_command "$x" "${@:2}" ; break; done ;;
+        bash|sh|zsh|dash|ksh)
+            for a in "$@"; do carries_refused "$a" && refuse "$cmd $*"; done ;;
+    esac
+    return 0
+}
+check_command "$@"
+carries_refused "$*" && [[ $1 == *sandbox* ]] && refuse "$*"
+
+for v in $(compgen -e); do
+    case $v in
+        AWS_*|AZURE_*|GOOGLE_*|GCP_*|KUBERNETES_*|OPENSHIFT_*|HELM_KUBE*|KUBECONFIG) unset "$v" ;;
+    esac
+done
+export KUBECONFIG=/dev/null AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true
+exec "$@"
