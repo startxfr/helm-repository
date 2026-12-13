@@ -61,4 +61,6 @@ annotations:
   artifacthub.io/changes: |
     - kind: changed
       description: "Align all charts to v21.3.370"
-  artifacthub.io/containsSecurityUpdates: "false"
+    - kind: security
+      description: "BREAKING for the elasticsearch demo: the chart no longer renders the Secret demo with its certificate authority, certificates and private keys, which were public in git and in the packages (the leaf certificates expired in September 2023, the authority in September 2026). An upgrade or an ArgoCD sync with prune deletes the old Secret; create a new one with your own authority (README, section Elasticsearch demo)"
+  artifacthub.io/containsSecurityUpdates: "true"
