@@ -5,7 +5,8 @@
 This helm chart is used to deploy a periodic **OpenShift etcd backup CronJob** writing snapshots to an S3-compatible object store.
 It uses the [adfinis/openshift-etcd-backup](https://github.com/adfinis/openshift-etcd-backup) container image and ships
 Prometheus alerts for missing or failed backups. It can also render a job template that brings one backup of the bucket
-back on a control plane node, ready for the restore procedure of OpenShift.
+back on a control plane node, ready for the restore procedure of OpenShift, and it can encrypt the backups on the node
+before they are uploaded, for a public key whose private key stays out of the cluster.
 
 This chart is part of the [cluster-xxx startx helm chart series](https://helm-repository.readthedocs.io#cluster-helm-charts) that doesn't necessarily deploy pods but rather represent a cluster configuration state orchestrated by gitops tools like ArgoCD.
 
@@ -19,6 +20,8 @@ more information on how to use these resources.
   its root, and nothing in that name tells two clusters apart
 - The keys must be allowed to list the bucket and to write objects, plus to read and set the lifecycle configuration of
   the bucket in the default retention mode, or to delete objects with `retention_mode: prune` (see [Retention](#retention))
+- With `etcdBackup.encryption` : an RSA key pair whose private key is kept out of the cluster, and OpenSSL 3.2 or later
+  on the control plane nodes, which RHCOS ships since OpenShift 4.19 (see [Encryption of the backups](#encryption-of-the-backups))
 - The backup pods run on a control-plane node with the `privileged` SCC (granted by the chart)
 - The image is the third-party [adfinis/openshift-etcd-backup](https://github.com/adfinis/openshift-etcd-backup) image
   (AGPL-3.0, built on `ubi9-minimal`). It runs `privileged`, with `hostPID`, `hostNetwork` and the host root mounted on
@@ -134,6 +137,8 @@ helm install cluster-etcdbackup startx/cluster-etcdbackup -f https://raw.githubu
 | `retention_mode` | `lifecycle` | Who deletes the old backups : `lifecycle`, `prune` or `none` (see [Retention](#retention)) |
 | `keep_days`, `keep_count` | `30`, `10` | Numbers used by the retention (see [Retention](#retention)) |
 | `keep_pending` | `0` | Maximum number of backups waiting for their upload on a control plane node ; `0` : no limit (see [Retention](#retention)) |
+| `encryption.enabled` | `false` | Encrypt every backup on the control plane node before the upload ; needs `retention_mode: prune` or `none` (see [Encryption of the backups](#encryption-of-the-backups)) |
+| `encryption.publicKey` | empty | RSA public key in PEM format (`-----BEGIN PUBLIC KEY-----`, 2048 bits or more) that the backups are encrypted for ; its private key never goes in the cluster |
 | `dnsPolicy` | `ClusterFirst` | DNS policy of the pods, which use the host network : `ClusterFirst` resolves with the DNS of the node, `ClusterFirstWithHostNet` also resolves the Services of the cluster (S3 endpoint hosted in the cluster) |
 | `extraEnv` | `[]` | Extra environment variables of the backup and restore containers, for example `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` on a cluster with a cluster-wide proxy |
 | `useS3Ca`, `s3CaCert` | `false`, empty | PEM bundle of the private CA of the S3 endpoint |
@@ -181,9 +186,11 @@ node that took it, and the next run on that node uploads it with its own. `keep_
 node keeps, the backup of the run included : beyond it the oldest ones are deleted before a new snapshot is taken.
 The default `0` keeps them all, as the image does : on a long outage, watch the disk of the control plane nodes.
 
-With the default values (`lifecycle` and `keep_pending: 0`) the CronJob runs the backup script of the image exactly as
-it always did. `prune`, `none` and a `keep_pending` above `0` wrap that script in a bash script of the chart, which
-only uses what the image ships (`bash`, `jq` and the MinIO client).
+With the default values (`lifecycle`, `keep_pending: 0` and no encryption) the CronJob runs the backup script of the
+image exactly as it always did. `prune`, `none` and a `keep_pending` above `0` wrap that script in a bash script of the
+chart, which only uses what the image ships (`bash`, `jq` and the MinIO client). With `encryption`, the script of the
+chart does the steps of the image itself, to encrypt between the snapshot and the upload (see
+[Encryption of the backups](#encryption-of-the-backups)).
 
 ## Alerts
 
@@ -206,9 +213,80 @@ A backup is a folder `etcd-backup-<date>` with two files, both required by the r
 - `static_kuberesources_<date>.tar.gz` : the resources of the static pods of the control plane. When the encryption of
   etcd is enabled, this archive holds the encryption keys
 
-The chart does not encrypt these files, and the image stores them side by side : whoever reads the bucket reads
-every secret of the cluster. Restrict the bucket to the keys of this chart, enable the encryption at rest of the
-object store, and never share the bucket with another cluster or another kind of data.
+By default the chart does not encrypt these files, and the image stores them side by side : whoever reads the bucket
+reads every secret of the cluster, whether etcd is encrypted or not. `etcdBackup.encryption` closes that door (see
+[Encryption of the backups](#encryption-of-the-backups)). Without it, restrict the bucket to the keys of this chart and
+enable the encryption at rest of the object store. In both cases, never share the bucket with another cluster or another
+kind of data.
+
+## Encryption of the backups
+
+With `etcdBackup.encryption.enabled: true`, every backup is encrypted on the control plane node, before the upload, for
+an RSA public key given in the values. Its private key is not in the cluster : only a restore needs it, and never on a
+node. Whoever reads the bucket, even with the S3 keys and the values of the chart, then reads no secret of the cluster.
+
+```yaml
+etcdBackup:
+  retention_mode: prune
+  encryption:
+    enabled: true
+    publicKey: |
+      -----BEGIN PUBLIC KEY-----
+      MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEA...
+      -----END PUBLIC KEY-----
+```
+
+What a run does :
+
+1. It first checks, on the node, that the public key is an RSA key of 2048 bits or more, that OpenSSL encrypts for it
+   and with the options below, and that `/var/tmp` has room for the snapshot and its encrypted copy (twice the size of
+   the etcd database, plus 1 GiB). A check that fails stops the run before the snapshot
+2. It takes the snapshot with `cluster-backup.sh` of the node, as the script of the image does
+3. It draws a random key of 256 bits for this backup and encrypts the files with it, with the `openssl` command of the
+   node : AES-256-CBC, key and IV derived by PBKDF2 (SHA-256, 10000 iterations, salt of 16 bytes). The key of the backup
+   is itself encrypted for the public key (RSA-OAEP with SHA-256). It only exists in clear in the memory of the job, and
+   OpenSSL receives it in its environment, never on a command line
+4. It removes the clear files, uploads the folder, then applies the retention
+
+An encrypted backup is a folder `etcd-backup-<date>` of five files :
+
+| File | Content |
+| --- | --- |
+| `snapshot_<date>.db.enc`, `static_kuberesources_<date>.tar.gz.enc` | The two files of the backup, encrypted with the key of this backup |
+| `SHA256SUMS.enc` | The checksums of the two clear files, encrypted the same way, to check them once decrypted |
+| `backup.key.enc` | The key of this backup, encrypted for the public key |
+| `DECRYPT.txt` | The commands that decrypt this backup, and the fingerprint of the public key it was encrypted for |
+
+Nothing leaves the node in clear : a folder is uploaded only when it holds nothing but these files. A backup that cannot
+be encrypted stays on the node, the job fails and the alerts fire. A backup that an earlier run left on the node,
+encrypted or not, is encrypted if needed and uploaded by the next run on that node ; `keep_pending` applies as it does
+without encryption.
+
+What it needs :
+
+- `retention_mode: prune` or `none`. With `lifecycle` the script of the image uploads the files itself, so the chart
+  refuses to render `encryption` with it. With `none`, an expiration rule set on the bucket by other means still applies
+- OpenSSL 3.2 or later on the control plane nodes, for the `-saltlen` option of `openssl enc` : a salt of 16 bytes is
+  what PBKDF2 requires on a node in FIPS mode. RHCOS ships it since OpenShift 4.19 ; on an older node the run stops at
+  its first check, before the snapshot
+- Nothing more in the image : it still provides `bash`, `jq` and the MinIO client, and OpenSSL is the one of the node
+
+What it does not do :
+
+- It does not change the backups already in the bucket : the clear ones stay readable until the retention deletes them,
+  or until you delete them
+- It protects the confidentiality of the backups, not their authenticity. A public key is public : whoever can write in
+  the bucket can still delete a backup or put another one in its place, as without encryption. `SHA256SUMS` detects a
+  damaged or incomplete file, nothing more
+- It does not hide the snapshot from the node : while a run encrypts it, the clear snapshot is in `/var/tmp/etcd-backup`,
+  where only root of that node reads it, as with the script of the image
+
+**Without the private key, no backup can be restored.** Keep it in a vault, with a copy somewhere else, and decrypt one
+backup after the installation and after every change of key (see [Decrypt a backup](#decrypt-a-backup)).
+
+To change the key pair, put the new public key in the values : the next backups are encrypted for it. Keep the previous
+private key as long as the bucket holds backups encrypted for it. The log of every run and the `DECRYPT.txt` of every
+backup give the fingerprint of the public key that was used.
 
 ## Procedures
 
@@ -220,9 +298,23 @@ oc -n etcd-backup create job \
 oc -n etcd-backup logs -f job/etcd-backup-manual-...
 ```
 
-With `retention_mode: prune` or `none`, or with `keep_pending`, the last lines of the log are prefixed with
-`[etcd-backup]` and tell how the run ended : retention applied, backup waiting on the node after a failed upload, or
-expiration rule refused by the object store.
+With `retention_mode: prune` or `none`, with `keep_pending` or with `encryption`, the lines of the chart script are
+prefixed with `[etcd-backup]` in the log and tell how the run ended : retention applied, backup waiting on the node
+after a failed upload, expiration rule refused by the object store, or backup that could not be encrypted.
+
+### Create the key pair of the encryption
+
+On an administration machine, never on the cluster :
+
+```bash
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out etcd-backup-private.pem
+openssl pkey -in etcd-backup-private.pem -pubout -out etcd-backup-public.pem
+openssl pkey -in etcd-backup-private.pem -pubout -outform DER | sha256sum
+```
+
+`etcd-backup-public.pem` is the value of `etcdBackup.encryption.publicKey` ; it is not a secret. `etcd-backup-private.pem`
+goes in a vault and nowhere else : not in the cluster, not in Git, not in a values file. The last command prints the
+fingerprint of the key pair, the one that the log of every backup and every `DECRYPT.txt` show.
 
 ### Prepare a restore
 
@@ -243,7 +335,9 @@ plane node.
     The job lists the backups of the bucket, downloads the one named by `etcdRestore.backup` (by default the most
     recent complete one) in `<etcdRestore.directory>/<name of the backup>` on a control plane node, checks the size
     of the two files, and prints the name of the node and the restore command. It only reads the bucket, and only
-    writes in that directory.
+    writes in that directory. An encrypted backup is downloaded encrypted, with its key file, its checksums and its
+    `DECRYPT.txt`, which the log copies : decrypt it on the node before the next steps (see
+    [Decrypt a backup](#decrypt-a-backup)).
 3. To choose another backup without changing the values, set `SX_RESTORE_BACKUP` on the job (`list` only prints
    the backups) :
 
@@ -268,7 +362,38 @@ plane node.
    `sudo rm -rf /home/core/assets/etcd-restore`.
 
 Run steps 1 and 2 once after the installation : it proves that the keys read the bucket and that a complete backup
-comes back on a node, without touching etcd.
+comes back on a node, without touching etcd. With `encryption`, decrypt that backup too, then delete the directory : a
+backup that nobody can decrypt is not a backup.
+
+### Decrypt a backup
+
+The private key never has to come on the cluster : it decrypts the key of one backup, where it is kept, and only that
+key of 64 characters goes to the node.
+
+1. Get the five files of the backup : on a control plane node with [Prepare a restore](#prepare-a-restore), or on any
+   machine with an S3 client.
+2. Where the private key is kept, decrypt the key of the backup. `backup.key.enc` can be read in the bucket, or on the
+   node :
+
+    ```bash
+    ssh core@<node> sudo cat '/home/core/assets/etcd-restore/<name of the backup>/backup.key.enc' > backup.key.enc
+    openssl pkeyutl -decrypt -inkey etcd-backup-private.pem -pkeyopt rsa_padding_mode:oaep -pkeyopt rsa_oaep_md:sha256 -pkeyopt rsa_mgf1_md:sha256 -in backup.key.enc -out backup.key
+    ```
+
+3. In the directory of the backup, as root on a node, run the commands of its `DECRYPT.txt` : one `openssl enc -d`
+   per file, which asks for a password (paste the content of `backup.key`), then `sha256sum -c SHA256SUMS`, which must
+   answer `OK` for the two files.
+
+    ```bash
+    sudo -i
+    cd '/home/core/assets/etcd-restore/<name of the backup>'
+    cat DECRYPT.txt
+    ```
+
+4. Delete `backup.key` wherever it was written. The directory now holds the two clear files next to the encrypted ones :
+   `cluster-restore.sh` only takes the clear ones.
+
+The decrypted files hold every secret of the cluster : when the decryption was only a check, delete them at once.
 
 ### Restore when the API server is down
 
@@ -281,7 +406,8 @@ scp -r ./etcd-restore core@<recovery host>:/home/core/
 ```
 
 The backup directory of the procedure is then `/home/core/etcd-restore`. It must hold the two files of **one** backup,
-and nothing else that looks like a snapshot : `cluster-restore.sh` takes the last snapshot it finds there.
+and nothing else that looks like a snapshot : `cluster-restore.sh` takes the last snapshot it finds there. An encrypted
+backup comes with its five files : decrypt it in that directory first (see [Decrypt a backup](#decrypt-a-backup)).
 
 ## Deploy with ArgoCD
 

@@ -54,6 +54,19 @@
                 "enabled": {
                     "type": "boolean"
                 },
+                "encryption": {
+                    "type": "object",
+                    "description": "Encryption of the backups on the control plane node, before the upload. Needs retention_mode prune or none",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "publicKey": {
+                            "type": "string",
+                            "description": "RSA public key in PEM format (BEGIN PUBLIC KEY), 2048 bits or more, that the backups are encrypted for. The private key never goes in the cluster"
+                        }
+                    }
+                },
                 "extraEnv": {
                     "type": "array",
                     "items": {

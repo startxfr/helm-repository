@@ -3,9 +3,10 @@
 {{- $image := include "etcd-backup.image" . -}}
 {{- $mode := include "etcd-backup.retentionMode" . -}}
 {{- $keepPending := .Values.etcdBackup.keep_pending | default 0 | int -}}
-{{- /* The backup script of the image is wrapped only when a setting needs it (retention_mode other than lifecycle, or
-     keep_pending): with the other values the command stays the one this chart always rendered */ -}}
-{{- $wrapped := or (ne $mode "lifecycle") (gt $keepPending 0) -}}
+{{- $encrypt := include "etcd-backup.encryption" . -}}
+{{- /* The backup script of the image is wrapped only when a setting needs it (retention_mode other than lifecycle,
+     keep_pending or encryption): with the other values the command stays the one this chart always rendered */ -}}
+{{- $wrapped := or (ne $mode "lifecycle") (gt $keepPending 0) (eq $encrypt "true") -}}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -80,6 +81,12 @@ spec:
                   value: {{ $mode | quote }}
                 - name: SX_KEEP_PENDING
                   value: {{ $keepPending | quote }}
+                {{- end }}
+                {{- if $encrypt }}
+                - name: SX_ENCRYPT
+                  value: "true"
+                - name: SX_ENCRYPT_PUBLIC_KEY
+                  value: {{ .Values.etcdBackup.encryption.publicKey | toString | quote }}
                 {{- end }}
                 {{- with .Values.etcdBackup.extraEnv }}
                 {{- toYaml . | nindent 16 }}

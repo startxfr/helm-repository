@@ -77,4 +77,6 @@ annotations:
       description: "etcdBackup.retention_mode: prune deletes the old backups from the job itself, for an object store without the S3 lifecycle API or a bucket with other data, and none deletes nothing; the default lifecycle keeps the current behavior. New keys keep_pending, dnsPolicy and extraEnv, whose defaults change nothing"
     - kind: added
       description: "etcdRestore: a suspended CronJob used as a job template downloads one backup of the bucket on a control plane node, ready for cluster-restore.sh; the restore itself stays a manual step. The README documents the retention, the alerts and the restore procedures"
+    - kind: added
+      description: "etcdBackup.encryption: the backups can be encrypted on the control plane node before the upload, for an RSA public key whose private key never goes in the cluster; without it the bucket holds in clear the etcd snapshot and the encryption keys of etcd. Disabled by default; it needs retention_mode prune or none and OpenSSL 3.2 or later on the nodes. The restore preparation downloads an encrypted backup with the commands that decrypt it"
   artifacthub.io/containsSecurityUpdates: "true"
