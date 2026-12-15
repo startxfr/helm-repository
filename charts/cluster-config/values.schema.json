@@ -666,6 +666,49 @@
                 "privateKey": {
                     "type": "string",
                     "description": "CertificateChainRaw: >- LS0tLUJFR0lOIENFUlRJRklDQVRFLS0tLS0KTUlJRVdqeHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4 eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eAp4eHh4eHh4eHh4eHh4eHh4eHh4eHh4 eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4Cnh4eHh4eHh4eHh4eHh4 eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHgKLS0tLS1FTkQgQ0VSVElGSUNBVEUtLS0tL."
+                },
+                "certificate": {
+                    "type": "object",
+                    "description": "Serving certificate of the API endpoint (name, url, certificateChain, privateKey, externalSecret).",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean",
+                            "description": "false manages APIServer/cluster without a named certificate: no servingCerts and no Secret are rendered."
+                        }
+                    }
+                },
+                "audit": {
+                    "type": "object",
+                    "description": "Audit profile of the API servers.",
+                    "properties": {
+                        "profile": {
+                            "type": "string",
+                            "enum": [
+                                "",
+                                "Default",
+                                "WriteRequestBodies",
+                                "AllRequestBodies",
+                                "None"
+                            ],
+                            "description": "Audit profile set on APIServer/cluster. Empty renders no audit profile."
+                        }
+                    }
+                },
+                "encryption": {
+                    "type": "object",
+                    "description": "Encryption of etcd (Secrets, ConfigMaps, Routes and OAuth tokens at rest).",
+                    "properties": {
+                        "type": {
+                            "type": "string",
+                            "enum": [
+                                "",
+                                "aesgcm",
+                                "aescbc",
+                                "identity"
+                            ],
+                            "description": "Encryption type set on APIServer/cluster: aesgcm or aescbc to encrypt, identity to decrypt. Empty: not managed by this chart. Once set, do not empty it again."
+                        }
+                    }
                 }
             }
         },
