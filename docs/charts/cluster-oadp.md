@@ -53,7 +53,7 @@ helm install cluster-oadp-operator startx/cluster-oadp --set project.enabled=fal
 helm install cluster-oadp-instance startx/cluster-oadp --set project.enabled=false,operator.enabled=false,oadp.enabled=true
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : OADP operator (see [values.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-oadp/values-startx.yaml))
 

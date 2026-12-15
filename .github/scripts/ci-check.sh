@@ -5,7 +5,7 @@
 # Usage:
 #   .github/scripts/ci-check.sh static                   JSON schemas, docs/charts copies, misspellings, internal pins < chart version
 #   .github/scripts/ci-check.sh charts ["pattern ..."]   helm lint + helm template of the matching charts (default: all)
-#   .github/scripts/ci-check.sh argocd                   render the values-app files and check the ArgoCD examples
+#   .github/scripts/ci-check.sh argocd                   render and lint the values-app files and check the ArgoCD examples
 #   .github/scripts/ci-check.sh schema                   values.yaml keys missing from values.schema.json (blocking;
 #                                                        fails by default; CI_SCHEMA_STRICT=false = report only)
 #   .github/scripts/ci-check.sh toggles [chart ...]      every <key>.enabled switched on alone must render
@@ -27,16 +27,17 @@ CI_JOBS=${CI_JOBS:-4}
 CI_SPELLING=${CI_SPELLING:-all}
 
 # Misspellings that CLAUDE.md asks to fix on sight (ERE, case insensitive)
-SPELLING='theses resources|environement|plateform|ressource|functionnal|organisational|recommandations|others values availables|projet'
+SPELLING='theses resources|environement|plateform|ressource|functionnal|organisational|recommandations|others values availables|other available values|projet'
 SPELLING_GRAPHANA='graphana'
 # the two scripts that test the old cluster-dvo keys (the matrix of inputs names them on purpose) are allowed too, exactly these two files
 SPELLING_GRAPHANA_EXCLUDES=(':!charts/cluster-dvo' ':!docs/charts/cluster-dvo.md' ':!.tools/quality/dvo-matrix.py' ':!.tools/quality/dvo-matrix2.py')
-# Not checked: CLAUDE.md, the conventions page and checker (they quote the misspellings) and the roadmap/ADR pages, the generated indexes, the French
+# Not checked: CLAUDE.md, the conventions page and checker and the three .tools/quality scripts that rename or look for the old title
+# 'Other available values' (they quote the misspellings) and the roadmap/ADR pages, the generated indexes, the French
 # web templates, the French console links of cluster-console (plateforme, ressources...) and the cluster-dvo values
 # keys named graphana (kept for compatibility, never rename them)
 # "graphana" alone is allowed in the cluster-dvo chart and in its documentation copy, in the full and in the added-lines mode; the other
 # misspellings and every other path stay refused
-SPELLING_EXCLUDES=(':!CLAUDE.md' ':!webtpl' ':!**/webtpl/**' ':!docs/repos' ':!docs/roadmap' ':!docs/adr' ':!*.tgz' ':!*.prov' ':!*.asc' ':!.github/scripts/ci-check.sh' ':!.github/scripts/readme-conventions.py' ':!docs/contribute-conventions.md' ':!charts/cluster-console/values-m*.yaml')
+SPELLING_EXCLUDES=(':!CLAUDE.md' ':!webtpl' ':!**/webtpl/**' ':!docs/repos' ':!docs/roadmap' ':!docs/adr' ':!*.tgz' ':!*.prov' ':!*.asc' ':!.github/scripts/ci-check.sh' ':!.github/scripts/readme-conventions.py' ':!docs/contribute-conventions.md' ':!.tools/quality/order-title-fix.py' ':!.tools/quality/readme-layout-check.py' ':!.tools/quality/values-files-reorg.py' ':!charts/cluster-console/values-m*.yaml')
 
 log() { printf '%s\n' "$*"; }
 
@@ -182,6 +183,10 @@ check_argocd() {
         if ! helm template argocd-ci "$tmp/cluster-argocd" -f "$f" >"$tmp/out.yaml" 2>"$tmp/err.log"; then
             log "FAIL $name: helm template failed: $(tail -1 "$tmp/err.log")"; rc=1; continue
         fi
+        # helm lint is stricter than helm template (a duplicate document separator is refused by lint only)
+        if ! helm lint "$tmp/cluster-argocd" -f "$f" >"$tmp/lint.log" 2>&1; then
+            log "FAIL $name: helm lint failed: $(grep -m1 'ERROR' "$tmp/lint.log")"; rc=1
+        fi
         yq e '.application.list[] | .name + "\t" + ((.source.rev // .source.targetRevision // "") | tostring)' "$f" >"$tmp/explicit.tsv" 2>/dev/null
         yq e 'select(.kind == "Application") | .metadata.name + "\t" + (.spec.source.repoURL // "") + "\t" + (.spec.source.targetRevision // "") + "\t" + (.spec.destination.namespace // "")' "$tmp/out.yaml" >"$tmp/apps.tsv" 2>/dev/null
         n=0
@@ -198,6 +203,10 @@ check_argocd() {
         done <"$tmp/apps.tsv"
         [[ $n -gt 0 ]] || { log "FAIL $name: no Application is rendered"; rc=1; }
     done
+    # the root of La Suite numerique (it has defaults for its variables) must lint too
+    if ! helm lint "$tmp/cluster-argocd" -f charts/cluster-argocd/values-aoa-lasuite.yaml >"$tmp/lint.log" 2>&1; then
+        log "FAIL values-aoa-lasuite.yaml: helm lint failed: $(grep -m1 'ERROR' "$tmp/lint.log")"; rc=1
+    fi
     for f in charts/*/examples/argocd/*.yaml; do
         if ! yq e '.' "$f" >/dev/null 2>"$tmp/err.log"; then log "FAIL $f does not parse: $(head -1 "$tmp/err.log")"; rc=1; continue; fi
         while IFS= read -r rev; do

@@ -50,7 +50,7 @@ xxxxxx TO DO xxxxxx
 helm install cluster-jenkins startx/cluster-jenkins
 ```
 
-## Other available values
+## Values files
 
 - **startx** : Jenkins operator (see [values.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-jenkins/values-startx.yaml))
 

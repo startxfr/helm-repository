@@ -54,7 +54,7 @@ helm install cluster-nmstate startx/cluster-nmstate \
   --set operator.enabled=true
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : NMState operator with full STARTX context (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-nmstate/values-startx.yaml))
 

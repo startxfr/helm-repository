@@ -45,7 +45,7 @@ xxxx to do xxxxxx
 helm install cluster-odfstartx/cluster-ocs
 ```
 
-## Other available values
+## Values files
 
 - **startx** : Startx OCS cluster wide service configuration using OCS operator (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-ocs/values-startx.yaml))
 

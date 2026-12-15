@@ -80,7 +80,7 @@ helm install cluster-etcdbackup-project startx/cluster-etcdbackup --set project.
 helm install cluster-etcdbackup-instance startx/cluster-etcdbackup --set project.enabled=false,etcdBackup.enabled=true,etcdBackup.s3_endpoint=https://s3.example.com,etcdBackup.s3_bucket_name=my-bucket,etcdBackup.s3_secret.s3_access_key=XXX,etcdBackup.s3_secret.s3_secret_key=YYY
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : etcd backup every 12 hours with alerting (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-etcdbackup/values-startx.yaml))
 

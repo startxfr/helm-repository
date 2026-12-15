@@ -102,7 +102,7 @@ helm install cluster-network-observability startx/cluster-network-observability 
   --set flowcollector.loki.lokiStack.namespace=netobserv
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : Network Observability operator with full STARTX context, infra nodes placement (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-network-observability/values-startx.yaml))
 - **startx_noinfra** : Network Observability operator with full STARTX context, without infra nodes placement (see [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-network-observability/values-startx_noinfra.yaml))

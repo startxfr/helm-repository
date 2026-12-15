@@ -5,6 +5,10 @@
 {{- $namespace := .namespace | default $defaultns }}
 {{- $wave := .wave | default "-20" }}
 {{- $project := . }}
+{{- /* An AppProject named lasuite, or with guard: true, runs the guard of the La Suite root (cluster-argocd.lasuiteGuard, templates/_lasuite.tpl),
+       even when no Application is rendered: it validates application.vars and the perimeter before anything is rendered, and fails the whole render. The name
+       of the template is fixed here, never taken from the values, and its output is discarded */}}
+{{- if or .guard (eq (.name | default "") "lasuite") }}{{ $_ := include "cluster-argocd.lasuiteGuard" (dict "vars" (($.Values.application | default dict).vars | default dict) "Values" $.Values) }}{{- end }}
 {{- /* no right trim before the separator: it must start on its own line, after the previous AppProject */}}
 ---
 kind: AppProject

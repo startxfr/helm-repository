@@ -50,7 +50,7 @@ helm install cluster-kafka-operator startx/cluster-kafka --set project.enabled=f
 helm install cluster-kafka-instance startx/cluster-kafka --set project.enabled=false,operator.enabled=false,kafka.enabled=true
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : Kafka operator (see [values.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-kafka/values-startx.yaml))
 

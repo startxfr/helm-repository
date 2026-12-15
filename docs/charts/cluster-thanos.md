@@ -42,7 +42,7 @@ Complete deployment of a project with the following characteristics :
 helm install startx/cluster-thanos
 ```
 
-## Other available values
+## Values files
 
 - **startx** : Startx Thanos cluster wide service configuration using startx group (dev, devops and ops) (see [values.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-thanos/values-startx.yaml))
 

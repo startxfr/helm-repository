@@ -1,34 +1,39 @@
 # Release convention
 
-- **MAJOR** version is aligned to the **minor** version of Openshift 4.x version. (ex:  chart version 8.x.x is stable for OCP 4.8.x releases)
-- **MINOR** version is aligned to the **patch** version of Openshift 4.x.x version. (ex:  chart version 8.13.x is stable for OCP 4.8.13 release)
-- PATCH version for major functionality ehancement added in a backwards compatible manner (ex: 8.13.x)
-- PRE-RELEASE version for bug, security and functionals updates, backwards compatible for continous delivery (ex: 8.13.23-beta)
+The version scheme is decided in [ADR-0014](adr/0014-version-scheme-and-release-lines.md).
+
+- **MAJOR** version is the **OpenShift release** (ex: chart version 21.x.x is for OCP 4.21, 22.x.x for OCP 4.22). From OpenShift 5 the
+  MAJOR is 100 x the OpenShift major + the OpenShift minor: 500 for OpenShift 5.0, 501 for 5.1, 600 for 6.0. The order of the versions stays
+  the semver order (`21 < 22 < 500`).
+- **MINOR** version is the **compatibility wave** inside a line: a breaking change or a realignment of the operator channels. At the opening
+  of a line it starts at the OpenShift z-stream of the moment (the habit of the previous lines, see ADR-0014).
+- **PATCH** version is the atomic change: one chart, or one class of charts, released alone.
+- PRE-RELEASE version for bug, security and functionals updates, backwards compatible for continuous delivery (ex: 21.3.23-beta).
 
 Only MAJOR, MINOR and PATCH are mandatory for naming a chart release.
 
-Patch release with an **odd number** are used for **stable** and releasable version.
-A **even** minor on the patch number indicate a release **not stable** and releasable.
+## Release lines
 
-The CI chain will run integration test suite and promote to a stable release number the code if
-test are OK.
+Several lines can be published at the same time. The newest line is built on the `devel` branch; an older line that is still maintained
+(security fixes only) has its own branches `devel-<N>`, `master-<N>` and `stable-<N>` and its own `release-<N>` repository. A consumer
+pins a `release-<N>` repository and a `MAJOR.MINOR.x` range. Moving from one line to the next is a decision of the consumer.
+
+`kubeVersion` of a chart is a minimum and never a maximum (ADR-0014): a newer Kubernetes does not refuse a chart of an older line. The only
+check made is the render of a chart bounded above with `helm template --kube-version` (Helm 3.19), which is refused; an upgrade on a cluster was not tested.
 
 ## Release rules
 
-- Major releases defined by openshift minor change under the 4.x release
-- Minor releases defined by openshift patch change under the 4.x.x release
-- Patch releases defined by technical issues related to charts
-- pre-release defined as part of major and minor release lifecycle
+- A new MAJOR is a new line, opened for an OpenShift release.
+- A new MINOR is a compatibility wave, released by rounds in dependency order (ADR-0006).
+- A PATCH is defined by a technical issue related to a chart.
+- A pre-release is part of the life of a major or minor release and stays on the `devel` repository.
 
 ## Examples
 
-- major release : `7.22.1` to `8.2.0`
-- minor release : `8.2.0` to `8.3.1`
-- patch release : `8.3.0` to `8.3.3`
-- pre-release : `8.3.4` to `8.3.5-alpha`
-- build release : `8.3.6+20210813144700` or `8.3.6-alpha+20210813144700`
+The version numbers below are invented to show the form; they are not releases.
 
-## Link with Openshift lifecycle
-
-Major release of Openshift Container Platform will lead to a Major release of this respository components.
-Minor or patched Openshift Container Platform release will be stabilized within a Minor release of this repository chart.
+- new line : `30.7.0` (the first version of a line starts at the OpenShift z-stream of the moment)
+- compatibility wave : `30.7.0` to `30.8.0`
+- patch release : `30.8.0` to `30.8.3`
+- pre-release : `30.8.4` to `30.8.5-alpha`
+- build release : `30.8.6+20210813144700` or `30.8.6-alpha+20210813144700`

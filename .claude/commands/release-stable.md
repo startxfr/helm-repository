@@ -100,8 +100,8 @@ The tag is signed with the key of the release owner (ADR-0010). The owner types 
 ```bash
 git tag -u FAC998719FEFFB2E03E119EE0F36B25015D3A34D "<version>" -m "[release/<version>] stable release"
 git tag -v "<version>"      # must report a good signature of the release owner key
-git push origin "<version>"
-git push gitlab "<version>"
+git push origin refs/tags/<version>     # unquoted: a quoted push is denied (ADR-0012)
+git push gitlab refs/tags/<version>
 ```
 
 Never force-push or delete a remote branch or tag: the permission deny list refuses it, and the refusal is not to be worked around (report it to the owner).

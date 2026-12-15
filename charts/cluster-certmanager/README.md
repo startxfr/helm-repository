@@ -51,7 +51,7 @@ helm install cluster-certmanager-operator startx/cluster-certmanager --set proje
 helm install cluster-certmanager-instance startx/cluster-certmanager --set project.enabled=false,operator.enabled=false,certmanager.enabled=true
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : CertManager operator (see [values.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-certmanager/values-startx.yaml))
 

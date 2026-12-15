@@ -51,7 +51,7 @@ helm install cluster-gpu-operator startx/cluster-gpu --set project.enabled=false
 helm install cluster-gpu-instance startx/cluster-gpu --set project.enabled=false,operator.enabled=false,gpu.enabled=true
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : GPU operator (see [values.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-gpu/values-startx.yaml))
 

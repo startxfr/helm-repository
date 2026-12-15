@@ -87,7 +87,7 @@ helm install cluster-dell-csm startx/cluster-dell-csm -f my-array.yaml \
   --set volumeSnapshotClasses.enabled=true
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : Dell CSM driver, storage classes and snapshot class with full STARTX context and infra nodes placement (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-dell-csm/values-startx.yaml))
 - **startx_noinfra** : same deployment without infra nodes placement (see [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-dell-csm/values-startx_noinfra.yaml))
