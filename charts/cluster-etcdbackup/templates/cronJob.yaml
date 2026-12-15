@@ -1,8 +1,12 @@
 {{- if .Values.etcdBackup.enabled }}
 {{- $ns := .Values.etcdBackup.namespace | default "etcd-backup" -}}
-{{- /* image reference: repository:tag, and @digest when image.digest is set (the digest is what is pulled, the tag is for the reader) */ -}}
-{{- $image := printf "%s:%s" .Values.etcdBackup.image.repository (.Values.etcdBackup.image.tag | default "latest") -}}
-{{- if .Values.etcdBackup.image.digest }}{{- $image = printf "%s@%s" $image .Values.etcdBackup.image.digest -}}{{- end -}}
+{{- $image := include "etcd-backup.image" . -}}
+{{- $mode := include "etcd-backup.retentionMode" . -}}
+{{- $keepPending := .Values.etcdBackup.keep_pending | default 0 | int -}}
+{{- $encrypt := include "etcd-backup.encryption" . -}}
+{{- /* The backup script of the image is wrapped only when a setting needs it (retention_mode other than lifecycle,
+     keep_pending or encryption): with the other values the command stays the one this chart always rendered */ -}}
+{{- $wrapped := or (ne $mode "lifecycle") (gt $keepPending 0) (eq $encrypt "true") -}}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -31,7 +35,8 @@ spec:
         spec:
           serviceAccountName: etcd-backup
           restartPolicy: Never
-          dnsPolicy: ClusterFirst
+          {{- /* with hostNetwork, ClusterFirst resolves with the DNS of the node; ClusterFirstWithHostNet resolves the Services of the cluster */}}
+          dnsPolicy: {{ .Values.etcdBackup.dnsPolicy | default "ClusterFirst" }}
           hostNetwork: true
           hostPID: true
           nodeSelector:
@@ -45,7 +50,7 @@ spec:
               image: {{ $image | quote }}
               imagePullPolicy: {{ .Values.etcdBackup.image.pullPolicy | default (ternary "IfNotPresent" "Always" (not (empty .Values.etcdBackup.image.digest))) }}
               command:
-                - /bin/sh
+                - {{ ternary "/bin/bash" "/bin/sh" $wrapped }}
                 - "-c"
                 - |
                   set -euo pipefail
@@ -55,11 +60,37 @@ spec:
                   update-ca-trust extract
                   echo "CA certificates updated successfully"
                   {{- end }}
+                  {{- if $wrapped }}
+                  {{- include "etcd-backup.script.common" . | nindent 18 }}
+                  {{- include "etcd-backup.script.backup" . | nindent 18 }}
+                  {{- else }}
                   /usr/local/bin/backup.sh
-              {{- if .Values.etcdBackup.useS3Ca }}
+                  {{- end }}
+              {{- if or .Values.etcdBackup.useS3Ca $wrapped .Values.etcdBackup.extraEnv }}
               env:
+                {{- if .Values.etcdBackup.useS3Ca }}
                 - name: SSL_CERT_FILE
                   value: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+                {{- end }}
+                {{- if $wrapped }}
+                - name: SX_NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
+                - name: SX_RETENTION_MODE
+                  value: {{ $mode | quote }}
+                - name: SX_KEEP_PENDING
+                  value: {{ $keepPending | quote }}
+                {{- end }}
+                {{- if $encrypt }}
+                - name: SX_ENCRYPT
+                  value: "true"
+                - name: SX_ENCRYPT_PUBLIC_KEY
+                  value: {{ .Values.etcdBackup.encryption.publicKey | toString | quote }}
+                {{- end }}
+                {{- with .Values.etcdBackup.extraEnv }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
               {{- end }}
               envFrom:
                 - configMapRef:

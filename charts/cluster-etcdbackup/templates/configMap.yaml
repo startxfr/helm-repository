@@ -1,5 +1,6 @@
-{{- if .Values.etcdBackup.enabled }}
+{{- if include "etcd-backup.shared" . }}
 {{- $ns := .Values.etcdBackup.namespace | default "etcd-backup" -}}
+{{- $mode := include "etcd-backup.retentionMode" . -}}
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -14,12 +15,14 @@ metadata:
     argocd.argoproj.io/sync-wave: "1"
 data:
   OCP_BACKUP_S3: "true"
-  OCP_BACKUP_S3_NAME: {{ .Values.etcdBackup.s3_region | quote }}
+  {{- /* local name of the object store for mc (s3_region, made valid for mc), not a region */}}
+  OCP_BACKUP_S3_NAME: {{ include "etcd-backup.s3Alias" . | quote }}
   OCP_BACKUP_S3_HOST: {{ .Values.etcdBackup.s3_endpoint | quote }}
   OCP_BACKUP_S3_BUCKET: {{ .Values.etcdBackup.s3_bucket_name | quote }}
   OCP_BACKUP_SUBDIR: "/etcd-backup"
   OCP_BACKUP_DIRNAME: "+etcd-backup-%FT%T%:z"
-  OCP_BACKUP_EXPIRE_TYPE: "days"
+  {{- /* days: the backup script of the image sets an expiration rule on the bucket (retention_mode: lifecycle); empty: it sets none */}}
+  OCP_BACKUP_EXPIRE_TYPE: {{ ternary "days" "" (eq $mode "lifecycle") | quote }}
   OCP_BACKUP_KEEP_DAYS: {{ .Values.etcdBackup.keep_days | quote }}
   OCP_BACKUP_KEEP_COUNT: {{ .Values.etcdBackup.keep_count | quote }}
   OCP_BACKUP_UMASK: "0027"

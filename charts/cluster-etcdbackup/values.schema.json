@@ -42,8 +42,37 @@
                         }
                     }
                 },
+                "dnsPolicy": {
+                    "type": "string",
+                    "enum": [
+                        "ClusterFirst",
+                        "ClusterFirstWithHostNet",
+                        "Default"
+                    ],
+                    "description": "DNS policy of the backup and restore pods, which use the host network. ClusterFirst resolves with the DNS of the node, ClusterFirstWithHostNet also resolves the Services of the cluster"
+                },
                 "enabled": {
                     "type": "boolean"
+                },
+                "encryption": {
+                    "type": "object",
+                    "description": "Encryption of the backups on the control plane node, before the upload. Needs retention_mode prune or none",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "publicKey": {
+                            "type": "string",
+                            "description": "RSA public key in PEM format (BEGIN PUBLIC KEY), 2048 bits or more, that the backups are encrypted for. The private key never goes in the cluster"
+                        }
+                    }
+                },
+                "extraEnv": {
+                    "type": "array",
+                    "items": {
+                        "type": "object"
+                    },
+                    "description": "Extra environment variables of the backup and restore containers (name and value, or valueFrom), for example the proxy variables"
                 },
                 "failedJobsHistoryLimit": {
                     "type": "integer"
@@ -71,6 +100,11 @@
                 },
                 "keep_days": {
                     "type": "integer"
+                },
+                "keep_pending": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Maximum number of backups waiting for their upload on a control plane node, the backup of the run included. 0: no limit"
                 },
                 "namespace": {
                     "type": "string"
@@ -101,6 +135,15 @@
                             }
                         }
                     }
+                },
+                "retention_mode": {
+                    "type": "string",
+                    "enum": [
+                        "lifecycle",
+                        "prune",
+                        "none"
+                    ],
+                    "description": "Who deletes the old backups. lifecycle: expiration rule of keep_days days set on the bucket (S3 lifecycle API). prune: the job deletes the backups older than keep_days days, keeping the keep_count most recent ones. none: nothing is deleted"
                 },
                 "s3CaCert": {
                     "type": "string"
@@ -139,6 +182,28 @@
                 },
                 "useS3Ca": {
                     "type": "boolean"
+                }
+            }
+        },
+        "etcdRestore": {
+            "type": "object",
+            "properties": {
+                "backup": {
+                    "type": "string",
+                    "pattern": "^(latest|list|etcd-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2})$",
+                    "description": "Backup to download: latest, the name of a backup folder of the bucket, or list to only print the backups"
+                },
+                "directory": {
+                    "type": "string",
+                    "pattern": "^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+/?$",
+                    "description": "Directory of the control plane node that receives the backup, in one sub-directory per backup"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "node": {
+                    "type": "string",
+                    "description": "Control plane node that receives the backup (kubernetes.io/hostname label). Empty: any control plane node"
                 }
             }
         },
