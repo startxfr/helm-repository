@@ -28,7 +28,8 @@ externalSecretDefaults:
     name: ""
     kind: ClusterSecretStore
 
-# TODO Comment this section
+# Configuration of the cluster API server (APIServer/cluster): serving certificate of the API endpoint, audit profile
+# and encryption of etcd. APIServer/cluster is a cluster singleton: exactly one owner must render it
 api:
   enabled: false
   name: api-tls
@@ -78,6 +79,23 @@ api:
     #   tls.key:
     #     key: ocp/certificates/api
     #     property: tls.key
+  # Serving certificate of the API endpoint, described by name, url, certificateChain, privateKey and externalSecret
+  # above. false manages APIServer/cluster without it: no named certificate and no Secret are rendered
+  certificate:
+    enabled: true
+  # Audit profile of the API servers: Default, WriteRequestBodies, AllRequestBodies or None.
+  # Empty renders no audit profile: the one of the cluster is not managed by this chart
+  audit:
+    profile: Default
+  # Encryption of etcd: Secrets, ConfigMaps, Routes and OAuth tokens are encrypted at rest.
+  # Read "API server and encryption of etcd" in the README before setting it on a cluster in use.
+  #   ""       : not managed by this chart (default)
+  #   aesgcm   : encrypt with AES-GCM
+  #   aescbc   : encrypt with AES-CBC
+  #   identity : decrypt
+  # Once set, never empty it again: a field that is no longer rendered is removed from the cluster, which decrypts etcd
+  encryption:
+    type: ""
 
 
 # Configuration of the cluster auto-scaling feature

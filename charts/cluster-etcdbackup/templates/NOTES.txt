@@ -14,3 +14,9 @@ Etcd backup is configured with the following characteristics :
 To trigger an on-demand backup (without waiting for the next schedule):
 
     oc -n {{ .Values.etcdBackup.namespace | default "etcd-backup" }} create job --from=cronjob/etcd-backup etcd-backup-manual-$(date +%s)
+{{- if (.Values.etcdRestore | default dict).enabled }}
+
+To download a backup on a control plane node before a restore (the job restores nothing, its log gives the next step):
+
+    oc -n {{ .Values.etcdBackup.namespace | default "etcd-backup" }} create job --from=cronjob/etcd-restore etcd-restore-$(date +%s)
+{{- end }}

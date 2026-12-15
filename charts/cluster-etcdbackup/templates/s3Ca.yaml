@@ -1,4 +1,4 @@
-{{- if .Values.etcdBackup.enabled }}
+{{- if include "etcd-backup.shared" . }}
 {{- if .Values.etcdBackup.useS3Ca }}
 {{- $ns := .Values.etcdBackup.namespace | default "etcd-backup" -}}
 ---

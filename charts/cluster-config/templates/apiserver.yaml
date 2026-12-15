@@ -1,4 +1,26 @@
 {{- if .Values.api.enabled }}
+{{- /*
+APIServer/cluster is a cluster singleton: this template is its only owner in the chart and api.enabled is its switch.
+It carries three settings that do not depend on each other: the serving certificate of the API endpoint
+(api.certificate), the audit profile (api.audit) and the encryption of etcd (api.encryption). With the default values
+the object is rendered as it always was.
+*/}}
+{{- $certificate := dig "certificate" "enabled" true .Values.api }}
+{{- $audit := dig "audit" "profile" "Default" .Values.api | toString }}
+{{- $encryption := dig "encryption" "type" "" .Values.api | toString }}
+{{- if not (has $audit (list "" "Default" "WriteRequestBodies" "AllRequestBodies" "None")) }}
+{{- fail (printf "cluster-config: api.audit.profile must be Default, WriteRequestBodies, AllRequestBodies, None or empty (got %q)" $audit) }}
+{{- end }}
+{{- if not (has $encryption (list "" "aesgcm" "aescbc" "identity")) }}
+{{- fail (printf "cluster-config: api.encryption.type must be aesgcm, aescbc, identity or empty (got %q)" $encryption) }}
+{{- end }}
+{{- if not (or $certificate $audit $encryption) }}
+{{- fail "cluster-config: api.enabled is true but nothing of APIServer/cluster is managed: keep api.certificate.enabled, or set api.audit.profile or api.encryption.type" }}
+{{- end }}
+{{- /* The certificate of values.yaml is a placeholder: who only wants the encryption must not get it by accident */}}
+{{- if and $encryption $certificate (not (dig "externalSecret" "enabled" false .Values.api)) (not .Values.api.certificateChainRaw) (contains "XXXXXXX" (.Values.api.certificateChain | default "" | toString)) }}
+{{- fail "cluster-config: api.encryption.type is set while api.certificateChain is still the placeholder of values.yaml: set api.certificate.enabled to false to manage the encryption of etcd without a serving certificate, or give the certificate of the API endpoint" }}
+{{- end }}
 ---
 apiVersion: config.openshift.io/v1
 kind: APIServer
@@ -11,14 +33,23 @@ metadata:
     {{- include "cluster-config.annotations" . | nindent 4 }}
     argocd.argoproj.io/sync-wave: "15"
 spec:
+  {{- if $certificate }}
   servingCerts:
     namedCertificates:
     - names:
       - {{ .Values.api.url }}
       servingCertificate:
         name: {{ .Values.api.name | default "api-tls" | quote }}
+  {{- end }}
+  {{- with $audit }}
   audit:
-    profile: Default
+    profile: {{ . }}
+  {{- end }}
+  {{- with $encryption }}
+  encryption:
+    type: {{ . }}
+  {{- end }}
+{{- if $certificate }}
 {{- if dig "externalSecret" "enabled" false .Values.api }}
 {{ include "cluster-config.externalSecret" (dict "root" . "name" (.Values.api.name | default "api-tls") "namespace" "openshift-config" "config" .Values.api.externalSecret "defaults" .Values.externalSecretDefaults "keys" (list "tls.crt" "tls.key") "type" "kubernetes.io/tls" "wave" "0") }}
 {{- else }}
@@ -47,6 +78,7 @@ data:
     {{ default "xxxxxx" .Values.api.privateKeyRaw }}
 {{- else }}
     {{ .Values.api.privateKey | b64enc }}
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

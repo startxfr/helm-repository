@@ -147,16 +147,135 @@ Switching from the default ephemeral storage to persistent volumes restarts the 
 Alertmanager pods: the metrics history and the active silences are lost. Growing `storageSize` later
 does not resize existing PersistentVolumeClaims.
 
+## API server and encryption of etcd
+
+The `api` block manages `APIServer/cluster`, the object that carries the serving certificate of the API endpoint, the
+audit profile of the API servers and the encryption of etcd. `api.enabled` is the switch of the whole object; the three
+settings below do not depend on each other. With their default values the object is rendered as it always was: the
+named certificate and the `Default` audit profile.
+
+| Key                     | Default   | Description                                                                                                  |
+| ----------------------- | --------- | ------------------------------------------------------------------------------------------------------------ |
+| api.enabled             | `false`   | Manage `APIServer/cluster`                                                                                   |
+| api.certificate.enabled | `true`    | Render the named certificate (`api.url`, `api.name`) and its Secret or ExternalSecret                        |
+| api.audit.profile       | `Default` | Audit profile: `Default`, `WriteRequestBodies`, `AllRequestBodies` or `None`; empty renders no profile       |
+| api.encryption.type     | `""`      | Encryption of etcd: `aesgcm` or `aescbc` to encrypt, `identity` to decrypt; empty: not managed by this chart |
+
+To encrypt etcd on a cluster that keeps the default certificate of its API endpoint:
+
+```yaml
+api:
+  enabled: true
+  certificate:
+    enabled: false
+  encryption:
+    type: aesgcm
+```
+
+To add the encryption where this chart already manages the certificate, set the type in the same `api` block:
+
+```yaml
+externalSecretDefaults:
+  secretStoreRef:
+    name: vault-backend
+api:
+  enabled: true
+  url: api.mycluster.example.com
+  externalSecret:
+    enabled: true
+    remoteRefs:
+      tls.crt:
+        key: ocp/certificates/api
+        property: tls.crt
+      tls.key:
+        key: ocp/certificates/api
+        property: tls.key
+  encryption:
+    type: aesgcm
+```
+
+With a type set, OpenShift encrypts the Secrets, ConfigMaps, Routes and OAuth tokens stored in etcd. It creates the
+keys, rolls out the API servers one control plane node at a time, then rewrites every existing object: 20 minutes or
+more on a cluster in use, during which the API of a cluster with three control plane nodes stays available. The keys
+are then rotated every week by OpenShift.
+Follow [Encrypt etcd on a cluster in use](#encrypt-etcd-on-a-cluster-in-use) the first time.
+
+What to know before setting it:
+
+- **One owner.** `APIServer/cluster` holds the three settings, so `api.enabled` belongs to one Application only (see
+  [Ownership of the cluster singletons](#ownership-of-the-cluster-singletons)). A second owner that applies the object
+  without the encryption removes it, and etcd is decrypted, then encrypted again at the next sync of the first one.
+  The Compliance Operator is such an owner when its remediations are applied automatically: the remediation of the
+  rule `api-server-encryption-provider-cipher` writes `aescbc` in the same field, unless its variable is changed. Use
+  the same type on both sides.
+- **Take over what the cluster has.** Before the first sync, read the object (`oc get apiserver cluster -o yaml`) and
+  give the chart the same values: the encryption type when one is set, the audit profile when it is not `Default` (or
+  an empty `api.audit.profile` to leave it alone), and `api.certificate.enabled: false` when the cluster has no
+  certificate of its own. A different type starts a migration of the whole database.
+- **Never empty the type once it is set.** A field that is no longer rendered is removed from the object by Helm, by
+  `oc apply` and by ArgoCD, and an absent type means `identity`: etcd is decrypted. To decrypt on purpose, set
+  `identity`.
+- **Turning `api.enabled` off does not decrypt.** OpenShift refuses the deletion of `APIServer/cluster`, so a tool
+  that prunes reports an error and the object keeps its settings. Keep the block enabled once the chart owns it.
+- **Synced does not mean encrypted.** The Application is synced as soon as the object is applied; the encryption goes on
+  in the background. Only the `Encrypted` conditions of the procedure tell that it is done.
+- **Backups.** Do not back up etcd while the first encryption runs: the backup could be partly encrypted. Once etcd is
+  encrypted, the static resources archive of every etcd backup holds the keys: both files are needed to restore, and
+  whoever reads both reads every Secret.
+
 ## Ownership of the cluster singletons
 
 The resources of this chart are cluster singletons: `openshift-monitoring/cluster-monitoring-config`, the
-`HelmChartRepository` list, the image pruner, the registry and ingress settings, the cluster autoscaler or the cluster
-proxy. A cluster has one of each, so exactly **one** owner must render them. Two owners (two Applications, or this chart
+`HelmChartRepository` list, the image pruner, the registry and ingress settings, the cluster autoscaler, the cluster
+proxy or `APIServer/cluster`. A cluster has one of each, so exactly **one** owner must render them. Two owners (two Applications, or this chart
 and another one) overwrite each other and make the Application permanently OutOfSync.
 
 A consumer that already manages one of these resources itself must leave the matching flag `false`: for example
 `monitoring.enabled` for `cluster-monitoring-config`, which is `false` by default. Enable a feature only in the one
 Application that owns it.
+
+## Procedures
+
+### Encrypt etcd on a cluster in use
+
+The encryption is done online and needs no migration of your own, but it restarts the API servers and rewrites every
+Secret and ConfigMap: plan it, and do not run it during an update of the cluster, a MachineConfig rollout or the
+maintenance of a control plane node.
+
+1. Check that the cluster is healthy and idle: every operator available, none progressing or degraded, no update
+   running.
+
+    ```bash
+    oc get clusteroperators
+    oc get clusterversion
+    ```
+
+2. Read what the cluster already has, and look for another writer of the encryption type:
+
+    ```bash
+    oc get apiserver cluster -o jsonpath='{.spec}{"\n"}'
+    oc get complianceremediations -A | grep encryption
+    ```
+
+3. Take an etcd backup, and make sure that none runs before step 6.
+4. Set `api.encryption.type` in the Application that owns the `api` block, then sync it. The encryption starts with
+   the sync.
+5. Wait until the three API servers report `EncryptionCompleted` (`EncryptionInProgress` until then):
+
+    ```bash
+    oc get kubeapiserver cluster -o jsonpath='{.status.conditions[?(@.type=="Encrypted")].reason}{"\n"}'
+    oc get openshiftapiserver cluster -o jsonpath='{.status.conditions[?(@.type=="Encrypted")].reason}{"\n"}'
+    oc get authentication.operator.openshift.io cluster -o jsonpath='{.status.conditions[?(@.type=="Encrypted")].reason}{"\n"}'
+    ```
+
+6. Take a new etcd backup: it is the first one that restores an encrypted etcd.
+
+Changing the type later (`aescbc` to `aesgcm` for example) migrates the whole database again: follow the same steps.
+
+### Decrypt etcd
+
+Set `api.encryption.type: identity`, never an empty value, and follow the same steps: the conditions end on
+`DecryptionCompleted`. Every Secret is then stored in clear again.
 
 ## Deploy with ArgoCD
 
@@ -244,3 +363,4 @@ is set or when a required key is not provided.
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.478 | 2026-12-15 | Encrypt etcd through the APIServer configuration of the api block |
