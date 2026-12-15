@@ -34,8 +34,8 @@
 # alone the label lasuite.startx.fr/platform: <platformName>; never both, and never the same namespace for the two. The render fails when
 # a variable is undeclared, empty, invalid, or holds a character outside printable ASCII or a quote, a brace or a backslash, when a namespace is one of
 # the cluster or of the root, or when the platform and Suite namespaces are equal (guard templates/_lasuite.tpl, called by every Application and by the AppProject).
-# The guard checks the form of the values, not who owns a namespace nor that it exists (README). The RoleBindings carry Prune=false, and the three
-# Namespaces Prune=false and Delete=false: removing one is a deliberate act (README). The ClusterRole comes with the operator v0.11 bundle: until then Argo CD needs the right to `bind` it to create the
+# The guard checks the form of the values, not who owns a namespace nor that it exists (README). The RoleBindings carry Prune=false, and the six -project
+# Applications render their Namespace with Prune=false and Delete=false: removing one is a deliberate act (README). The ClusterRole comes with the operator v0.11 bundle: until then Argo CD needs the right to `bind` it to create the
 # RoleBindings, and nobody else may create a ClusterRole of that name (README).
 # The values below are neutral placeholders.
 #

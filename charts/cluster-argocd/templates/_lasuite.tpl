@@ -93,7 +93,7 @@ roles:
 {{- if or (has $v $reserved) (regexMatch $clusterNs $v) -}}{{- fail (printf "application.vars.%s (%s) is a namespace of the cluster or of the root: choose a namespace of its own" $k $v) -}}{{- end -}}
 {{- end -}}
 {{- if eq $p $s -}}{{- fail (printf "application.vars platformNamespace (%s) and suiteNamespace (%s) must be two different namespaces, and not %s" $p $s $o) -}}{{- end -}}
-{{- if or (regexMatch "^(default|kube-.*)$" $a) (has $a $fixed) (eq $a $o) (eq $a $p) (eq $a $s) -}}{{- fail (printf "application.vars.argocdNamespace (%s) is a namespace of the cluster or one of the namespaces of the root" $a) -}}{{- end -}}
+{{- if or (regexMatch "^(default|kube-.*|cert-manager.*)$" $a) (has $a (list "cnpg-system" "olm" "operators" "openshift-operators" "openshift-gitops-operator")) (has $a $fixed) (eq $a $o) (eq $a $p) (eq $a $s) -}}{{- fail (printf "application.vars.argocdNamespace (%s) is a namespace of the cluster or one of the namespaces of the root" $a) -}}{{- end -}}
 {{- /* perimeter: one AppProject, named lasuite, frozen fields, safe destinations; every Application in it, on the cluster of the instance */ -}}
 {{- $projects := list -}}
 {{- if .Values.argocd_project -}}

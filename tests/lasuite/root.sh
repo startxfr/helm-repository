@@ -608,6 +608,16 @@ for label, ov, msg in (('platformNamespace equal to suiteNamespace', {'suiteName
                        ('argocdNamespace opensearch-operator (a fixed namespace of the operators)', {'argocdNamespace': 'opensearch-operator'}, 'namespace of the cluster or one of the namespaces'),
                        ('argocdNamespace rhcertmanager-operator', {'argocdNamespace': 'rhcertmanager-operator'}, 'namespace of the cluster or one of the namespaces'),
                        ('argocdNamespace openshift-marketplace', {'argocdNamespace': 'openshift-marketplace'}, 'namespace of the cluster or one of the namespaces'),
+                       ('argocdNamespace cert-manager', {'argocdNamespace': 'cert-manager'}, 'namespace of the cluster or one of the namespaces'),
+                       ('argocdNamespace cert-manager-operator', {'argocdNamespace': 'cert-manager-operator'}, 'namespace of the cluster or one of the namespaces'),
+                       ('argocdNamespace cnpg-system', {'argocdNamespace': 'cnpg-system'}, 'namespace of the cluster or one of the namespaces'),
+                       ('argocdNamespace olm', {'argocdNamespace': 'olm'}, 'namespace of the cluster or one of the namespaces'),
+                       ('argocdNamespace operators', {'argocdNamespace': 'operators'}, 'namespace of the cluster or one of the namespaces'),
+                       ('argocdNamespace openshift-operators', {'argocdNamespace': 'openshift-operators'}, 'namespace of the cluster or one of the namespaces'),
+                       ('argocdNamespace openshift-gitops-operator', {'argocdNamespace': 'openshift-gitops-operator'}, 'namespace of the cluster or one of the namespaces'),
+                       ('argocdNamespace openshift-cluster-node-tuning-operator', {'argocdNamespace': 'openshift-cluster-node-tuning-operator'}, 'namespace of the cluster or one of the namespaces'),
+                       ('T3 an s3SecretName of 254 characters', {'s3SecretName': '.'.join(['a' * 63, 'b' * 63, 'c' * 63, 'd' * 62])}, 's3SecretName is longer than 253'),
+                       ('T3 an s3SecretName that ends with a dash in a label', {'s3SecretName': 'a.b-'}, NAME),
                        ('an s3Region made of dashes', {'s3Region': '--'}, 'application.vars.s3Region is not valid'),
                        ('a bucketPrefix with two dots', {'bucketPrefix': 'a..b'}, 'application.vars.bucketPrefix is not valid'),
                        ('an s3Endpoint with two labels', {'s3Endpoint': 'https://minio.lasuite-prod:9000'}, 'application.vars.s3Endpoint is not valid'),
@@ -656,6 +666,9 @@ check(r.returncode == 0 and 'namespace: lasuite-prod-suite' in r.stdout, 'the sn
 open(snip, 'w').write(sn.replace('lasuite-prod-suite', 'team-suite'))
 r = subprocess.run(['helm', 'template', 'lasuite', ARGOCD_CHART, '-f', aoa, '-f', vars_file, '-f', snip], capture_output=True, text=True)
 check(r.returncode != 0 and 'must start with lasuite-' in r.stderr, 'the same snippet with a destination outside lasuite- is refused (the test of the snippet can fail)')
+# T3 boundaries: the longest accepted values render (the 55, 31 and 254 character cases are in the table above)
+for k, v in (('bucketPrefix', 'a' * 54), ('s3Region', 'a' * 30), ('s3SecretName', '.'.join(['a' * 63, 'b' * 63, 'c' * 63, 'd' * 61]))):
+    check(len(v) in (54, 30, 253) and render_with({k: v}).returncode == 0, 'guard: %s of %d characters renders (the longest accepted)' % (k, len(v)))
 # argocdNamespace, on the copy of the file where the Applications and the AppProject are in my-gitops (so that the check of their namespace passes and only these rules can fail)
 for label, ov, msg in (('argocdNamespace equal to platformNamespace', {'argocdNamespace': 'lasuite-prod'}, NSMSG),
                        ('argocdNamespace equal to suiteNamespace', {'argocdNamespace': 'lasuite-prod-suite'}, NSMSG),
@@ -776,6 +789,13 @@ def app_rev(rev):
     return m
 
 
+def app_source(**kw):
+    def m(d):
+        src = d['application']['list'][3]['source']
+        d['application']['list'][3]['source'] = dict({'chart': src['chart'], 'rev': src['rev']}, **kw)
+    return m
+
+
 def app_with_path(d):
     d['application']['list'][3]['source']['path'] = 'charts/x'
 
@@ -799,7 +819,7 @@ def templated_destination(d):
 SHAPE = 'is not an exact namespace or a pattern of the form'
 CROSS = 'crosses the reserved namespace family'
 UNUSED = 'a namespace of the cluster or of the root that the root does not use'
-APP_FACT = ('an Application whose revision is a wildcard', 'an Application whose revision is a range', 'an Application whose revision is two numbers', 'an Application whose revision is a branch', 'an Application with a chart and a path', 'an Application with a revision and no chart', 'an Application that is a path source (no chart: another default repository)', 'an Application in the AppProject default', 'an Application with no project (the template default is cluster-admin)', 'an Application that deploys to another cluster')
+APP_FACT = ('T1a repo is another repository while repoURL is the stable index (repo is read first)', 'T1b rev is master while targetRevision is exact (rev is read first)', 'T1c an empty repo (the schema refuses it: it would fall back to repoURL)', 'T1d an empty rev (the schema refuses it: it would fall back to targetRevision)', 'T2 a revision with an expression after the version', 'T2 a revision with a pre-release suffix', 'T2 a revision with a trailing newline', 'T2 a revision with a v prefix', 'an Application whose revision is a wildcard', 'an Application whose revision is a range', 'an Application whose revision is two numbers', 'an Application whose revision is a branch', 'an Application with a chart and a path', 'an Application with a revision and no chart', 'an Application that is a path source (no chart: another default repository)', 'an Application in the AppProject default', 'an Application with no project (the template default is cluster-admin)', 'an Application that deploys to another cluster')
 for label, mut, msg in (('a second AppProject', second_project, 'exactly one AppProject'),
                         ('an AppProject not named lasuite', renamed_project, 'must be named lasuite'),
                         ('an Application in the AppProject default', app_in_default, 'not in lasuite'),
@@ -851,6 +871,14 @@ for label, mut, msg in (('a second AppProject', second_project, 'exactly one App
                         ('a role key that is not allowed', role_key, 'roles differs from the chart'),
                         ('an Application that is a path source (no chart: another default repository)', app_path_source, 'source.path is not allowed'),
                         ('an Application with a revision and no chart', app_no_chart, 'must be a Helm repository source'),
+                        ('T1a repo is another repository while repoURL is the stable index (repo is read first)', app_source(repo='https://charts.invalid.example/stable', repoURL=STABLE_URL), 'another repository than the stable index'),
+                        ('T1b rev is master while targetRevision is exact (rev is read first)', app_source(rev='master', targetRevision='21.3.474', repo=STABLE_URL), 'source.rev must be an exact chart version'),
+                        ('T1c an empty repo (the schema refuses it: it would fall back to repoURL)', app_source(repo='', repoURL='https://charts.invalid.example/stable'), 'minLength'),
+                        ('T1d an empty rev (the schema refuses it: it would fall back to targetRevision)', app_source(rev='', targetRevision='>=21.3.0'), 'minLength'),
+                        ('T2 a revision with an expression after the version', app_rev('21.3.474 || >=0'), 'source.rev must be an exact chart version'),
+                        ('T2 a revision with a pre-release suffix', app_rev('21.3.474-rc.1'), 'source.rev must be an exact chart version'),
+                        ('T2 a revision with a trailing newline', app_rev('21.3.474\n'), 'source.rev must be an exact chart version'),
+                        ('T2 a revision with a v prefix', app_rev('v21.3.474'), 'source.rev must be an exact chart version'),
                         ('an Application whose revision is a wildcard', app_rev('*'), 'source.rev must be an exact chart version'),
                         ('an Application whose revision is a range', app_rev('>=21.3.0'), 'source.rev must be an exact chart version'),
                         ('an Application whose revision is two numbers', app_rev('21.3'), 'source.rev must be an exact chart version'),
@@ -879,6 +907,14 @@ no_ns = derived_from(aoa_gitops, lambda d: d['application']['list'][0].pop('name
 check(fails({}, no_ns, msg='is in the namespace'), 'guard (Applications in my-gitops): an Application without namespace is refused, it does not default to argocdNamespace')
 pre = derived_from(aoa_gitops, dest_mut('my-gitops-x-*'), 'my-gitops-prefix.yaml')
 check(fails({}, pre, msg='crosses the reserved namespace family'), 'guard (Applications in my-gitops): a destination pattern that starts with argocdNamespace is refused')
+# T1 positive cases: repo is read before repoURL and rev before targetRevision, by the guard AND by the template, so the rendered Application carries the value that the guard checked
+for label, kw, want_repo, want_rev in (('repo is the stable index and repoURL another repository', dict(repo=STABLE_URL, repoURL='https://charts.invalid.example/stable'), STABLE_URL, '21.3.418'),
+                                       ('rev is exact and targetRevision a wildcard', dict(rev='21.3.474', targetRevision='*'), STABLE_URL, '21.3.474')):
+    path = derived(app_source(**kw), 't1.yaml')
+    r = render_with({}, path)
+    got = {d['metadata']['name']: d for d in yaml.safe_load_all(r.stdout) if d and d['kind'] == 'Application'} if r.returncode == 0 else {}
+    sp = got.get('lasuite-cloudnativedb-operator', {}).get('spec', {}).get('source', {})
+    check(r.returncode == 0 and sp.get('repoURL') == want_repo and sp.get('targetRevision') == want_rev, 'T1: %s renders, and the rendered repoURL and targetRevision are the ones the guard checked' % label)
 # a namespace such as "true" must reach the label as a string, never a boolean
 def to_true(d):
     for a in d['application']['list']:
