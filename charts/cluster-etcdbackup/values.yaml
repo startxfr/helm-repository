@@ -124,7 +124,8 @@ etcdRestore:
   # Control plane node that receives the backup (value of its kubernetes.io/hostname label).
   # Empty: any control plane node, named in the log of the job.
   node: ""
-  # Directory of the node that receives the backup, in one sub-directory per backup.
+  # Directory of the node that receives the backup, in one sub-directory per backup. Below /home/core only (the restore pod is
+  # privileged and runs chmod 700 on it): any other path is refused.
   directory: /home/core/assets/etcd-restore
 
 # Configuration of the project (see https://helm-repository.readthedocs.io/en/latest/charts/project)

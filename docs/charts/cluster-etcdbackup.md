@@ -151,7 +151,7 @@ helm install cluster-etcdbackup startx/cluster-etcdbackup -f https://raw.githubu
 | `enabled` | `false` | Render the suspended CronJob `etcd-restore` and the shared resources |
 | `backup` | `latest` | Backup to download : `latest` (the most recent complete backup), the name of a backup folder of the bucket, or `list` to only print the backups of the bucket |
 | `node` | empty | Control plane node that receives the backup (value of its `kubernetes.io/hostname` label) ; empty : any control plane node, named in the log of the job |
-| `directory` | `/home/core/assets/etcd-restore` | Directory of the node that receives the backup, in one sub-directory per backup |
+| `directory` | `/home/core/assets/etcd-restore` | Directory of the node that receives the backup, in one sub-directory per backup ; below `/home/core` only (the restore pod is privileged and runs `chmod 700` on it) : any other path, `/etc` or `..` included, is refused |
 
 The restore preparation uses the S3 settings, the image, the resources, `dnsPolicy`, `extraEnv` and the CA of `etcdBackup`.
 
@@ -331,6 +331,10 @@ plane node.
     oc -n etcd-backup create job --from=cronjob/etcd-restore etcd-restore-$(date +%s)
     oc -n etcd-backup logs -f job/etcd-restore-...
     ```
+
+    The restore pod is privileged and uses the ServiceAccount of the backup : whoever can create a pod, or a job from
+    this CronJob, with that ServiceAccount in the namespace `etcd-backup` is privileged on the control plane. Keep that
+    right for the cluster administrators only.
 
     The job lists the backups of the bucket, downloads the one named by `etcdRestore.backup` (by default the most
     recent complete one) in `<etcdRestore.directory>/<name of the backup>` on a control plane node, checks the size

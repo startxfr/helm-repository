@@ -65,6 +65,8 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: security
+      description: "etcdRestore.directory must be a directory below /home/core (the restore pod is privileged and runs chmod 700 on it): another path, /etc or a .. segment is refused by the schema and the template; the README says that whoever can create a pod with the backup ServiceAccount is privileged on the control plane"
     - kind: changed
       description: "Align chart name, icon, metadata, sync-waves and documentation to repository conventions"
     - kind: security

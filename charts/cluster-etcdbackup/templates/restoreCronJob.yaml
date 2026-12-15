@@ -7,8 +7,9 @@
 {{- if not (regexMatch "^(latest|list|etcd-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2})$" $backup) }}
 {{- fail (printf "cluster-etcdbackup: etcdRestore.backup must be latest, list or the name of a backup folder of the bucket, like etcd-backup-2026-01-31T00:00:07+00:00 (got %q)" $backup) }}
 {{- end }}
-{{- if not (regexMatch "^(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$" $dir) }}
-{{- fail (printf "cluster-etcdbackup: etcdRestore.directory must be an absolute path, other than /, made of letters, digits, '.', '_' and '-' (got %q)" ($restore.directory | toString)) }}
+{{- /* the restore pod is privileged and runs chmod 700 on this host directory: it must stay below /home/core (no /etc, /usr, /var/lib), with no .. segment */ -}}
+{{- if not (regexMatch "^/home/core(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$" $dir) }}
+{{- fail (printf "cluster-etcdbackup: etcdRestore.directory must be a directory below /home/core (/home/core/assets/etcd-restore for example), made of letters, digits, '.', '_' and '-', with no .. segment (got %q)" ($restore.directory | toString)) }}
 {{- end }}
 {{- /*
 Restore preparation. The CronJob is suspended and never runs by itself: it is the template of the job that an operator
