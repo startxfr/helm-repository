@@ -69,4 +69,12 @@ annotations:
       description: "Align chart name, icon, metadata, sync-waves and documentation to repository conventions"
     - kind: security
       description: "Pin the third-party etcd backup image (v1.9.7) by digest instead of latest (new etcdBackup.image.digest key, pull policy IfNotPresent); the README documents what this privileged image can reach and the existing secret path for the S3 keys"
+    - kind: fixed
+      description: "An empty etcdBackup.s3_region, or one the S3 client refuses as an alias, no longer fails every backup: the value is only the local name of the object store, it is now made valid and defaults to backup"
+    - kind: fixed
+      description: "The alert EtcdBackupLastJobFailed resolves when a later backup succeeds, instead of firing as long as the failed Job exists"
+    - kind: added
+      description: "etcdBackup.retention_mode: prune deletes the old backups from the job itself, for an object store without the S3 lifecycle API or a bucket with other data, and none deletes nothing; the default lifecycle keeps the current behavior. New keys keep_pending, dnsPolicy and extraEnv, whose defaults change nothing"
+    - kind: added
+      description: "etcdRestore: a suspended CronJob used as a job template downloads one backup of the bucket on a control plane node, ready for cluster-restore.sh; the restore itself stays a manual step. The README documents the retention, the alerts and the restore procedures"
   artifacthub.io/containsSecurityUpdates: "true"

@@ -35,8 +35,13 @@ etcdBackup:
     s3_access_key: "S3_ACCESS_KEY"
     s3_secret_key: "S3_SECRET_KEY"
 
+  retention_mode: lifecycle
   keep_days: 30
   keep_count: 10
+  keep_pending: 0
+
+  dnsPolicy: ClusterFirst
+  extraEnv: []
 
   useS3Ca: false
   s3CaCert: ""
@@ -45,6 +50,12 @@ etcdBackup:
     enabled: true
     noBackupForHours: 24
     severity: critical
+
+etcdRestore:
+  enabled: false
+  backup: latest
+  node: ""
+  directory: /home/core/assets/etcd-restore
 
 project:
   enabled: true

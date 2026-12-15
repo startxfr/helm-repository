@@ -32,15 +32,22 @@ spec:
           annotations:
             summary: "No successful etcd backup in the last {{ $hours }}h"
             description: "The etcd-backup CronJob in namespace {{ $ns }} has not produced a successful Job completion in the last {{ $hours }} hours."
-        # Also alert if the latest Job actually failed (orthogonal to the above).
+        # Also alert if a Job failed since the last successful backup (orthogonal to the above).
+        # A failed Job stays in the namespace (failedJobsHistoryLimit) and keeps its failed metric: its start time is
+        # compared with the last successful completion, so that the alert resolves as soon as a later backup succeeds.
         - alert: EtcdBackupLastJobFailed
           expr: |
-            max by (job_name) (kube_job_status_failed{namespace="{{ $ns }}", job_name=~"etcd-backup.*"}) > 0
+            max by (job_name) (
+              kube_job_status_start_time{namespace="{{ $ns }}", job_name=~"etcd-backup.*"}
+              and on (job_name)
+              (kube_job_status_failed{namespace="{{ $ns }}", job_name=~"etcd-backup.*"} > 0)
+            )
+            > scalar(max(kube_job_status_completion_time{namespace="{{ $ns }}", job_name=~"etcd-backup.*"}) or vector(0))
           for: 5m
           labels:
             severity: {{ .Values.etcdBackup.alerting.severity | default "critical" | quote }}
           annotations:
             summary: "Latest etcd-backup Job failed"
-            description: "Job {{`{{ $labels.job_name }}`}} in namespace {{ $ns }} reported a failure."
+            description: "Job {{`{{ $labels.job_name }}`}} in namespace {{ $ns }} failed and no backup succeeded since."
 {{- end }}
 {{- end }}
