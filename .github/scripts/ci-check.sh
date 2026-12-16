@@ -181,7 +181,7 @@ check_argocd() {
     for f in charts/cluster-argocd/values-app-*.yaml; do
         name=${f##*/}
         if ! helm template argocd-ci "$tmp/cluster-argocd" -f "$f" >"$tmp/out.yaml" 2>"$tmp/err.log"; then
-            log "FAIL $name: helm template failed: $(tail -1 "$tmp/err.log")"; rc=1; continue
+            log "FAIL $name: helm template failed: $(grep -m1 '^Error' "$tmp/err.log" | cut -c1-300 || true)"; rc=1; continue
         fi
         # helm lint is stricter than helm template (a duplicate document separator is refused by lint only)
         if ! helm lint "$tmp/cluster-argocd" -f "$f" >"$tmp/lint.log" 2>&1; then
@@ -203,9 +203,16 @@ check_argocd() {
         done <"$tmp/apps.tsv"
         [[ $n -gt 0 ]] || { log "FAIL $name: no Application is rendered"; rc=1; }
     done
-    # the root of La Suite numerique (it has defaults for its variables) must lint too
-    if ! helm lint "$tmp/cluster-argocd" -f charts/cluster-argocd/values-aoa-lasuite.yaml >"$tmp/lint.log" 2>&1; then
+    # the root of La Suite numerique must lint and render. helm lint reports a refusal of its guard (a stale table of the frozen entries, a moved pin, a missing
+    # variable) as an INFO line and exits 0, so the "Fail:" lines of the lint are refused too, and the root is rendered. s3Endpoint has no default: a test value is given
+    root_vars=(--set-string application.vars.s3Endpoint=https://s3.example.test)
+    if ! helm lint "$tmp/cluster-argocd" -f charts/cluster-argocd/values-aoa-lasuite.yaml "${root_vars[@]}" >"$tmp/lint.log" 2>&1; then
         log "FAIL values-aoa-lasuite.yaml: helm lint failed: $(grep -m1 'ERROR' "$tmp/lint.log")"; rc=1
+    elif grep -q 'Fail:' "$tmp/lint.log"; then
+        log "FAIL values-aoa-lasuite.yaml: helm lint ran the guard of the root and it refused (exit code 0, INFO line): $(grep -m1 'Fail:' "$tmp/lint.log" | cut -c1-300)"; rc=1
+    fi
+    if ! helm template lasuite-ci "$tmp/cluster-argocd" -f charts/cluster-argocd/values-aoa-lasuite.yaml "${root_vars[@]}" >/dev/null 2>"$tmp/err.log"; then
+        log "FAIL values-aoa-lasuite.yaml: helm template failed: $(grep -m1 '^Error' "$tmp/err.log" | cut -c1-300 || true)"; rc=1
     fi
     for f in charts/*/examples/argocd/*.yaml; do
         if ! yq e '.' "$f" >/dev/null 2>"$tmp/err.log"; then log "FAIL $f does not parse: $(head -1 "$tmp/err.log")"; rc=1; continue; fi
