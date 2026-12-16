@@ -158,7 +158,7 @@ named certificate and the `Default` audit profile.
 | ----------------------- | --------- | ------------------------------------------------------------------------------------------------------------ |
 | api.enabled             | `false`   | Manage `APIServer/cluster`                                                                                   |
 | api.certificate.enabled | `true`    | Render the named certificate (`api.url`, `api.name`) and its Secret or ExternalSecret                        |
-| api.audit.profile       | `Default` | Audit profile: `Default`, `WriteRequestBodies`, `AllRequestBodies` or `None`; empty renders no profile       |
+| api.audit.profile       | `Default` | Audit profile: `Default`, `WriteRequestBodies`, `AllRequestBodies` or `None` (**`None` removes the audit trail** of the API servers); empty renders no profile |
 | api.encryption.type     | `""`      | Encryption of etcd: `aesgcm` or `aescbc` to encrypt, `identity` to decrypt; empty: not managed by this chart |
 
 To encrypt etcd on a cluster that keeps the default certificate of its API endpoint:
@@ -364,3 +364,4 @@ is set or when a required key is not provided.
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.478 | 2026-12-15 | Encrypt etcd through the APIServer configuration of the api block |
+| 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
