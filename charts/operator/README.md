@@ -198,3 +198,4 @@ The automated sync policy ensures ArgoCD reconciles the operator subscription wh
 | 21.3.429 | 2026-12-10 | the catalog source name accepts any DNS-1123 name, so a chart can subscribe from its own CatalogSource |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
