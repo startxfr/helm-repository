@@ -14,7 +14,8 @@
 #   platformName       name of the SuitePlatform (label lasuite.startx.fr/platform of the platform namespace, platformRef of the Suite)
 #   s3SecretName       name of the Secret with the access key of the buckets, created outside Git in suiteNamespace
 #   cnpgSource         catalog of CloudNativePG: certified-operators (OpenShift), community-operators (OKD)
-#   s3Endpoint, s3Region, bucketPrefix   endpoint, region and bucket prefix of the object storage (buckets <prefix>-docs, -drive, -messages)
+#   s3Endpoint         https endpoint of the object storage, REQUIRED (no default: a placeholder endpoint would be rendered)
+#   s3Region, bucketPrefix   region and bucket prefix of the object storage (buckets <prefix>-docs, -drive, -messages)
 #   argocdNamespace    namespace of the Argo CD instance that deploys this root (default openshift-gitops). It must be the namespace of
 #                      every Application and of the AppProject below (the guard refuses a root where it is not). The three namespaces
 #                      this root creates (opensearch-operator, platformNamespace, suiteNamespace) carry the label
@@ -26,6 +27,7 @@
 # written in this file and not taken from application.vars: to use other names an administrator changes that pattern, here. The guard also fails when
 # the AppProject is not the only one, when its sourceRepos, whitelist or roles differ from the ones of the chart, when an Application is not in it or
 # does not deploy to the cluster of the instance (README).
+# It also reads what each Application carries (chart, rev, helm, syncPolicy, ignoreDifferences, destinationNamespace): an overlay that moves them outside what the guard reads fails the render; each Application below is FROZEN whole (chart, rev, destination, wave, helm text...) by the sha256 table of templates/_lasuite.tpl: after a change here, a pin included, regenerate the table with LASUITE_PRINT_DIGESTS=1 tests/lasuite/root.sh (README).
 #
 # Enrolment of the namespaces (lsn-operator ADR-0028, from v0.11 of the operator): the operator reconciles a namespace only when it is
 # enrolled. The platform namespace and the Suite namespace each get the RoleBinding lsn-operator-tenant (ClusterRole lsn-operator-tenant, the
@@ -77,7 +79,7 @@ argocd_project:
       namespace: "openshift-gitops"
       description: "La Suite numerique: operators, platform and suite"
       # The guard of the root (templates/_lasuite.tpl) also runs for this AppProject (it is named lasuite), so that it holds when no Application is rendered. The
-      # sourceRepos, destinations (shape), clusterResourceWhitelist and roles are frozen by the guard: an overlay that widens them fails the render
+      # sourceRepos, clusterResourceWhitelist and roles are frozen by the guard, the destinations are checked for their shape and prefix (an overlay cannot make them wider than lasuite-*, it can undo a narrowing): an overlay that widens them fails the render
       guard: true
       sourceRepos:
         - 'https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable'
@@ -135,7 +137,6 @@ application:
     platformName: platform
     s3SecretName: lasuite-s3
     cnpgSource: certified-operators
-    s3Endpoint: https://s3.example.com
     s3Region: us-east-1
     bucketPrefix: lasuite
     argocdNamespace: openshift-gitops
@@ -460,7 +461,7 @@ application:
         chart: 'cluster-lasuite'
         rev: '21.3.474'
       helm: |
-        {{- /* Guard of the variables of the root (templates/_lasuite.tpl), called by every Application of this file: the render fails on an empty or invalid variable, on a character outside printable ASCII or a quote, brace or backslash in any of them, on an undeclared variable, on a namespace of the cluster or of the root, on two equal namespaces, or when argocdNamespace or the perimeter of the file (one AppProject, the project and the cluster of every Application, the destinations) is not the one of the file */ -}}
+        {{/* Guard of the variables of the root (templates/_lasuite.tpl), called by every Application of this file: the render fails on an empty or invalid variable, on a character outside printable ASCII or a quote, brace or backslash in any of them, on an undeclared variable, on a namespace of the cluster or of the root, on two equal namespaces, or when argocdNamespace or the perimeter of the file (one AppProject, the project and the cluster of every Application, the destinations) is not the one of the file */}}
         {{- $_ := include "cluster-argocd.lasuiteGuard" . }}
         values: |
           project:
@@ -553,7 +554,7 @@ application:
         chart: 'cluster-rhbk'
         rev: '21.3.418'
       helm: |
-        {{- /* Guard of the variables of the root (templates/_lasuite.tpl), called by every Application of this file: the render fails on an empty or invalid variable, on a character outside printable ASCII or a quote, brace or backslash in any of them, on an undeclared variable, on a namespace of the cluster or of the root, on two equal namespaces, or when argocdNamespace or the perimeter of the file (one AppProject, the project and the cluster of every Application, the destinations) is not the one of the file */ -}}
+        {{/* Guard of the variables of the root (templates/_lasuite.tpl), called by every Application of this file: the render fails on an empty or invalid variable, on a character outside printable ASCII or a quote, brace or backslash in any of them, on an undeclared variable, on a namespace of the cluster or of the root, on two equal namespaces, or when argocdNamespace or the perimeter of the file (one AppProject, the project and the cluster of every Application, the destinations) is not the one of the file */}}
         {{- $_ := include "cluster-argocd.lasuiteGuard" . }}
         values: |
           project:
@@ -766,7 +767,7 @@ application:
         chart: 'cluster-lasuite'
         rev: '21.3.474'
       helm: |
-        {{- /* Guard of the variables of the root (templates/_lasuite.tpl), called by every Application of this file: the render fails on an empty or invalid variable, on a character outside printable ASCII or a quote, brace or backslash in any of them, on an undeclared variable, on a namespace of the cluster or of the root, on two equal namespaces, or when argocdNamespace or the perimeter of the file (one AppProject, the project and the cluster of every Application, the destinations) is not the one of the file */ -}}
+        {{/* Guard of the variables of the root (templates/_lasuite.tpl), called by every Application of this file: the render fails on an empty or invalid variable, on a character outside printable ASCII or a quote, brace or backslash in any of them, on an undeclared variable, on a namespace of the cluster or of the root, on two equal namespaces, or when argocdNamespace or the perimeter of the file (one AppProject, the project and the cluster of every Application, the destinations) is not the one of the file */}}
         {{- $_ := include "cluster-argocd.lasuiteGuard" . }}
         values: |
           project:
@@ -865,7 +866,7 @@ application:
               - kind: objectStorage
                 managed: false
                 external:
-                  endpoint: '{{ .vars.s3Endpoint | default "https://s3.example.com" }}'
+                  endpoint: '{{ .vars.s3Endpoint }}'
                   credentialsSecretRef:
                     name: '{{ .vars.s3SecretName }}'
                   settings:
