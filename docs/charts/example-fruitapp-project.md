@@ -105,7 +105,7 @@ spec:
     repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
     chart: example-fruitapp-project
     # pin an exact version in production (ADR-0004)
-    targetRevision: 21.3.470
+    targetRevision: 21.3.501
     helm:
       valueFiles:
         - values.yaml
@@ -152,3 +152,4 @@ spec:
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
