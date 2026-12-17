@@ -1,7 +1,15 @@
+---
+name: new-chart
+description: Create a new Helm chart by copying the closest existing chart of the same family and adapting every name, file and deliverable (Chart.yaml, README, values, schema, ArgoCD examples, docs, logo). Asks for the family, the name and the description with suggestions. Leaves everything uncommitted for review.
+argument-hint: "<family>-<short-name>"
+disable-model-invocation: true
+---
+
 # new-chart
 
 Create a new Helm chart by copying the closest existing chart and adapting every name, file and deliverable.
-The rules the result must follow are in `docs/contribute-conventions.md`; the result is checked by `.github/scripts/ci-check.sh`.
+The rules the result must follow are in `docs/contribute-conventions.md`; the result is checked by `.github/scripts/ci-check.sh`
+(`make static`, `make schema-check` and `make conventions CHARTS=<name>` run the same modes).
 
 ## Usage
 
@@ -13,24 +21,24 @@ Example: `/new-chart cluster-nmstate`
 
 ## Instructions
 
-You are executing the new-chart command. `$ARGUMENTS` is the full chart name (e.g. `cluster-nmstate`).
-Run the commands of each step exactly as written (replace the variables first), from the root of the repository.
+You are executing the new-chart skill. `$ARGUMENTS` is the full chart name (e.g. `cluster-nmstate`) or empty.
+Run the commands of each step exactly as written (replace the variables first), from the root of the repository. Nothing is committed.
 
 **Step 1 - Gather inputs**
 
-Ask for these three pieces of information before doing anything:
+Use `AskUserQuestion` for what `$ARGUMENTS` does not give, one question at a time, with a recommended option:
 
-| # | Question | Example |
-|---|----------|---------|
-| 1 | **Chart family** - `example`, `cluster`, or `chaos`? | `cluster` |
-| 2 | **Short name** - lowercase, no prefix | `nmstate` |
-| 3 | **Description** - one English sentence describing what the chart does | `"configure NMState network operator for node-level network configuration"` |
+| # | Question | Suggestions |
+|---|----------|-------------|
+| 1 | **Chart family**: `example`, `cluster` or `chaos` (the core charts have no prefix and are not created here) | `cluster` first when the user speaks of an operator, a console or the platform; `example` for a demo; `chaos` for a krkn scenario |
+| 2 | **Short name**: lowercase, no prefix, and free (`ls charts/<family>-<short-name>` finds nothing) | derive it from the operator or product the user named, check it is free |
+| 3 | **Description**: one English sentence, no trailing period | build one from what the user said, for example "configure the NMState operator for node network configuration", and offer it as the recommended answer |
 
 The full chart name is `<family>-<short-name>` (e.g. `cluster-nmstate`).
 
 **Step 2 - Find the closest existing chart**
 
-Search `charts/` for a chart from the same family that deploys a similar resource type (operator subscription, CRD, console plugin, etc.). Present 2-3 candidates ranked by relevance and ask the user to confirm the source.
+Search `charts/` for a chart from the same family that deploys a similar resource type (operator subscription, CRD, console plugin, etc.). Present 2-3 candidates ranked by relevance with `AskUserQuestion` (the closest first, "(Recommended)", and why: same operator type, same templates) and ask the user to confirm the source.
 
 Guidance by family:
 - `cluster-*` operator → prefer `cluster-nfd`, `cluster-certmanager`, or `cluster-pipeline`

@@ -80,7 +80,7 @@ make history-prune CHART=<chart>        # one chart
 
 | Path          | Purpose                        | Populated by                                               |
 | ------------- | ------------------------------ | ---------------------------------------------------------- |
-| `devel`       | Pre-release from devel branch  | `make publish-devel` / `/release-chart` / `/release-devel` |
+| `devel`       | Pre-release from devel branch  | `make publish-devel` (no release uploads there; its index dates from 2026-11-18) |
 | `stable`      | Production stable              | `make publish`                                             |
 | `noschema`    | **Legacy**, frozen at 18.11.71 | not republished (`HELM_REPO_REPUBLISH_NOSCHEMA=true` forces it) |
 | `release-<N>` | Charts of the line N (the chart MAJOR, ADR-0014) | `make publish` / `make archive`                    |
@@ -165,16 +165,41 @@ Tests of these guards: `tests/release/` (`explicit-paths.sh`, `signed-tags.sh`, 
 
 ## Slash commands (skills)
 
-Defined in `.claude/commands/`. Staged release pipeline:
+Defined in `.claude/skills/<name>/SKILL.md` (the commands of `.claude/commands/` became skills). Every skill that signs, publishes, merges, tags or pushes reads
+`.claude/skills/_shared/release-rules.md` first: the owner confirms each such command in the session (ADR-0012), the questions come with a recommended answer,
+the suggested version is `max(chart version, .tools/repo-release) + 1` and never a tag, and the suggested description is built from the commits of the chart.
+Each skill runs `make` targets, never `./sx-helm`. The skills that commit, merge, push, tag, release or publish are run by the release owner in his own terminal session; a sandboxed session that is refused a command prints it and stops.
 
 ```
-devel → /release-chart <name>  (single chart: bump + S3 + publish-devel)
-      → /release-devel         (all charts: bump + S3 + publish-devel)
-           → /release-master   (merge devel→master + publish + propagate master-4.x)
-                → /release-stable (merge master→stable + publish + propagate stable-4.x + tag)
+/release-status                (read-only: branch, tree, tags, changed charts by family, lagging pins, next free version)
+/chart-check [chart]           (lint, template, conventions, schema, static checks, render comparison with the last tag)
+devel → /release-chart [chart] (single chart: bump + package + sign + upload)
+      → /release-all           (every changed chart, one repository version; was /release-devel)
+      → /publish               (mirror, stable keep-list review, indexes, verification)
+           → /release-master   (master holds devel: a check, `make publish` already merged it)
+                → /release-stable (merge master→stable + publish + signed tag)
+/update-chart-deps  /check-versions  /new-chart  /new-major-release
 ```
 
-Each skill is described in its own file, `.claude/commands/<name>.md` (arguments and steps).
+From `./sx-helm` (removed once the permission rules for the router have been used in a release) to `make` and to the skills:
+
+| `./sx-helm`                                  | `make`                            | Skill                                                                   |
+| -------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------- |
+| `list`, `version`, `changed-charts`, `<chart> info` | `list`, `version`, `changed-charts`, `info` | `/release-status`                                              |
+| `<chart> test`, `lint`, `schemagen`          | `test`, `lint`, `schema`          | `/chart-check`                                                          |
+| `<chart> release`                            | `release`                         | `/release-chart`                                                        |
+| `release-charts`                             | `release-charts`                  | `/release-all`                                                          |
+| `release auto`                               | `release-oneshot`                 | none: not the normal path                                               |
+| `publish`, `syncfroms3`                      | `publish`, `sync-pull`            | `/publish`                                                              |
+| `<chart> publish`                            | `publish-chart`                   | none: `/release-chart` then `/publish`                                  |
+| `synctos3`                                   | `sync-push`                       | none: denied to a session, the owner runs it                            |
+| `<chart> delete`                             | `delete`                          | none: denied to a session, the owner confirms with `RELEASE_CONFIRM_S3_DELETE` |
+| `archive`, `archiveLegacy`                   | `archive`, `archive-legacy`       | none: they belong to the opening of a release line                      |
+| `publish-devel`                              | `publish-devel`                   | none: the devel sub-repo is frozen                                      |
+| `check-versions`                             | `check-versions`                  | `/check-versions`                                                       |
+| `create`                                     | none                              | `/new-chart` is the only path: there is no `create` target              |
+
+`/release-all` is the skill; the make target of that name no longer exists (it fails and names `release-oneshot`).
 
 - `release-charts` (make target) = bump the charts **changed since the latest release tag** (ADR-0001) **without** merging/tagging — safe to run multiple times on devel; `RELEASE_ALL=true` bumps every chart, `make changed-charts` lists the selection
 - `release-oneshot` (make target, was `release-all`) = one-shot full flow: bumps (same selection rule, same pin resolution) + merges devel→master→stable + tags + pushes — not the normal path, see "Release flow (all charts, step by step)"
