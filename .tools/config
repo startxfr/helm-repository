@@ -1,5 +1,5 @@
 #!/bin/bash
-# sx-helm configuration - sourced by .tools/cli and Makefile
+# sx-helm configuration - sourced by .tools/cli (through .tools/run and the legacy ./sx-helm)
 # Edit this file to change global defaults; do not hardcode values in cli or sx-helm.
 
 # -- Repository versioning ------------------------------------------------------
@@ -47,7 +47,7 @@ DOC_ADD_HISTORY="true"
 HISTORY_PRUNE="true"
 HISTORY_KEEP_RECENT=5
 # Descriptions (case-insensitive python regex, full match) that carry no information.
-# No anchors and no dollar sign: this file is also included by the Makefile.
+# No anchors and no dollar sign: this file is sourced by a shell, and the pattern is read by python.
 HISTORY_GENERIC_REGEX='(publish stable update for the full repository|align all charts?( .*)?|update (basic|all charts?) dependencies.*|(upgrade|prepare) .*dependenc.*|release [0-9.]+ for all charts|[0-9.]+)'
 
 # -- Repository archive lists --------------------------------------------------
@@ -66,9 +66,9 @@ HELM_REPO_LEGACY_RELEASES="17 15 13 12 11 10 9 8 7 6x"
 RELEASE_CHANGED_ONLY="true"
 
 # Retired charts (D23): space separated chart names, exact match. A retired chart stays in the repository and its published packages stay
-# installable, but no release selects it (release-charts, release-all, changed-charts, `release CHART=`) and release-verify.sh does not
+# installable, but no release selects it (release-charts, release-oneshot, changed-charts, `release CHART=`) and release-verify.sh does not
 # expect it in a new release. The value is assigned here, never read from the environment: a session cannot un-retire a chart by exporting
-# it, only a reviewed change of this file does. No dollar sign here: this file is also included by the Makefile.
+# it, only a reviewed change of this file does. No dollar sign here: this file is sourced by a shell.
 RETIRED_CHARTS="example-chaos"
 
 # Release guard (ADR-0010, WP-0004): a release commits only the files it writes (Chart.yaml, README.md and the docs copy of the chart;
@@ -104,3 +104,7 @@ HELM_REPO_REPUBLISH_NOSCHEMA="false"
 # stay in the bucket: a version that leaves the stable index is still served by release-<major> and installable by its URL.
 STABLE_KEEP_RECENT=2
 STABLE_KEEP_MAJORS="19 18 16 14 12"
+
+# Sentinel, KEEP IT THE LAST LINE: .tools/run refuses a configuration whose load stopped before this line (a partial load would leave
+# RELEASE_TAG_SIGNKEY empty, and the signer check would fall back to a key of the keyring).
+SX_CONFIG_COMPLETE="yes"

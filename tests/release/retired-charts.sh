@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests (real git in a throw-away repository, fake aws and helm, no network) of RETIRED_CHARTS (.tools/config, D23): a retired chart stays in
-# the repository but no release selects it: release-charts and release-all (chartListToRelease, with and without RELEASE_ALL), changed-charts,
+# the repository but no release selects it: release-charts and release-oneshot (chartListToRelease, with and without RELEASE_ALL), changed-charts,
 # an explicit release of that chart. Matching is by exact name. The value is assigned in .tools/config, so the environment cannot change it.
 # Isolated from the workstation like the other tests of this directory (temporary HOME and GNUPGHOME, AWS_* unset, fake aws, helm, gpg, git).
 # Usage: tests/release/retired-charts.sh

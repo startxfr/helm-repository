@@ -1,0 +1,238 @@
+#!/bin/bash -p
+# .tools/run: the router of the repository tooling. The public entry point is `make` (Makefile): every target runs this file with ONE fixed
+# verb, and the parameters travel in the environment (CHART, VERSION, DESC, REF, CHARTS, DRY_RUN), never in a command line that a shell
+# would parse. Nothing else is accepted:
+#   - the verb is in a fixed list, matched exactly, no free command;
+#   - the environment is rebuilt first: the process re-executes itself under `env -i` with the whitelist below and a few values it sets
+#     itself (HOME from the passwd database, KUBECONFIG=/dev/null, python isolation). Nothing else of the caller's environment survives, not
+#     even a name that is not a shell identifier (an exported function BASH_FUNC_x%%, which `bash -p` does not import but passes on to every
+#     child bash). The result is asserted before anything else runs;
+#   - every parameter is checked against an allow-list pattern before any other code runs, and a bad one stops the run. The owner-only
+#     variables are kept (RELEASE_ALLOW_PATHS, RELEASE_UNSIGNED_TAG, RELEASE_CONFIRM_S3_DELETE, INDEX_ALLOW_REMOVE, FORCE_DELETE) with their form checked;
+#   - INTERACTIVE=true is refused: a prompt would read an answer that no pattern checked.
+# This is hygiene, not a boundary: the caller still chooses PATH, TMPDIR, the AWS credentials and the files of the account's HOME. The controls
+# that hold are elsewhere: the credentials and keys that the sandbox hides from a session, the owner-only variables and the key and passphrase file
+# of the signature, which the sandbox hides from a session, the release guards of .tools/cli, and the permission rules of .claude/settings.json.
+# `#!/bin/bash -p` (privileged mode): bash does not read $BASH_ENV or $ENV, does not import functions from the environment and ignores
+# SHELLOPTS and BASHOPTS. The router lives in a function called on the last line: bash reads a script while it runs, and a release checks
+# out other branches that rewrite this very file.
+#
+# PERMISSIONS: this file is a second way to the actions of the make targets, and the supported ways to start it are `make` and `./.tools/run`.
+# Run another way (`bash .tools/run`), it stops at once: it must run in privileged mode (`bash -p`), the only mode in which bash does not import
+# the functions of the caller's environment. The rules of .claude/settings.json ask on every direct call of the router, deny `delete` and
+# `sync-push` right after it, and deny the same actions through the make targets; they are a patch of their own and must be in the tree before this file.
+# The legacy ./sx-helm stays until its rules are replaced; it has its own router and does not go through this file.
+
+fail() { echo "run: $*" >&2; exit 2; }
+
+# Privileged mode (`bash -p`, set by the shebang and by the Makefile): bash did not import exported functions, which could replace `read` or
+# `exec` and defeat the rebuild below. A router started as `bash .tools/run` has already imported them: refuse it.
+[[ -o privileged ]] || fail "this router must run in privileged mode: use make, or ./.tools/run (bash -p)"
+
+# The verbs, one per make target. A verb that is not here stops the run before any parameter is read.
+VERBS=" help list version changed-charts info test lint lint-all test-all schema package package-all release release-charts release-oneshot \
+publish publish-devel publish-chart archive archive-legacy sync-pull sync-push stable-keep delete history-prune history-prune-all static \
+conventions schema-check preflight postflight verify render-compare "
+
+# --- 1. the environment ---------------------------------------------------------------------------------------------------------------------
+# The names of the caller's environment that survive. HOME, USER, LOGNAME, KUBECONFIG and the python variables are set below, never read.
+# The proxy variables are kept, the CA variables (SSL_CERT_FILE, CURL_CA_BUNDLE, REQUESTS_CA_BUNDLE, AWS_CA_BUNDLE) are NOT: a caller-chosen
+# trust root would let whoever sets the environment intercept the index and dependency downloads that pin resolution and the verification rely on.
+# A proxy with a private CA therefore fails closed; it is configured by a reviewed change of .tools/config, never by the caller's environment.
+# In CI, HOME is the home of the account that runs the job (passwd), so `git config --global` and ~/.ssh must be written there.
+KEEP=" PATH LANG LANGUAGE TERM TMPDIR TZ SSH_AUTH_SOCK GNUPGHOME GPG_TTY AWS_PROFILE AWS_REGION AWS_DEFAULT_REGION AWS_ACCESS_KEY_ID \
+AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_EC2_METADATA_DISABLED HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
+INTERACTIVE CHART VERSION DESC REF CHARTS DRY_RUN RELEASE_ALL RELEASE_ALLOW_PATHS RELEASE_UNSIGNED_TAG RELEASE_CONFIRM_S3_DELETE \
+INDEX_ALLOW_REMOVE FORCE_DELETE "
+SELF_VARS=" HOME USER LOGNAME KUBECONFIG PYTHONNOUSERSITE PYTHONSAFEPATH PYTHONDONTWRITEBYTECODE SX_RUN_REEXEC "
+BASH_VARS=" PWD OLDPWD SHLVL _ "
+
+account_home() {   # field 6 of the passwd entry of this uid; fails, and prints nothing, when there is none
+    local entry home
+    entry=$(/usr/bin/getent passwd "$(/usr/bin/id -u)") || return 1
+    home=$(printf '%s\n' "$entry" | /usr/bin/cut -d: -f6)
+    [[ "$home" == /* ]] || return 1
+    printf '%s' "$home"
+}
+
+# 0 when the environment holds exactly what it should: only names that are shell identifiers and are whitelisted (or LC_ followed by capitals and
+# underscores), and the values this file sets itself. A value that cannot be computed (no passwd entry) is NOT clean: it never compares equal.
+env_is_clean() {
+    local LC_ALL=C kv name home user
+    while IFS= read -r -d '' kv; do
+        name=${kv%%=*}
+        [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || return 1
+        case "$KEEP$SELF_VARS$BASH_VARS" in *" $name "*) continue;; esac
+        [[ "$name" =~ ^LC_[A-Z_]+$ ]] && continue
+        return 1
+    done < <(/usr/bin/env -0)
+    [[ "${KUBECONFIG-}" == /dev/null && "${PYTHONNOUSERSITE-}" == 1 && "${PYTHONSAFEPATH-}" == 1 && "${PYTHONDONTWRITEBYTECODE-}" == 1 ]] || return 1
+    home=$(account_home) || return 1
+    user=$(/usr/bin/id -un) || return 1
+    [[ -n "$home" && -n "$user" && "${HOME-}" == "$home" && "${USER-}" == "$user" && "${LOGNAME-}" == "$user" ]]
+}
+
+rebuild_env() {
+    local LC_ALL=C self=$1 name kv home user
+    shift
+    home=$(account_home) && [[ "$home" == /* ]] || fail "cannot read the home directory of this account from the passwd database"
+    user=$(/usr/bin/id -un) || fail "cannot read the user name of this account"
+    local -a pairs=()
+    for name in $KEEP; do
+        [[ -v "$name" ]] && pairs+=("$name=${!name}")
+    done
+    while IFS= read -r -d '' kv; do
+        [[ "${kv%%=*}" =~ ^LC_[A-Z_]+$ ]] && pairs+=("$kv")
+    done < <(/usr/bin/env -0)
+    exec /usr/bin/env -i "${pairs[@]}" HOME="$home" USER="$user" LOGNAME="$user" KUBECONFIG=/dev/null SX_RUN_REEXEC=1 \
+        PYTHONNOUSERSITE=1 PYTHONSAFEPATH=1 PYTHONDONTWRITEBYTECODE=1 /bin/bash -p "$self" "$@"
+}
+
+# --- 2. validation of the parameters --------------------------------------------------------------------------------------------------------
+# Allow-lists (ERE, anchored). A value that does not match stops the run before anything is read, written or sent.
+RE_CHART='^[a-z0-9][a-z0-9-]{0,62}$'
+RE_VERSION='^[0-9]+\.[0-9]+\.[0-9]+$'
+RE_DESC='^[A-Za-z0-9][A-Za-z0-9 .,:;()/+_#@=%*!?"'"'"'-]{0,299}$'     # no < > & ` $ \ | { } [ ] and no control character: README and docs
+RE_REF='^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$'
+RE_CHARTS='^[a-z0-9][a-z0-9 -]{0,2000}$'
+RE_CHARTS_ITEM='^[a-z0-9][a-z0-9-]{0,62}$'
+RE_PATHS='^[A-Za-z0-9._/+@ -]{1,2000}$'
+RE_REMOVE='^[a-z0-9][A-Za-z0-9._ -]{0,20000}$'
+
+check() {   # check NAME REGEX [required]: the variable NAME, when set and not empty, must match REGEX
+    local name=$1 re=$2 value="${!1-}"
+    local LC_ALL=C
+    if [[ -z "$value" ]]; then
+        [[ "${3:-}" == required ]] && fail "$name is required for the verb '$VERB'"
+        return 0
+    fi
+    # LC_ALL=C: [A-Za-z] and the like mean ASCII only. A newline or any control character never matches an anchored class.
+    [[ "$value" =~ $re ]] || fail "$name has a value that is not accepted (pattern $re)"
+    [[ "$value" != *$'\n'* && "$value" != *$'\r'* ]] || fail "$name holds a line break"
+}
+
+validate() {
+    local LC_ALL=C c v
+    check CHART "$RE_CHART" "${NEED_CHART:+required}"
+    check VERSION "$RE_VERSION" "${NEED_VERSION:+required}"
+    check DESC "$RE_DESC"
+    check REF "$RE_REF"
+    [[ "${REF:-}" != -* && "${REF:-}" != *..* ]] || fail "REF is not a plain git reference"
+    check CHARTS "$RE_CHARTS"
+    for c in ${CHARTS:-}; do [[ "$c" =~ $RE_CHARTS_ITEM ]] || fail "CHARTS holds an item that is not a chart name: $c"; done
+    check RELEASE_ALLOW_PATHS "$RE_PATHS"
+    check INDEX_ALLOW_REMOVE "$RE_REMOVE"
+    for v in RELEASE_UNSIGNED_TAG RELEASE_CONFIRM_S3_DELETE FORCE_DELETE DRY_RUN; do
+        [[ -z "${!v:-}" || "${!v}" == yes ]] || fail "$v takes yes only"
+    done
+    [[ -z "${RELEASE_ALL:-}" || "${RELEASE_ALL}" == true ]] || fail "RELEASE_ALL takes true only: the tool ignores any other value"
+    [[ -z "${INTERACTIVE:-}" || "${INTERACTIVE}" == false ]] || fail "INTERACTIVE takes false only: a prompt would read an answer that no pattern checked"
+    if [[ -n "${TMPDIR:-}" ]]; then
+        [[ "$TMPDIR" == /* && -d "$TMPDIR" ]] || fail "TMPDIR is not an existing absolute directory"
+        local real_tmp real_project
+        real_tmp=$(readlink -f -- "$TMPDIR") && real_project=$(readlink -f -- "$PROJECT_PATH") || fail "cannot resolve TMPDIR"
+        case "$real_tmp/" in "$real_project/"*) fail "TMPDIR is inside the repository: temporary files would land in a packaged chart";; esac
+        local tmp_mode
+        tmp_mode=$(/usr/bin/stat -c %a -- "$real_tmp") && [[ "$tmp_mode" =~ ^[0-7]{3,4}$ ]] || fail "cannot read the mode of TMPDIR"
+        # writable by the group or by others (octal 022) needs the sticky bit (octal 1000); an unreadable mode never passes
+        (( (8#$tmp_mode & 8#022) == 0 || (8#$tmp_mode & 8#1000) != 0 )) || fail "TMPDIR is writable by the group or others and has no sticky bit"
+    fi
+    if [[ -n "${CHART:-}" && -n "${NEED_CHART:-}" && ! -d "$PROJECT_CHARTPATH/$CHART" ]]; then
+        fail "no chart named $CHART in charts/"
+    fi
+    for c in ${CHARTS:-}; do [[ -d "$PROJECT_CHARTPATH/$c" ]] || fail "CHARTS names $c, which is not a chart of charts/"; done
+    return 0
+}
+
+# --- 3. the router --------------------------------------------------------------------------------------------------------------------------
+main() {
+    VERB="${1:-}"
+    [[ $# -eq 1 ]] || fail "exactly one verb is expected, with its parameters in the environment (try: make help)"
+    local known=no word
+    for word in $VERBS; do [[ "$word" == "$VERB" ]] && known=yes; done
+    [[ "$known" == yes ]] || fail "unknown verb '$VERB' (try: make help)"
+    SELF=$(readlink -f "$0") || fail "cannot resolve $0"
+
+    # the clean environment: rebuilt once, then asserted
+    if ! env_is_clean; then
+        # a second pass that still finds the environment unclean is a bug or a forged marker: stop, never loop
+        [[ -z "${SX_RUN_REEXEC:-}" ]] || fail "the environment is still not clean after it was rebuilt"
+        rebuild_env "$SELF" "$@"
+        fail "cannot rebuild the environment"
+    fi
+
+    PROJECT_PATH=$(dirname "$(dirname "$SELF")")
+    export PROJECT_CHARTPATH=$PROJECT_PATH/charts
+    PROJECT_LIBPATH=$PROJECT_PATH/.tools
+    cd "$PROJECT_PATH" || fail "cannot enter $PROJECT_PATH"
+
+    NEED_CHART=""; NEED_VERSION=""
+    case "$VERB" in
+        info|test|lint|schema|package|release|publish-chart|delete|history-prune) NEED_CHART=yes;;
+        verify) NEED_VERSION=yes;;
+        render-compare) [[ -n "${REF:-}" ]] || fail "REF is required for the verb '$VERB'";;
+    esac
+    validate
+    INTERACTIVE=false; export INTERACTIVE
+    # delete removes the chart from the tree (one commit) and, with FORCE_DELETE=yes, its packages from the bucket: the owner opens it for one run
+    [[ "$VERB" != delete || "${RELEASE_CONFIRM_S3_DELETE:-}" == yes ]] \
+        || fail "the verb delete needs RELEASE_CONFIRM_S3_DELETE=yes (release owner only): it removes the chart and, with FORCE_DELETE=yes, its packages from the bucket"
+
+    # A configuration that fails to load must stop the run: an empty SXHELM_SIGN would make the packages UNSIGNED with rc 0
+    # shellcheck source=/dev/null
+    source "$PROJECT_LIBPATH/cli" || fail "cannot load .tools/cli"
+    # shellcheck source=/dev/null
+    source "$PROJECT_LIBPATH/cli-s3" || fail "cannot load .tools/cli-s3"
+    [[ "${SX_CONFIG_COMPLETE:-}" == yes && -n "${SXHELM_SIGN:-}" && -n "${STABLE_MAINRELEASE:-}" && -n "${HELM_REPO_AWSBUCKET:-}" ]] \
+        || fail ".tools/config did not load completely (its last line is the sentinel): signing and the repository are not configured"
+    # A verb that signs needs signing enabled and the pinned key: a partial load would leave the key empty and the check would fall back to the
+    # key of the keyring or of the git config, and docs/pgp_keys.asc holds more than one key.
+    case "$VERB" in
+        release|release-charts|release-oneshot|publish-chart|package|package-all)
+            [[ "$SXHELM_SIGN" == enabled ]] || fail "signing is not enabled in .tools/config (SXHELM_SIGN is '$SXHELM_SIGN'): the verb $VERB signs"
+            [[ "${RELEASE_TAG_SIGNKEY:-}" =~ ^[0-9A-Fa-f]{40}$ ]] || fail "RELEASE_TAG_SIGNKEY is not a full fingerprint in .tools/config: the verb $VERB signs"
+            ;;
+    esac
+
+    local dry=""
+    [[ -n "${DRY_RUN:-}" ]] && dry="--dry-run"
+    # shellcheck disable=SC2086
+    case "$VERB" in
+        help)            echo "run: verbs:$VERBS";;
+        list)            routerList;;
+        version)         routerVersion;;
+        changed-charts)  routerListChanged;;
+        info)            routerChartInfo "$CHART";;
+        test)            routerChartTest "$CHART";;
+        lint)            helm lint "$PROJECT_CHARTPATH/$CHART";;
+        lint-all)        routerLintAll;;
+        test-all)        routerTestAll;;
+        schema)          routerChartSchemagen "$CHART";;
+        package)         routerChartPackage "$CHART";;
+        package-all)     routerPackageAll;;
+        release)         routerChartRelease "$CHART";;
+        release-charts)  routerReleaseChartsOnly;;
+        release-oneshot) routerRelease release auto;;
+        publish)         routerPublish;;
+        publish-devel)   routerPublishDevel;;
+        publish-chart)   routerChartPublish "$CHART";;
+        archive)         routerArchive;;
+        archive-legacy)  routerArchiveLegacy;;
+        sync-pull)       routerSyncFromS3;;
+        sync-push)       routerSyncToS3;;
+        stable-keep)     routerStableKeep;;
+        delete)          routerChartDelete "$CHART";;
+        history-prune)   routerChartHistoryPrune "$CHART" "$dry";;
+        history-prune-all) routerHistoryPruneAll "$dry";;
+        static)          bash "$PROJECT_PATH/.github/scripts/ci-check.sh" static;;
+        conventions)     bash "$PROJECT_PATH/.github/scripts/ci-check.sh" conventions ${CHARTS};;
+        schema-check)    bash "$PROJECT_PATH/.github/scripts/ci-check.sh" schema;;
+        preflight)       bash "$PROJECT_LIBPATH/release-preflight.sh";;
+        postflight)      bash "$PROJECT_LIBPATH/release-postflight.sh";;
+        verify)          bash "$PROJECT_LIBPATH/release-verify.sh" "$VERSION" ${CHARTS};;
+        render-compare)  bash "$PROJECT_LIBPATH/render-compare.sh" "$REF" ${CHARTS};;
+        *)               fail "unknown verb '$VERB' (try: make help)";;
+    esac
+}
+
+main "$@"; exit $?

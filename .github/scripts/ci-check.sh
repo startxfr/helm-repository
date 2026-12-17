@@ -44,7 +44,7 @@ log() { printf '%s\n' "$*"; }
 check_schemas() {
     local f bad=0
     for f in charts/*/values.schema.json; do
-        python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" 2>/dev/null || { log "FAIL schema is not valid JSON: $f"; bad=1; }
+        python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" 2>/dev/null || { log "FAIL schema is not valid JSON: $f"; bad=1; }
     done
     [[ $bad -eq 0 ]] && log "ok   every values.schema.json is valid JSON"
     return $bad
@@ -222,7 +222,7 @@ check_argocd() {
         done < <(yq e 'select(.kind == "Application" and ((.spec.source.chart // "") != "")) | .spec.source.targetRevision' "$f" 2>/dev/null)
     done
     # every values file named in a valueFiles list (examples and values-app files) must exist in the chart the Application reads
-    python3 - >"$tmp/valuefiles.log" <<'PY' || rc=1
+    python3 -I - >"$tmp/valuefiles.log" <<'PY' || rc=1
 import glob, os, sys
 import yaml
 bad = 0
@@ -246,7 +246,7 @@ PY
     [[ -s "$tmp/valuefiles.log" ]] && cat "$tmp/valuefiles.log"
     # every ArgoCD example must be a well formed Application, AppProject or Kustomization: the keys the Argo CD CRDs require and nothing
     # misplaced (a lost line break once glued a finalizer to the spec: the Application had no spec and the examples still parsed)
-    python3 - >"$tmp/structure.log" <<'PY' || rc=1
+    python3 -I - >"$tmp/structure.log" <<'PY' || rc=1
 import glob, os, re, sys
 import yaml
 bad = 0

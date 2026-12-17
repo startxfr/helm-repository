@@ -18,7 +18,7 @@ HELM_REPO_LOCALSYNC="${PROJECT_PATH}/.reposync"
 HELM_REPO_LOCALIDX="${PROJECT_PATH}/docs/repos"
 
 # Interaction mode: set INTERACTIVE=false (or pass via Makefile) to skip all read prompts.
-# When false, VERSION / DESC / FORCE_DELETE env vars are used instead.
+# When false, VERSION / DESC env vars are used instead (FORCE_DELETE only widens a delete to the bucket).
 INTERACTIVE="${INTERACTIVE:-true}"
 
 
@@ -505,7 +505,7 @@ function routerPublishDevel {
 }
 
 # A retired chart (RETIRED_CHARTS in .tools/config, space separated names, exact match) stays in the repository, its published packages stay
-# installable, but no release selects it: not release-charts, not release-all, not changed-charts, not an explicit `release CHART=`.
+# installable, but no release selects it: not release-charts, not release-oneshot, not changed-charts, not an explicit `release CHART=`.
 function chartIsRetired {
     local name="${1#./}" retired
     local -a list=()
@@ -921,9 +921,11 @@ function routerTestAll {
 # Package all charts
 function routerPackageAll {
     echo -e "\e[34mPackage\e[0m all charts in $PROJECT_CHARTPATH"
+    local chart failed=0
     for chart in $(chartList); do
-        routerChartPackage "$chart"
+        routerChartPackage "$chart" || failed=$((failed + 1))
     done
+    [[ $failed -eq 0 ]] || { echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m $failed chart(s) failed" >&2; return 1; }
 }
 
 
@@ -1217,7 +1219,7 @@ function routerChartPublish {
     local chart_name=$1
     local chart_dir="$PROJECT_CHARTPATH/$chart_name"
     if [[ -r $chart_dir ]]; then
-        routerChartRelease "$chart_name"
+        routerChartRelease "$chart_name" || { echo -e "\e[36mPublish\e[0m \e[31mERROR\e[0m the release of \e[1m$chart_name\e[0m failed: nothing published" >&2; return 1; }
         echo -e "\e[36mPublish\e[0m \e[1m$chart_name\e[0m"
         routerPublish
     else
@@ -1228,7 +1230,7 @@ function routerChartPublish {
 }
 
 # Delete a chart from disk, git, and optionally S3
-# Env: FORCE_DELETE=yes to skip confirmation prompts, INTERACTIVE
+# Env: FORCE_DELETE=yes to delete the packages of the chart from the bucket too (RELEASE_CONFIRM_S3_DELETE=yes is then required first), INTERACTIVE
 function routerChartDelete {
     local chart_name=$1
     local chart_dir=$PROJECT_CHARTPATH/$chart_name
@@ -1240,6 +1242,11 @@ function routerChartDelete {
         if [[ "--with-repository" == "${2:-}" || "-r" == "${2:-}" || "$remove_repository" == "yes" ]]; then
             echo -e "\e[31mDelete\e[0m including repository packages"
             remove_repository=yes
+            # the gate of the bucket is read BEFORE the tree changes: a refused S3 delete must not leave the chart deleted and committed
+            if [[ "${RELEASE_CONFIRM_S3_DELETE:-}" != "yes" ]]; then
+                echo -e "\e[31mDelete\e[0m refused: set RELEASE_CONFIRM_S3_DELETE=yes to delete the packages of the chart (release owner only): nothing was changed" >&2
+                return 1
+            fi
         elif [[ "$INTERACTIVE" == "true" ]]; then
             echo -en "\e[31mDelete\e[0m also delete from repository? [y/N] : "
             read -r delRep
@@ -1319,7 +1326,7 @@ Environment variables:
   INTERACTIVE=false    Skip all interactive prompts (default: true)
   VERSION=x.y.z        Force version in release commands
   DESC="..."           Force description in release commands
-  FORCE_DELETE=yes     Skip delete confirmation
+  FORCE_DELETE=yes     Delete the packages of the chart from the bucket too (with RELEASE_CONFIRM_S3_DELETE=yes)
 
 Examples:
   ./sx-helm list

@@ -13,7 +13,7 @@ aws() { if [[ -n "$HELM_REPO_AWSPROFILE" ]]; then command aws --profile "$HELM_R
 
 [[ "$(git branch --show-current)" == "devel" ]] && ok "on branch devel" || bad "not on devel"
 [[ -z "$(git status --short)" ]] && ok "working tree clean" || bad "uncommitted changes: $(git status --short | wc -l) file(s)"
-if ps -eo args | grep -E "(^|/)sx-helm |make (release|publish)" | grep -v -E "grep|preflight" >/dev/null; then bad "a release or publish process is running"; else ok "no release process running"; fi
+if ps -eo args | grep -E "(^|/)sx-helm |make (release|publish)|\.tools/run (release|publish|archive|package)" | grep -v -E "grep|preflight" >/dev/null; then bad "a release or publish process is running"; else ok "no release process running"; fi
 git fetch -q origin 2>/dev/null
 echo "info  commits ahead of origin/devel: $(git rev-list --count origin/devel..devel), behind: $(git rev-list --count devel..origin/devel)"
 [[ "$(git rev-list --count devel..origin/devel)" == "0" ]] && ok "devel contains origin/devel" || bad "origin/devel has commits missing locally"
@@ -27,7 +27,7 @@ echo "info  charts that would be released: $(./sx-helm changed-charts 2>/dev/nul
 if python3 -I .tools/bump-pins.py --check-offline >/dev/null 2>&1; then
   python3 -I .tools/bump-pins.py --check >/tmp/preflight-pins.log 2>&1 && ok "internal pins are lower than their chart version and published ($(tail -1 /tmp/preflight-pins.log))" || bad "internal pins (see /tmp/preflight-pins.log)"
 else
-  next=${VERSION:-$(python3 -c 'v=open(".tools/repo-release").read().strip().split("."); v[-1]=str(int(v[-1])+1); print(".".join(v))')}
+  next=${VERSION:-$(python3 -I -c 'v=open(".tools/repo-release").read().strip().split("."); v[-1]=str(int(v[-1])+1); print(".".join(v))')}
   python3 -I .tools/bump-pins.py --below "$next" >/tmp/preflight-pins.log 2>&1 && ok "internal pins resolve below $next ($(tail -1 /tmp/preflight-pins.log))" || bad "internal pins cannot be resolved below $next (see /tmp/preflight-pins.log)"
 fi
 .github/scripts/ci-check.sh static >/tmp/preflight-static.log 2>&1 && ok "ci-check static" || bad "ci-check static (see /tmp/preflight-static.log)"
