@@ -29,7 +29,7 @@ ifneq ($(origin MAKEFILE_LIST),file)
 $(error MAKEFILE_LIST was not set by make: refused)
 endif
 override THIS := $(abspath $(lastword $(MAKEFILE_LIST)))
-override PARAMETERS := CHART VERSION DESC REF CHARTS DRY_RUN INTERACTIVE RELEASE_ALL RELEASE_ALLOW_PATHS RELEASE_UNSIGNED_TAG \
+override PARAMETERS := CHART VERSION DESC REF CHARTS LINE DRY_RUN INTERACTIVE RELEASE_ALL RELEASE_ALLOW_PATHS RELEASE_UNSIGNED_TAG \
                        RELEASE_CONFIRM_S3_DELETE INDEX_ALLOW_REMOVE FORCE_DELETE
 ifneq ($(strip $(MAKEFILES)),)
 $(error MAKEFILES is set: refused)
@@ -70,7 +70,7 @@ override need = $(if $($(1)),,$(error $(1)= is required for 'make $(firstword $(
         archive archive-legacy \
         sync-pull sync-push stable-keep \
         history-prune history-prune-all \
-        preflight postflight verify verify-tag \
+        preflight postflight verify verify-tag line-check \
         delete
 
 
@@ -120,6 +120,7 @@ help:
 	@echo "    make postflight                     Read-only checks of the consumer pins after a publish"
 	@echo "    make verify VERSION=x.y.z [CHARTS='a b']   Read-only verification of a published release"
 	@echo "    make verify-tag VERSION=x.y.z       Read-only check that the local tag is signed by the pinned key and names its commit"
+	@echo "    make line-check LINE=21             Read-only check of devel-21, master-21, stable-21: tooling and protection on GitHub and GitLab"
 	@echo ""
 	@echo "  Repository"
 	@echo "    make archive                        Push active archive repos  (HELM_REPO_ARCHIVE_RELEASES in .tools/config)"
@@ -254,6 +255,10 @@ verify:
 verify-tag:
 	@$(call need,VERSION)
 	@$(RUN) verify-tag
+
+line-check:
+	@$(call need,LINE)
+	@$(RUN) line-check
 
 
 # ------------------------------------------------------------------------------

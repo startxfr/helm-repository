@@ -36,7 +36,7 @@ check(os.path.isfile(shared), 'the shared rules file exists')
 check(not os.path.exists(os.path.join(root, '.claude/skills/_shared/SKILL.md')), 'the shared rules file is not itself a skill')
 
 FILE_WRITERS = {'check-versions', 'chart-tools'}   # rewrite files of the working tree only: not started by the model, read the shared rules
-WRITERS = {'release-chart', 'release-all', 'publish', 'release-master', 'release-stable', 'update-chart-deps', 'new-major-release', 'package'}
+WRITERS = {'release-chart', 'release-all', 'publish', 'release-master', 'release-stable', 'update-chart-deps', 'new-major-line', 'package'}
 names = set()
 for f in skills:
     d = os.path.basename(os.path.dirname(f))
@@ -78,6 +78,20 @@ check(not (referenced & {'release-devel', 'new-major-line'} - {'new-major-line'}
 check(all(n in names or n not in ('release-chart', 'release-all', 'publish', 'release-master', 'release-stable', 'chart-check', 'release-status') for n in referenced),
       'the skills a skill hands over to exist')
 
+nm = open(os.path.join(root, '.claude/skills/new-major-line/SKILL.md'), encoding='utf-8').read()
+check(not os.path.exists(os.path.join(root, '.claude/skills/new-major-release')), 'new-major-line replaces new-major-release')
+check(nm.index('**Protection first.**') < nm.index('**Cut the branches') < nm.index('**Check, then push.**'), 'new-major-line checks the protection before it cuts the branches, and checks again before it pushes')
+check(nm.count('make line-check LINE=<OLD>') >= 4 and 'never read as protected' in nm and 'NOT VERIFIED' in nm, 'new-major-line stops on NOT PROTECTED and NOT VERIFIED')
+check('git switch -c devel-<OLD> <sha of the tip of devel>' in nm and 'A branch never starts from `HEAD`' in nm, 'new-major-line cuts from an explicit commit, never HEAD')
+check('git diff --name-only            # must print .tools/config and nothing else' in nm and 'carries `.tools/config` only' in nm, 'new-major-line commits .tools/config only on a maintenance branch')
+check('The push has no option' in nm and re.search(r'^\s*git push (origin|gitlab) (devel|master|stable)-<OLD>$', nm, re.M), 'new-major-line pushes a branch with a plain git push')
+check('No target of the Makefile and no router verb creates, pushes or deletes a branch' in nm and 'never edits `.claude/settings.json`' in nm, 'new-major-line makes no branch with a tool and never edits the settings')
+check(re.search(r'^\s*git add \.tools/config$', nm, re.M) and not re.search(r'git add (-A|--all|\.)(\s|$)', nm), 'new-major-line adds .tools/config by name, never everything')
+check(all(re.match(r'^(origin|gitlab) [a-z]+(-<OLD>)?$', m) for m in re.findall(r'^\s*git push (.*)$', nm, re.M)), 'every push of new-major-line is a plain push of one branch to one remote')
+check(re.search(r'`make archive` and `make archive-legacy` write to S3[^\n]*\n[^\n]*ask before each', nm), 'new-major-line asks before make archive and make archive-legacy')
+check('git fetch --multiple origin gitlab' in nm and 'owner\'s commands' in nm and 'a file that a session may not write' in nm and 'owner\'s `PATH` decides which program is trusted' in nm, 'new-major-line fetches both remotes, prints the owner commands for the file a session may not write, and says that PATH decides the program')
+check('**No** `docs/repos/<NEW>/index.yaml`' in nm and 'refuses the 404' in nm and 'git add .tools/config`' in nm and 'docs/repos/<NEW>/index.yaml`)' not in nm, 'new-major-line creates no empty index: the first publish of the line does, and a local empty index would make it fail')
+check('never `.0.0`' in nm and 'z-stream' in nm, 'new-major-line starts the minor at the OpenShift z-stream, not at 0')
 ct = open(os.path.join(root, '.claude/skills/chart-tools/SKILL.md'), encoding='utf-8').read()
 check('make history-prune-all DRY_RUN=yes' in ct and ct.index('make history-prune-all DRY_RUN=yes') < ct.index('`make history-prune-all`'), 'chart-tools runs the dry run of history-prune-all before the real run')
 check('README files would change' in ct and 'wait for the owner' in ct.lower() and 'not a confirmation of the real run' in ct, 'chart-tools prints the count of README files and waits for the owner before the real run')

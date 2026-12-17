@@ -32,7 +32,7 @@ fail() { echo "run: $*" >&2; exit 2; }
 # The verbs, one per make target. A verb that is not here stops the run before any parameter is read.
 VERBS=" help list version changed-charts info test lint lint-all test-all schema package package-all release release-charts release-oneshot \
 publish publish-devel publish-chart archive archive-legacy sync-pull sync-push stable-keep delete history-prune history-prune-all static \
-conventions schema-check preflight postflight verify verify-tag render-compare "
+conventions schema-check preflight postflight verify verify-tag render-compare line-check "
 
 # --- 1. the environment ---------------------------------------------------------------------------------------------------------------------
 # The names of the caller's environment that survive. HOME, USER, LOGNAME, KUBECONFIG and the python variables are set below, never read.
@@ -42,7 +42,7 @@ conventions schema-check preflight postflight verify verify-tag render-compare "
 # In CI, HOME is the home of the account that runs the job (passwd), so `git config --global` and ~/.ssh must be written there.
 KEEP=" PATH LANG LANGUAGE TERM TMPDIR TZ SSH_AUTH_SOCK GNUPGHOME GPG_TTY AWS_PROFILE AWS_REGION AWS_DEFAULT_REGION AWS_ACCESS_KEY_ID \
 AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_EC2_METADATA_DISABLED HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
-INTERACTIVE CHART VERSION DESC REF CHARTS DRY_RUN RELEASE_ALL RELEASE_ALLOW_PATHS RELEASE_UNSIGNED_TAG RELEASE_CONFIRM_S3_DELETE \
+INTERACTIVE CHART VERSION DESC REF CHARTS LINE DRY_RUN RELEASE_ALL RELEASE_ALLOW_PATHS RELEASE_UNSIGNED_TAG RELEASE_CONFIRM_S3_DELETE \
 INDEX_ALLOW_REMOVE FORCE_DELETE "
 SELF_VARS=" HOME USER LOGNAME KUBECONFIG PYTHONNOUSERSITE PYTHONSAFEPATH PYTHONDONTWRITEBYTECODE SX_RUN_REEXEC "
 BASH_VARS=" PWD OLDPWD SHLVL _ "
@@ -94,6 +94,7 @@ RE_CHART='^[a-z0-9][a-z0-9-]{0,62}$'
 RE_VERSION='^[0-9]+\.[0-9]+\.[0-9]+$'
 RE_DESC='^[A-Za-z0-9][A-Za-z0-9 .,:;()/+_#@=%*!?"'"'"'-]{0,299}$'     # no < > & ` $ \ | { } [ ] and no control character: README and docs
 RE_REF='^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$'
+RE_LINE='^[1-9][0-9]{1,3}$'                         # a MAJOR of ADR-0014: 21, 22, 500; never one digit, never a leading zero
 RE_CHARTS='^[a-z0-9][a-z0-9 -]{0,2000}$'
 RE_CHARTS_ITEM='^[a-z0-9][a-z0-9-]{0,62}$'
 RE_PATHS='^[A-Za-z0-9._/+@ -]{1,2000}$'
@@ -115,6 +116,7 @@ validate() {
     local LC_ALL=C c v
     check CHART "$RE_CHART" "${NEED_CHART:+required}"
     check VERSION "$RE_VERSION" "${NEED_VERSION:+required}"
+    check LINE "$RE_LINE" "${NEED_LINE:+required}"
     check DESC "$RE_DESC"
     check REF "$RE_REF"
     [[ "${REF:-}" != -* && "${REF:-}" != *..* ]] || fail "REF is not a plain git reference"
@@ -166,10 +168,11 @@ main() {
     PROJECT_LIBPATH=$PROJECT_PATH/.tools
     cd "$PROJECT_PATH" || fail "cannot enter $PROJECT_PATH"
 
-    NEED_CHART=""; NEED_VERSION=""
+    NEED_CHART=""; NEED_VERSION=""; NEED_LINE=""
     case "$VERB" in
         info|test|lint|schema|package|release|publish-chart|delete|history-prune) NEED_CHART=yes;;
         verify|verify-tag) NEED_VERSION=yes;;
+        line-check) NEED_LINE=yes;;
         render-compare) [[ -n "${REF:-}" ]] || fail "REF is required for the verb '$VERB'";;
     esac
     validate
@@ -232,6 +235,7 @@ main() {
         verify)          bash "$PROJECT_LIBPATH/release-verify.sh" "$VERSION" ${CHARTS};;
         verify-tag)      routerVerifyTag "$VERSION";;
         render-compare)  bash "$PROJECT_LIBPATH/render-compare.sh" "$REF" ${CHARTS};;
+        line-check)      python3 -I "$PROJECT_LIBPATH/line-check.py" "$LINE";;
         *)               fail "unknown verb '$VERB' (try: make help)";;
     esac
 }

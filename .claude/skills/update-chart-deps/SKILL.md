@@ -40,4 +40,4 @@ its dependency is published. The release resolves the pins; never edit a `versio
 - A full run takes a long time (dependency downloads): run it in the background with its output in a log file, never pipe it through `head`.
 - A dependency that was never published (a new chart) has no version to pin: publish it alone first, then release its dependents.
 - At the first release of a new OpenShift minor no version of the same `MAJOR.MINOR` is published yet: release the charts that have no internal
-  dependency first (see `/new-major-release`).
+  dependency first (see `/new-major-line`).
