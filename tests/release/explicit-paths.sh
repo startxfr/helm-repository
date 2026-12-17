@@ -122,11 +122,11 @@ check "[[ $rc -ne 0 ]] && grep -q 'git push to origin failed' '$W/out10c' && gre
 mkrepo; reset_logs; G branch 21.3.1; G checkout -q 21.3.1; echo "legacy line" > "$W/repo/README.md"; G commit -q -am "legacy"; G checkout -q devel
 RELEASE_UNSIGNED_TAG=yes RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto > "$W/out10d" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'cannot merge stable into the branch 21.3.1' '$W/out10d' && [[ -z \"\$(G tag -l 21.3.2)\" ]] && [[ \$(calls '$W/push.log') -eq 0 ]] && ! G rev-parse -q --verify MERGE_HEAD >/dev/null && [[ \"\$(G branch --show-current)\" == devel ]]" "a legacy release branch that does not merge stops the release: no tag, no push, merge aborted, back on devel"
-mkrepo; reset_logs; echo "generated: new" > "$W/repo/docs/repos/stable/index.yaml"; mkdir -p "$FAKE_SERVED/stable"; printf 'apiVersion: v1\nentries: {}\n' > "$FAKE_SERVED/stable/index.yaml"
-FAKE_GIT_PUSH_FAIL=yes run doHelmrepositoryRefresh stable stable "https://example.invalid" Publish 36 no > "$W/out10e" 2>&1; rc=$?
+mkrepo; reset_logs; mkdir -p "$W/repo/docs/repos/21"; echo "generated: new" > "$W/repo/docs/repos/21/index.yaml"; mkdir -p "$FAKE_SERVED/21"; printf 'apiVersion: v1\nentries: {}\n' > "$FAKE_SERVED/21/index.yaml"
+FAKE_GIT_PUSH_FAIL=yes run doHelmrepositoryRefresh release-21 21 "https://example.invalid" Publish 36 no > "$W/out10e" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'git push to origin failed' '$W/out10e'" "a refused push makes a devel publish fail"
-mkrepo; reset_logs; mkdir -p "$FAKE_SERVED/stable"; printf 'apiVersion: v1\nentries: {}\n' > "$FAKE_SERVED/stable/index.yaml"
-run doHelmrepositoryRefresh stable stable "https://example.invalid" Publish 36 yes > "$W/out10f" 2>&1; rc=$?
+mkrepo; reset_logs; mkdir -p "$W/repo/docs/repos/21"; mkdir -p "$FAKE_SERVED/21"; printf 'apiVersion: v1\nentries: {}\n' > "$FAKE_SERVED/21/index.yaml"
+run doHelmrepositoryRefresh release-21 21 "https://example.invalid" Publish 36 yes > "$W/out10f" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && [[ \$(calls '$W/push.log') -eq 2 ]] && [[ \"\$(G branch --show-current)\" == devel ]]" "a publish with accepted pushes still succeeds (rc=$rc, back on devel)"
 
 # 11. at the end, the fakes were the only things called

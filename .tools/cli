@@ -781,10 +781,18 @@ function doHelmrepositoryGenerate {
         rm -f "$served"
         return 1
     fi
-    echo -e "\e[36mGenerate\e[0m helm index for ${helmrepourl}/${subrepo} from ${path}"
-    helm repo index --url "${helmrepourl}/${subrepo}" "${path}"
+    local keep_args=()
+    if [[ "$subrepo" == "$HELM_REPO_SUBDEFAULT" ]]; then
+        # The stable index serves the reviewed keep-list only (STABLE_KEEP_* in .tools/config): the packages of the mirror that are not in it
+        # (brought back by a sync-pull, for instance) are not indexed, and the guard accepts the removal of exactly the versions it leaves out
+        stableKeepIndex "$path" "${helmrepourl}/${subrepo}" || { [[ -n "$served" ]] && rm -f "$served"; return 1; }
+        keep_args=(--keep-list "$PROJECT_LIBPATH/stable-keep.txt")
+    else
+        echo -e "\e[36mGenerate\e[0m helm index for ${helmrepourl}/${subrepo} from ${path}"
+        helm repo index --url "${helmrepourl}/${subrepo}" "${path}"
+    fi
     if [[ -n "$served" ]]; then
-        python3 -I "$PROJECT_LIBPATH/index-guard.py" "$served" "${path}/index.yaml" ${INDEX_ALLOW_REMOVE:+--allow-remove "$INDEX_ALLOW_REMOVE"} || {
+        python3 -I "$PROJECT_LIBPATH/index-guard.py" "$served" "${path}/index.yaml" "${keep_args[@]}" ${INDEX_ALLOW_REMOVE:+--allow-remove "$INDEX_ALLOW_REMOVE"} || {
             echo -e "\e[31mGenerate\e[0m the new index of ${subrepo} would lose or change a served version: nothing published (this mirror may be incomplete: run sx-helm syncfroms3)" >&2
             rm -f "$served"
             return 1
@@ -794,6 +802,48 @@ function doHelmrepositoryGenerate {
     echo -e "\e[36mCopy\e[0m ${path}/index.yaml → ${HELM_REPO_LOCALIDX}/${subrepo}"
     cp "${path}/index.yaml" "${HELM_REPO_LOCALIDX}/${subrepo}/index.yaml"
     awsS3SyncUpload "${path}" "${subrepo}"
+}
+
+# Check the keep-list of the stable index: committed, unchanged in the working copy, and equal to what the rule gives on the local mirror
+function stableKeepCheck {
+    local list="$PROJECT_LIBPATH/stable-keep.txt"
+    if ! git -C "$PROJECT_PATH" ls-files --error-unmatch -- "$list" &>/dev/null || ! git -C "$PROJECT_PATH" diff --quiet HEAD -- "$list"; then
+        echo -e "\e[31mGenerate\e[0m .tools/stable-keep.txt is missing, not committed or changed in the working copy: review and commit it first (make stable-keep)" >&2
+        return 1
+    fi
+    python3 -I "$PROJECT_LIBPATH/stable-keep.py" "$HELM_REPO_LOCALSYNC" --major "$STABLE_MAINRELEASE" --recent "$STABLE_KEEP_RECENT" \
+        --majors "$STABLE_KEEP_MAJORS" --pins "$PROJECT_PATH" --check "$list"
+}
+
+# Write .tools/stable-keep.txt from the rule (make stable-keep): the diff is reviewed and committed by the owner before the next publish
+function routerStableKeep {
+    python3 -I "$PROJECT_LIBPATH/stable-keep.py" "$HELM_REPO_LOCALSYNC" --major "$STABLE_MAINRELEASE" --recent "$STABLE_KEEP_RECENT" \
+        --majors "$STABLE_KEEP_MAJORS" --pins "$PROJECT_PATH" --write "$PROJECT_LIBPATH/stable-keep.txt" || return 1
+    git -C "$PROJECT_PATH" diff --stat -- "$PROJECT_LIBPATH/stable-keep.txt"
+    echo -e "\e[36mKeep\e[0m review the versions that leave (-) and enter (+) the stable index: git diff .tools/stable-keep.txt, then commit it"
+}
+
+# Build $1/index.yaml (url $2) from the packages of the keep-list only: they are linked into a directory next to the mirror (never inside
+# $1, which is uploaded), indexed there, and the index is moved into $1. A version of the list without its package stops the publish.
+function stableKeepIndex {
+    local path=$1 url=$2 staging name status=0
+    stableKeepCheck || return 1
+    staging=$(mktemp -d "$HELM_REPO_LOCALSYNC/.stable-index.XXXXXX") || return 1
+    while read -r name; do
+        [[ -z "$name" || "$name" == \#* ]] && continue
+        if [[ ! -f "$path/$name.tgz" ]]; then
+            echo -e "\e[31mGenerate\e[0m $name is in the keep-list but $path/$name.tgz is missing: run sync-pull first, nothing published" >&2
+            status=1
+            break
+        fi
+        ln "$path/$name.tgz" "$staging/$name.tgz" 2>/dev/null || cp -p "$path/$name.tgz" "$staging/$name.tgz" || { status=1; break; }
+    done < "$PROJECT_LIBPATH/stable-keep.txt"
+    if [[ $status -eq 0 ]]; then
+        echo -e "\e[36mGenerate\e[0m helm index for $url from the keep-list ($(grep -cv '^#' "$PROJECT_LIBPATH/stable-keep.txt") versions)"
+        helm repo index --url "$url" "$staging" && mv "$staging/index.yaml" "$path/index.yaml" || status=1
+    fi
+    rm -rf -- "$staging"
+    return $status
 }
 
 function doHelmrepositoryRefresh {
@@ -1249,6 +1299,7 @@ Global actions:
   test-all             Template + lint all charts
   package-all          Package all charts
   history-prune-all    Prune the History table of all chart README files  [--dry-run]
+  stable-keep          Regenerate .tools/stable-keep.txt, the versions the stable index serves (review and commit the diff)
   syncfroms3           Download full S3 repo to local .reposync/
   synctos3             Upload local .reposync/ to S3 (creates the missing keys only, never replaces or deletes)
   version              Print tool, oc and helm versions

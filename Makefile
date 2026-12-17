@@ -30,7 +30,7 @@ SX          := ./sx-helm
         release release-all release-charts \
         publish publish-devel publish-chart \
         archive archive-legacy \
-        sync-pull sync-push \
+        sync-pull sync-push stable-keep \
         delete \
         _require-chart
 
@@ -76,6 +76,7 @@ help:
 	@echo "    make archive-legacy                 Push legacy archive repos  (HELM_REPO_LEGACY_RELEASES in .tools/config)"
 	@echo "    make sync-pull                      S3 → local .reposync (download)"
 	@echo "    make sync-push                      local .reposync → S3 (creates the missing keys only, no replace, no delete)"
+	@echo "    make stable-keep                    Regenerate .tools/stable-keep.txt (versions of the stable index), review, commit"
 	@echo ""
 	@echo "  Danger"
 	@echo "    make delete      CHART=<name>       Delete chart from disk, git, and S3"
@@ -179,6 +180,9 @@ sync-pull:
 
 sync-push:
 	$(SX) synctos3
+
+stable-keep:
+	$(SX) stable-keep
 
 
 # ------------------------------------------------------------------------------
