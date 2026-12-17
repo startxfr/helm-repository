@@ -18,7 +18,7 @@ metadata:
   namespace: {{ $namespace | quote }}
   labels:
     {{- include "cluster-argocd.labels" $ | nindent 4 }}
-    app.kubernetes.io/name: "{{- $name -}}-argocd_project"
+    app.kubernetes.io/name: {{ printf "%s-argocd_project" $name | quote }}
   annotations:
     {{- include "cluster-argocd.annotations" $ | nindent 4 }}
     argocd.argoproj.io/sync-wave: {{ $wave | quote }}
