@@ -32,7 +32,7 @@ fail() { echo "run: $*" >&2; exit 2; }
 # The verbs, one per make target. A verb that is not here stops the run before any parameter is read.
 VERBS=" help list version changed-charts info test lint lint-all test-all schema package package-all release release-charts release-oneshot \
 publish publish-devel publish-chart archive archive-legacy sync-pull sync-push stable-keep delete history-prune history-prune-all static \
-conventions schema-check preflight postflight verify render-compare "
+conventions schema-check preflight postflight verify verify-tag render-compare "
 
 # --- 1. the environment ---------------------------------------------------------------------------------------------------------------------
 # The names of the caller's environment that survive. HOME, USER, LOGNAME, KUBECONFIG and the python variables are set below, never read.
@@ -169,7 +169,7 @@ main() {
     NEED_CHART=""; NEED_VERSION=""
     case "$VERB" in
         info|test|lint|schema|package|release|publish-chart|delete|history-prune) NEED_CHART=yes;;
-        verify) NEED_VERSION=yes;;
+        verify|verify-tag) NEED_VERSION=yes;;
         render-compare) [[ -n "${REF:-}" ]] || fail "REF is required for the verb '$VERB'";;
     esac
     validate
@@ -230,6 +230,7 @@ main() {
         preflight)       bash "$PROJECT_LIBPATH/release-preflight.sh";;
         postflight)      bash "$PROJECT_LIBPATH/release-postflight.sh";;
         verify)          bash "$PROJECT_LIBPATH/release-verify.sh" "$VERSION" ${CHARTS};;
+        verify-tag)      routerVerifyTag "$VERSION";;
         render-compare)  bash "$PROJECT_LIBPATH/render-compare.sh" "$REF" ${CHARTS};;
         *)               fail "unknown verb '$VERB' (try: make help)";;
     esac

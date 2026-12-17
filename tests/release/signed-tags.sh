@@ -20,9 +20,12 @@ fpr_of() { gpg --batch --with-colons --fingerprint --list-secret-keys "$1" 2>/de
 gen "Release Owner <owner@example.com>"; gen "Other Maintainer <other@example.com>"
 OWNER=$(fpr_of owner@example.com); OTHER=$(fpr_of other@example.com)
 check "[[ \"$OWNER\" =~ ^[0-9A-F]{40}\$ && \"$OTHER\" =~ ^[0-9A-F]{40}\$ && \"$OWNER\" != \"$OTHER\" ]]" "two distinct throw-away keys were generated in the temporary keyring"
+# the tag is verified by gpgv against the docs/pgp_keys.asc of the repository (releaseTagVerify): it holds the two throw-away public keys
+gpg --batch --armor --export "$OWNER" "$OTHER" > "$W/keys.asc"; export FIXTURE_PGP_KEYS="$W/keys.asc"
 
 release() { RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto; }
 pin() { sed -i "s/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY=\"$1\"/" "$W/repo/.tools/config"; G commit -q -am "pin the tag key"; }
+rc_of_tag() { run "$@" > "$W/outv" 2>&1; echo $?; }
 validsig() { G verify-tag --raw "$1" 2>&1 | awk '/VALIDSIG/ {print $NF}' | tail -1; }
 
 # 1. key named by git user.signingkey (no pin): the tag is signed by the owner, verifies, and the fingerprint is printed first
@@ -38,6 +41,12 @@ check "[[ \$(calls '$W/push.log') -ge 2 ]] && ! grep -v 'push \(origin\|gitlab\)
 mkrepo; reset_logs; pin "$OWNER"
 release > "$W/out2" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && [[ \"\$(validsig 21.3.2)\" == \"$OWNER\" ]]" "a fingerprint pinned in .tools/config signs the tag (rc=$rc)"
+
+# 2b. the read-only verb checks the same tag; a tag whose text was changed after the signature (same signature block) is refused
+rc=$(rc_of_tag routerVerifyTag 21.3.2); check "[[ $rc -eq 0 ]] && grep -q 'good signature of $OWNER' '$W/outv'" "verify-tag accepts the tag that the release made (rc=$rc)"
+raw=$(G cat-file tag 21.3.2); tampered=${raw/$'\n\n'/$'\n\nTAMPERED '}
+G update-ref refs/tags/21.3.2 "$(printf '%s\n' "$tampered" | G hash-object -t tag -w --stdin)"
+rc=$(rc_of_tag routerVerifyTag 21.3.2); check "[[ $rc -ne 0 ]] && grep -q 'no single good signature' '$W/outv'" "a tag whose text was changed after it was signed is refused (rc=$rc)"
 
 # 3. a tag signed by ANOTHER key of the same keyring is refused: a wrapper makes gpg sign with the other key whatever git asks
 mkrepo; reset_logs; pin "$OWNER"

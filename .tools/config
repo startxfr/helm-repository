@@ -80,7 +80,7 @@ RETIRED_CHARTS="example-chaos"
 # Release tags AND packages are signed with ONE key, pinned here by its full fingerprint (ADR-0008, ADR-0010, WP-0003): the key
 # "Startx DevTeam <dev@startx.fr>" whose public part is docs/pgp_keys.asc, so that consumers verify tags and packages with it.
 # - The repository release creates the tag with git tag -u and checks the signature against this fingerprint, and stops BEFORE bumping
-#   anything when gpg or the secret key is missing. git tag -v alone accepts any key of the keyring: only this fingerprint is accepted.
+#   anything when gpg or the secret key is missing. The tag is verified by gpgv against docs/pgp_keys.asc (releaseTagVerify), never by git tag -v: only this fingerprint is accepted.
 # - helm package --sign --key cannot take a fingerprint (only a user id or an e-mail, see SXHELM_SIGN_KEY below): after each package the
 #   signer of its .prov is verified with gpg and the package is dropped, and the release stops, if its primary key is not this one.
 # Empty = the key named by git user.signingkey, resolved to its fingerprint (printed at the start of the release).

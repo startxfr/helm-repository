@@ -1,0 +1,223 @@
+#!/usr/bin/env bash
+# Tests (real git in a throw-away repository, the PUBLIC key of docs/pgp_keys.asc passed through the real gpg to build the keyring, no secret key, no
+# network) of the check of a release tag and of a package signature: releaseTagVerify, releaseVerifyStatus, releasePackageVerifySigner, releaseTagCreate and
+# the read-only verb verify-tag. The signature is verified by gpgv against docs/pgp_keys.asc, never by git tag -v (which runs the gpg.program of the git
+# config), the signer must be the pinned key itself, and the signed text must name the tag and the commit it points to.
+# Two kinds of case: the REAL gpgv on the real public tag object 21.3.501 (tests/release/fixtures), and a fake gpgv, put in place of the function
+# releaseGpgv inside the test's own shell, that answers what each case needs. A new real signature cannot be made here without a gpg agent:
+# tests/release/signed-tags.sh makes real ones and is run by the release owner. Usage: tests/release/tag-verify.sh
+set -uo pipefail
+export LC_ALL=C
+export FIXTURE_REAL_GPG=yes
+source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
+cleanup() { [[ "${GNUPGHOME:-}" == "$W"/* ]] && gpgconf --kill all >/dev/null 2>&1; rm -rf "$W"; }
+trap cleanup EXIT
+for c in gpg gpgv gpgconf; do command -v "$c" >/dev/null 2>&1 || { echo "FAIL $c is not installed"; exit 1; }; done
+[[ -x /usr/bin/gpgv ]] || { echo "FAIL /usr/bin/gpgv is not installed"; exit 1; }
+
+PIN=$(sed -n 's/^RELEASE_TAG_SIGNKEY="\([0-9A-F]\{40\}\)".*/\1/p' "$ROOT/.tools/config")      # the public key of the repository: only its PUBLIC part is used here
+OTHER=0123456789ABCDEF0123456789ABCDEF01234567
+REAL_TAG=21.3.501; REAL_COMMIT=fc006a60572e6173039c63b8f169cbf58ce2476d
+check "[[ \"$PIN\" =~ ^[0-9A-F]{40}\$ ]]" "the pinned fingerprint is read from .tools/config"
+mkrepo
+cp "$ROOT/docs/pgp_keys.asc" "$W/repo/docs/pgp_keys.asc"
+sed -i "s/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY=\"$PIN\"/" "$W/repo/.tools/config"
+G add -A; G commit -q -m "pin and public keys"
+COMMIT=$(G rev-parse HEAD); OTHERCOMMIT=$(G rev-parse HEAD~1)
+PWN="$W/pwned"; mkdir -p "$W/tmp"
+# remotes that hold nothing: releaseTagDropOwn reads them with ls-remote
+for r in origin gitlab; do "$REALGIT" init -q --bare "$W/remote-$r"; G remote add "$r" "$W/remote-$r"; done
+
+# a fake gpgv: logs, keeps the files it was given, and answers what FAKE_GPGV_MODE says (class FAKE_GPGV_CLASS, hash FAKE_GPGV_HASH)
+cat > "$W/gpgv-fake" <<S
+#!/usr/bin/env bash
+echo "gpgv \$*" >> "$W/gpgv.log"
+sig=\${@: -2:1}; payload=\${@: -1}
+[[ -f "\$payload" ]] && cp "\$payload" "$W/gpgv.payload"; cp "\$sig" "$W/gpgv.sig" 2>/dev/null
+cls=\${FAKE_GPGV_CLASS:-00}; hash=\${FAKE_GPGV_HASH:-10}
+valid() { echo "[GNUPG:] VALIDSIG \${2:-\$1} 2026-12-18 1766000000 0 4 0 22 \$hash \$cls \$1"; }   # primary [signing key]
+case "\${FAKE_GPGV_MODE:-good}" in
+  good)    echo "[GNUPG:] GOODSIG 0F36B25015D3A34D Release Owner"; valid $PIN;;
+  other)   echo "[GNUPG:] GOODSIG 0123456789ABCDEF Other"; valid $OTHER;;
+  subkey)  echo "[GNUPG:] GOODSIG 0F36B25015D3A34D Release Owner"; valid $PIN 4004000000000000000000000000000000000AA0;;
+  bad)     echo "[GNUPG:] BADSIG 0F36B25015D3A34D Release Owner"; exit 1;;
+  expkey)  echo "[GNUPG:] EXPKEYSIG 0F36B25015D3A34D Release Owner"; echo "[GNUPG:] GOODSIG 0F36B25015D3A34D Release Owner"; valid $PIN;;
+  revkey)  echo "[GNUPG:] REVKEYSIG 0F36B25015D3A34D Release Owner"; echo "[GNUPG:] GOODSIG 0F36B25015D3A34D Release Owner"; valid $PIN;;
+  expsig)  echo "[GNUPG:] EXPSIG 0F36B25015D3A34D Release Owner"; echo "[GNUPG:] GOODSIG 0F36B25015D3A34D Release Owner"; valid $PIN;;
+  errsig)  echo "[GNUPG:] ERRSIG 0F36B25015D3A34D 22 10 00 1766000000 9 $PIN"; echo "[GNUPG:] GOODSIG 0F36B25015D3A34D Release Owner"; valid $PIN;;
+  two)     echo "[GNUPG:] GOODSIG 0F36B25015D3A34D Release Owner"; valid $PIN; echo "[GNUPG:] GOODSIG 0123456789ABCDEF Other"; valid $OTHER;;
+  twogood) echo "[GNUPG:] GOODSIG 0F36B25015D3A34D Release Owner"; echo "[GNUPG:] GOODSIG 0F36B25015D3A34D Release Owner"; valid $PIN;;
+  nopub)   echo "[GNUPG:] ERRSIG 0F36B25015D3A34D 22 10 00 1766000000 9 $PIN"; echo "[GNUPG:] NO_PUBKEY 0F36B25015D3A34D"; exit 2;;
+  rc1)     echo "[GNUPG:] GOODSIG 0F36B25015D3A34D Release Owner"; valid $PIN; exit 1;;
+  none)    exit 0;;
+esac
+exit 0
+S
+chmod +x "$W/gpgv-fake"
+# run a function of the cli with the fake in place of releaseGpgv (and, for the creation, a fingerprint that needs no secret key)
+with_fake() { releaseGpgv() { "$W/gpgv-fake" "$@"; }; "$@"; }
+with_fake_signer() { releaseGpgv() { "$W/gpgv-fake" "$@"; }; releaseTagFingerprint() { echo "$PIN"; }; "$@"; }
+# git tag -u calls this program (--status-fd=2 -bsau KEY, the text on stdin) in place of gpg: it makes a signature block that only the fake gpgv accepts
+cat > "$W/fake-sign" <<S
+#!/usr/bin/env bash
+cat > /dev/null
+printf -- '-----BEGIN PGP SIGNATURE-----\n\nZmFrZXNpZ25hdHVyZQ==\n=abcd\n-----END PGP SIGNATURE-----\n'
+echo "[GNUPG:] SIG_CREATED D 22 8 00 1766000000 $PIN" >&2
+S
+chmod +x "$W/fake-sign"
+verify()      { TMPDIR="$W/tmp" run with_fake releaseTagVerify "$@"; }
+verify_real() { TMPDIR="$W/tmp" run releaseTagVerify "$@"; }
+rc_of() { "$@" > "$W/out" 2>&1; echo $?; }
+
+SIGBLOCK=$'-----BEGIN PGP SIGNATURE-----\n\niQEzBAABCAAdFiEE\n=abcd\n-----END PGP SIGNATURE-----'
+# mktag REF NAME OBJECT TYPE [SIGNED] [AFTER]: an annotated tag object (a signature block when SIGNED is yes, AFTER appended after it), under refs/tags/REF
+mktag() {
+  local ref=$1 name=$2 obj=$3 type=$4 signed=${5:-yes} after=${6:-} body sha
+  body=$(printf 'object %s\ntype %s\ntag %s\ntagger Release Owner <owner@example.com> 1766000000 +0000\n\n[release/%s] test' "$obj" "$type" "$name" "$name")
+  EXPECTED_PAYLOAD="$body"$'\n'
+  [[ "$signed" == yes ]] && body="$body"$'\n'"$SIGBLOCK"
+  [[ -n "$after" ]] && body="$body"$'\n'"$after"
+  sha=$(printf '%s\n' "$body" | G hash-object -t tag -w --stdin) && G update-ref "refs/tags/$ref" "$sha"
+}
+
+# 1. a good signature of the pinned key on the right tag and commit
+mktag 21.3.2 21.3.2 "$COMMIT" commit
+: > "$W/gpgv.log"; export FAKE_GPGV_MODE=good
+rc=$(rc_of verify 21.3.2 "$PIN" "$COMMIT")
+check "[[ $rc -eq 0 ]] && grep -q 'good signature of $PIN, names the commit $COMMIT' '$W/out'" "a good signature of the pinned key, on the tag and the commit that are named, is accepted (rc=$rc)"
+check "[[ \"\$(cat '$W/gpgv.payload'; echo x)\" == \"\$EXPECTED_PAYLOAD\"x ]] && head -1 '$W/gpgv.sig' | grep -q '^-----BEGIN PGP SIGNATURE-----\$' && ! grep -q 'object ' '$W/gpgv.sig'" "gpgv gets the signed text (everything before the signature block) and the signature block, nothing else"
+check "grep -q -- '--keyring [^ ]*pinned.gpg' '$W/gpgv.log' && grep -q -- '--status-fd 1' '$W/gpgv.log' && [[ \$(calls '$W/gpgv.log') -eq 1 ]]" "gpgv runs once, with the keyring built from docs/pgp_keys.asc and its status on a descriptor"
+rc=$(rc_of verify 21.3.2 "${PIN,,}" "$COMMIT"); check "[[ $rc -eq 0 ]]" "the pin may be given in lower case (rc=$rc)"
+rc=$(rc_of verify 21.3.2 "$PIN"); check "[[ $rc -eq 0 ]]" "without an expected commit the tag is still checked for a commit (rc=$rc)"
+
+# 2. what gpgv may answer: anything but one good signature of the pinned key itself, class 00, SHA-256 or stronger, is refused
+for mode in other subkey bad expkey revkey expsig errsig two twogood nopub rc1 none; do
+  rc=$(FAKE_GPGV_MODE=$mode rc_of verify 21.3.2 "$PIN" "$COMMIT")
+  check "[[ $rc -ne 0 ]] && ! grep -q 'good signature of $PIN, names' '$W/out'" "refused with gpgv answering '$mode' (rc=$rc)"
+done
+rc=$(FAKE_GPGV_MODE=other rc_of verify 21.3.2 "$PIN" "$COMMIT")
+check "[[ $rc -ne 0 ]] && grep -q 'signed by $OTHER, not by $PIN' '$W/out'" "a good signature of another key says who signed (rc=$rc)"
+rc=$(FAKE_GPGV_MODE=subkey rc_of verify 21.3.2 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'made by the subkey' '$W/out'" "a signature made by a subkey of the pinned key is refused (rc=$rc)"
+rc=$(FAKE_GPGV_CLASS=01 rc_of verify 21.3.2 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'signature class 01, not 00' '$W/out'" "a text signature (class 01) on a tag is refused (rc=$rc)"
+rc=$(FAKE_GPGV_HASH=2 rc_of verify 21.3.2 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'weaker than SHA-256' '$W/out'" "a SHA-1 signature is refused (rc=$rc)"
+rc=$(FAKE_GPGV_HASH=8 rc_of verify 21.3.2 "$PIN" "$COMMIT"); check "[[ $rc -eq 0 ]]" "a SHA-256 signature is accepted (rc=$rc)"
+
+# 3. the object that is checked
+mktag 21.3.3 21.3.3 "$COMMIT" commit; : > "$W/gpgv.log"
+G tag light "$COMMIT" 2>/dev/null
+rc=$(rc_of verify light "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'not an annotated tag' '$W/out' && [[ ! -s '$W/gpgv.log' ]]" "a lightweight tag is refused before gpgv runs (rc=$rc)"
+rc=$(rc_of verify 9.9.9 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'not an annotated tag' '$W/out'" "a tag that does not exist is refused (rc=$rc)"
+mktag 21.3.4 21.3.4 "$COMMIT" commit no; : > "$W/gpgv.log"
+rc=$(rc_of verify 21.3.4 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'not exactly a signed text' '$W/out' && [[ ! -s '$W/gpgv.log' ]]" "an annotated tag with no signature is refused before gpgv runs (rc=$rc)"
+mktag 21.3.5 21.3.9 "$COMMIT" commit
+rc=$(rc_of verify 21.3.5 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'does not name this tag' '$W/out'" "a signed text that names another tag (a signed tag moved to another name) is refused (rc=$rc)"
+mktag 21.3.6 21.3.6 "$OTHERCOMMIT" commit
+rc=$(rc_of verify 21.3.6 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'names the commit $OTHERCOMMIT, not $COMMIT' '$W/out'" "a signed text that names another commit than the expected one is refused (rc=$rc)"
+TREE=$(G rev-parse "HEAD^{tree}"); mktag 21.3.7 21.3.7 "$TREE" tree
+rc=$(rc_of verify 21.3.7 "$PIN" ""); check "[[ $rc -ne 0 ]] && grep -q 'does not name this tag and a commit' '$W/out'" "a signed tag of a tree is refused (rc=$rc)"
+# data after the signature block, and a second kind of signature: git reads the LAST block, gpgv ignores what follows the first
+: > "$W/gpgv.log"
+mktag 21.3.13 21.3.13 "$COMMIT" commit yes $'-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----'
+rc=$(rc_of verify 21.3.13 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'not exactly a signed text' '$W/out' && [[ ! -s '$W/gpgv.log' ]]" "an SSH signature block after a good PGP one is refused before gpgv runs (rc=$rc)"
+mktag 21.3.14 21.3.14 "$COMMIT" commit yes $'-----BEGIN SIGNED MESSAGE-----\nMIIB\n-----END SIGNED MESSAGE-----'
+rc=$(rc_of verify 21.3.14 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'not exactly a signed text' '$W/out'" "an X.509 block after the PGP one is refused (rc=$rc)"
+mktag 21.3.15 21.3.15 "$COMMIT" commit yes 'one line of unsigned text'
+rc=$(rc_of verify 21.3.15 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'not exactly a signed text' '$W/out'" "a line of unsigned text after the signature block is refused (rc=$rc)"
+mktag 21.3.16 21.3.16 "$COMMIT" commit yes $'-----BEGIN PGP SIGNATURE-----\n\nQUJD\n-----END PGP SIGNATURE-----'
+rc=$(rc_of verify 21.3.16 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'not exactly a signed text' '$W/out'" "a second PGP signature block is refused (rc=$rc)"
+body=$(printf 'object %s\ntype commit\ntag 21.3.17\ntagger Release Owner <owner@example.com> 1766000000 +0000\n\nmessage\n-----BEGIN PGP MESSAGE-----\nx\n%s' "$COMMIT" "$SIGBLOCK")
+printf '%s\n' "$(printf '%s\n' "$body" | G hash-object -t tag -w --stdin)" > "$W/repo/.git/refs/tags/21.3.17"
+rc=$(rc_of verify 21.3.17 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'not exactly a signed text' '$W/out'" "a line that starts another kind of block inside the message is refused (rc=$rc)"
+# a tag object with no `tag` header whose message carries a line that looks like one (made with --literally: git would refuse it)
+body=$(printf 'object %s\ntype commit\ntagger Release Owner <owner@example.com> 1766000000 +0000\n\ntag 21.3.12\n%s' "$COMMIT" "$SIGBLOCK")
+printf '%s\n' "$(printf '%s\n' "$body" | G hash-object --literally -t tag -w --stdin)" > "$W/repo/.git/refs/tags/21.3.12"   # update-ref refuses a malformed tag object
+rc=$(rc_of verify 21.3.12 "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'does not name this tag\\|not the object that its ref names' '$W/out'" "a tag object without a tag header, whose message has a line that looks like one, is refused (rc=$rc)"
+# a replace ref set on the tag object does not change what is read
+mktag 21.3.18 21.3.18 "$COMMIT" commit
+G replace -f "$(G rev-parse refs/tags/21.3.18)" "$(G rev-parse refs/tags/21.3.4)" 2>/dev/null
+rc=$(rc_of verify 21.3.18 "$PIN" "$COMMIT"); check "[[ $rc -eq 0 ]] && grep -q 'good signature of' '$W/out'" "a replace ref set on the tag object does not change the object that is verified (rc=$rc)"
+G for-each-ref --format='%(refname)' refs/replace | while read -r r; do G update-ref -d "$r"; done
+
+# 4. the pin
+rc=$(rc_of verify 21.3.2 "abc" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'no pinned full fingerprint' '$W/out'" "a pin that is not a full fingerprint is refused (rc=$rc)"
+: > "$W/gpgv.log"; rc=$(rc_of verify 21.3.2 "$OTHER" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'does not hold the pinned key $OTHER' '$W/out' && [[ \$(calls '$W/gpgv.log') -eq 0 ]]" "a pin that docs/pgp_keys.asc does not hold is refused before gpgv runs (rc=$rc)"
+
+# 5. git and its configuration play no part: a hostile gpg.program, gpg.format and ssh program are never run
+printf '#!/bin/sh\ntouch "%s"\nexit 0\n' "$PWN" > "$W/pwn-gpg"; chmod +x "$W/pwn-gpg"
+G config gpg.program "$W/pwn-gpg"; G config gpg.openpgp.program "$W/pwn-gpg"; G config gpg.ssh.program "$W/pwn-gpg"; G config gpg.format openpgp
+rc=$(FAKE_GPGV_MODE=good rc_of verify 21.3.2 "$PIN" "$COMMIT")
+check "[[ $rc -eq 0 && ! -e '$PWN' ]]" "a gpg.program set in the git config is never run: the tag is not checked by git (rc=$rc)"
+G config --unset gpg.program; G config --unset gpg.openpgp.program; G config --unset gpg.ssh.program; G config --unset gpg.format
+
+# 6. the REAL gpgv and the REAL public tag 21.3.501 (the object of the fixture: signed text, signature block of the key of the repository)
+OBJ=$(G hash-object -t tag -w "$ROOT/tests/release/fixtures/tag-$REAL_TAG.object")
+real_tag() { printf '%s\n' "$2" > "$W/repo/.git/refs/tags/$1"; }
+real_tag "$REAL_TAG" "$OBJ"
+rc=$(rc_of verify_real "$REAL_TAG" "$PIN" "$REAL_COMMIT"); check "[[ $rc -eq 0 ]] && grep -q 'good signature of $PIN, names the commit $REAL_COMMIT' '$W/out'" "the real gpgv accepts the real signed tag $REAL_TAG against docs/pgp_keys.asc (rc=$rc)"
+rc=$(rc_of verify_real "$REAL_TAG" "$PIN" "$COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'not $COMMIT' '$W/out'" "and refuses it for another commit (rc=$rc)"
+raw=$(cat "$ROOT/tests/release/fixtures/tag-$REAL_TAG.object")
+variant() {   # variant NAME TEXT: the real object with a change, stored under the ref NAME
+  local sha; sha=$(printf '%s\n' "$2" | G hash-object -t tag -w --stdin) && real_tag "$1" "$sha"
+}
+variant 21.3.501-tampered "${raw/stable release/stable releaze}"
+rc=$(rc_of verify_real 21.3.501-tampered "$PIN" "$REAL_COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'does not name this tag' '$W/out' || { [[ $rc -ne 0 ]] && grep -q 'no single good signature' '$W/out'; }" "a tag whose text was changed after it was signed does not verify (rc=$rc)"
+variant 21.3.501-ssh "$raw"$'\n-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----'
+rc=$(rc_of verify_real 21.3.501-ssh "$PIN" "$REAL_COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'not exactly a signed text' '$W/out'" "the real tag with an SSH signature block appended is refused (rc=$rc)"
+variant 21.3.501-tail "$raw"$'\nunsigned line'
+rc=$(rc_of verify_real 21.3.501-tail "$PIN" "$REAL_COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'not exactly a signed text' '$W/out'" "the real tag with one unsigned line appended is refused (rc=$rc)"
+real_tag 21.3.9 "$OBJ"
+rc=$(rc_of verify_real 21.3.9 "$PIN" "$REAL_COMMIT"); check "[[ $rc -ne 0 ]] && grep -q 'does not name this tag' '$W/out'" "the real signed tag object stored under another tag name is refused (rc=$rc)"
+rc=$(rc_of verify_real "$REAL_TAG" "$OTHER" "$REAL_COMMIT"); check "[[ $rc -ne 0 ]]" "the real tag against another pin is refused (rc=$rc)"
+
+# 7. the creation: the commit is resolved once, the tag is verified, a tag that fails is removed only when it is this run's own and no remote has it
+create() { TMPDIR="$W/tmp" run with_fake_signer releaseTagCreate "$@"; }
+G config gpg.program "$W/fake-sign"
+rc=$(rc_of create 21.4.0 devel "[release/21.4.0] stable release")
+check "[[ $rc -eq 0 ]] && grep -q 'tag 21.4.0 signed by $PIN and verified' '$W/out' && [[ \"\$(G rev-parse '21.4.0^{commit}')\" == \"\$(G rev-parse devel)\" ]]" "releaseTagCreate makes a tag on the commit that the name resolves to, and verifies it (rc=$rc)"
+rc=$(FAKE_GPGV_MODE=other rc_of create 21.4.1 devel "[release/21.4.1] stable release")
+check "[[ $rc -ne 0 ]] && grep -q 'does not verify' '$W/out' && grep -q 'was removed' '$W/out' && [[ -z \"\$(G tag -l 21.4.1)\" ]]" "a tag signed by another key is refused and its own local tag removed (rc=$rc)"
+rc=$(rc_of create 21.4.2 nonexistent-branch "[release/21.4.2] stable release")
+check "[[ $rc -ne 0 ]] && grep -q 'does not resolve to a commit: no tag made' '$W/out' && [[ -z \"\$(G tag -l 21.4.2)\" ]]" "a name that does not resolve to a commit stops before any tag is made (rc=$rc)"
+rc=$(rc_of create 21.4.3 devel $'[release/21.4.3] x\n-----BEGIN PGP SIGNATURE-----')
+check "[[ $rc -ne 0 ]] && grep -q 'starts a signature block' '$W/out' && [[ -z \"\$(G tag -l 21.4.3)\" ]]" "a message with a line that starts a signature block makes no tag (rc=$rc)"
+G tag -a -m x 21.4.4 devel; "$REALGIT" -C "$W/repo" push -q "$W/remote-gitlab" refs/tags/21.4.4 2>/dev/null; G tag -d 21.4.4 >/dev/null
+rc=$(FAKE_GPGV_MODE=other rc_of create 21.4.4 devel "[release/21.4.4] stable release")
+check "[[ $rc -ne 0 ]] && grep -q 'already has a tag 21.4.4' '$W/out' && [[ -n \"\$(G tag -l 21.4.4)\" ]]" "a tag that a remote already has is never removed (rc=$rc)"
+G remote set-url origin "$W/does-not-exist"
+rc=$(FAKE_GPGV_MODE=other rc_of create 21.4.5 devel "[release/21.4.5] stable release")
+check "[[ $rc -ne 0 ]] && grep -q 'cannot read the tags of origin' '$W/out' && [[ -n \"\$(G tag -l 21.4.5)\" ]]" "when a remote cannot be read, the tag is left in place (rc=$rc)"
+G remote set-url origin "$W/remote-origin"
+G config --unset gpg.program
+
+# 8. the package signature: the same strict reading of the answer, class 01 (a clear signed text)
+printf 'fake provenance\n' > "$W/demo-21.3.2.tgz.prov"
+prov() { TMPDIR="$W/tmp" run with_fake releasePackageVerifySigner "$W/demo-21.3.2.tgz.prov" "$@"; }
+rc=$(FAKE_GPGV_CLASS=01 rc_of prov "$PIN"); check "[[ $rc -eq 0 ]] && grep -q 'signed by $PIN' '$W/out'" "a package signature of the pinned key (class 01) is accepted (rc=$rc)"
+rc=$(rc_of prov "$PIN"); check "[[ $rc -ne 0 ]] && grep -q 'signature class 00, not 01' '$W/out'" "a package signature of class 00 is refused (rc=$rc)"
+for mode in other subkey bad twogood rc1 none; do
+  rc=$(FAKE_GPGV_CLASS=01 FAKE_GPGV_MODE=$mode rc_of prov "$PIN"); check "[[ $rc -ne 0 ]] && grep -q 'has no good signature of the pinned key $PIN' '$W/out'" "a package signature answered '$mode' is refused with the usual message (rc=$rc)"
+done
+
+# 9. the read-only verb
+sed_pin() { sed -i "s/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY=\"$1\"/" "$W/repo/.tools/config"; }
+vt() { TMPDIR="$W/tmp" run with_fake routerVerifyTag "$@"; }
+rc=$(rc_of vt 21.3.2); check "[[ $rc -eq 0 ]] && grep -q 'names the commit $COMMIT' '$W/out' && grep -q 'against the pin $PIN' '$W/out' && grep -q 'remotes are not read' '$W/out'" "verify-tag accepts a local tag of the pinned key, says which pin and that the remotes are not read (rc=$rc)"
+rc=$(rc_of vt 9.9.9); check "[[ $rc -ne 0 ]] && grep -q 'no local tag 9.9.9' '$W/out'" "verify-tag refuses a tag that is not in the repository (rc=$rc)"
+mktag 21.3.10 21.3.10 "$OTHERCOMMIT" commit; G update-ref refs/tags/21.3.11 "$(G rev-parse refs/tags/21.3.10)"
+rc=$(rc_of vt 21.3.11); check "[[ $rc -ne 0 ]] && grep -q 'does not name this tag' '$W/out'" "verify-tag refuses a signed tag object that was re-pointed under another name (rc=$rc)"
+sed_pin "$OTHER"; rc=$(rc_of vt 21.3.2); check "[[ $rc -ne 0 ]] && grep -q 'differs from HEAD' '$W/out'" "verify-tag refuses a pin that is not the committed one (rc=$rc)"
+G checkout -q -- .tools/config
+sed_pin ""; G commit -q -am "no pin"; rc=$(rc_of vt 21.3.2); check "[[ $rc -ne 0 ]] && grep -q 'is not a full fingerprint' '$W/out'" "verify-tag without a pinned key in .tools/config refuses (rc=$rc)"
+G reset -q --hard HEAD~1
+rc=$(rc_of vt 21.3.2); check "[[ $rc -eq 0 ]]" "and accepts again once the pin is back (rc=$rc)"
+rc=$(rc_of vt "$REAL_TAG"); check "[[ $rc -ne 0 && ! -e '$PWN' ]]" "verify-tag on a tag whose commit is not in the repository stops (rc=$rc)"
+
+# 10. nothing is left or written
+check "[[ -z \"\$(ls -A '$W/tmp')\" ]]" "no temporary keyring directory is left in TMPDIR"
+check "[[ ! -e '$PWN' ]]" "no program of the git config ran"
+check "! grep -v '^ *#' '$ROOT/.tools/cli' | grepq 'tag -v\\|verify-tag --raw'" "the cli no longer runs git tag -v or git verify-tag"
+check "! grep -v '^ *#' '$ROOT/.tools/cli' | grep 'gpgv ' | grep -v 'releaseGpgv\\|/usr/bin/gpgv' | grepq ." "gpgv is called through releaseGpgv, by its absolute path"
+check "! pgrep -af 'gpg-agent|dirmngr|keyboxd' | grep -F -q '$W'" "no gpg agent serves the temporary directories"
+
+echo "summary: $PASS passed, $FAIL failed"
+[[ $FAIL -eq 0 ]]

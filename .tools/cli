@@ -214,18 +214,47 @@ function releasePinnedKeyring {
     echo "$dir/pinned.gpg"
 }
 
-# Check that the provenance file $1 of a package is signed by the key $2 (a full fingerprint). The signature is verified by gpgv against a
-# keyring of docs/pgp_keys.asc (releasePinnedKeyring), and its VALIDSIG status carries the primary key fingerprint of the signer, which must be
-# the pinned one. A signature by any other key, even one of that file, a bad signature, or a pinned key that docs/pgp_keys.asc does not hold is refused.
+# gpgv by its absolute path: whatever PATH says. A function, so that a test can replace it inside its own shell (an environment cannot: the router
+# rebuilds it and does not import functions).
+function releaseGpgv {
+    /usr/bin/gpgv "$@"
+}
+
+# The answer of gpgv (--status-fd 1) for one signature, checked as strictly for a package as for a tag: gpgv exits 0, exactly one GOODSIG and one
+# VALIDSIG, none of BADSIG, ERRSIG, EXPSIG, EXPKEYSIG, REVKEYSIG, NO_PUBKEY; and the VALIDSIG line says that the key that made the signature is the pin
+# itself (field 3: a signature by a subkey is refused) and its primary key too (field 12), that the signature class is $4 (00: a binary signature, the
+# tags; 01: a text signature, the clear signed .prov) and that the hash is SHA-256 or stronger (algorithm 8 or more). Sets VERIFY_GOT to the primary
+# fingerprint of the signer when there is one, and VERIFY_WHY to the reason of a refusal. $1 status, $2 exit status of gpgv, $3 pin, $4 class.
+function releaseVerifyStatus {
+    local status=$1 rc=$2 expected=${3^^} class=$4 line
+    local -a f=()
+    VERIFY_GOT=""; VERIFY_WHY=""
+    line=$(grep '^\[GNUPG:\] VALIDSIG ' <<<"$status" | tail -1)
+    read -r -a f <<<"$line"
+    [[ ${#f[@]} -ge 12 ]] && VERIFY_GOT=${f[11]^^}
+    if [[ $rc -ne 0 ]] || grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|NO_PUBKEY) ' <<<"$status" \
+        || [[ "$(grep -c '^\[GNUPG:\] GOODSIG ' <<<"$status")" -ne 1 || "$(grep -c '^\[GNUPG:\] VALIDSIG ' <<<"$status")" -ne 1 || ${#f[@]} -lt 12 ]]; then
+        VERIFY_WHY="no single good signature of a key of docs/pgp_keys.asc"
+        return 1
+    fi
+    if [[ "${VERIFY_GOT}" != "$expected" ]]; then VERIFY_WHY="signed by ${VERIFY_GOT}, not by $expected"; return 1; fi
+    if [[ "${f[2]^^}" != "$expected" ]]; then VERIFY_WHY="made by the subkey ${f[2]^^}, not by the pinned key itself"; return 1; fi
+    if [[ "${f[10]}" != "$class" ]]; then VERIFY_WHY="signature class ${f[10]}, not $class"; return 1; fi
+    if [[ ! "${f[9]}" =~ ^[0-9]+$ || "${f[9]}" -lt 8 ]]; then VERIFY_WHY="hash algorithm ${f[9]} is weaker than SHA-256"; return 1; fi
+    return 0
+}
+
+# Check that the provenance file $1 of a package is signed by the key $2 (a full fingerprint). The signature is verified by gpgv (by its absolute path)
+# against a keyring of docs/pgp_keys.asc (releasePinnedKeyring) and the answer is checked by releaseVerifyStatus: the signer must be the pinned one.
+# A signature by any other key, even one of that file, a bad signature, or a pinned key that docs/pgp_keys.asc does not hold is refused.
 function releasePackageVerifySigner {
-    local prov=$1 expected=${2^^} ring status got
+    local prov=$1 expected=${2^^} ring status rc
     [[ -s "$prov" ]] || { echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m no provenance file $prov" >&2; return 1; }
     ring=$(releasePinnedKeyring "$expected") || return 1
-    status=$(gpgv --homedir "$(dirname "$ring")" --keyring "$ring" --status-fd 1 "$prov" 2>/dev/null)
+    status=$(releaseGpgv --homedir "$(dirname "$ring")" --keyring "$ring" --status-fd 1 "$prov" 2>/dev/null); rc=$?
     rm -rf "$(dirname "$ring")"
-    got=$(awk '/^\[GNUPG:\] VALIDSIG / {print $NF}' <<<"$status" | tail -1)
-    if [[ -z "$got" || "${got^^}" != "$expected" ]]; then
-        echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m $(basename "$prov") has no good signature of the pinned key $expected${got:+ (signed by $got)}" >&2
+    if ! releaseVerifyStatus "$status" "$rc" "$expected" 01; then
+        echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m $(basename "$prov") has no good signature of the pinned key $expected${VERIFY_GOT:+ (signed by $VERIFY_GOT)} ($VERIFY_WHY)" >&2
         return 1
     fi
     echo -e "\e[34mPackage\e[0m $(basename "$prov") signed by $expected"
@@ -337,26 +366,122 @@ function releaseTagPreflight {
     echo -e "\e[37mRelease\e[0m the release tag will be signed by $fpr (the owner confirms the passphrase or touches the token when gpg asks)"
 }
 
-# Create the release tag $1 on $2 with message $3: signed with the key of the release owner and verified against its fingerprint right
-# after (git tag -v alone accepts any key the keyring trusts). A tag that does not verify, or that is signed by another key, is deleted.
+# Verify the annotated tag $1 against the pinned key $2 (a full fingerprint) and, when $3 is given, against the commit it must name. The
+# signature is checked by gpgv (by its absolute path) against a keyring built from the docs/pgp_keys.asc of the repository (releasePinnedKeyring),
+# exactly as the package signatures are: git tag -v and git verify-tag run the program of `gpg.program` and the keyring of the user, which a git
+# config or a keyring that is not the repository's decides. The object that is read is the one the ref names (no replace ref, and the hash of
+# the bytes must be the id of the ref), and it must be exactly "signed text, one OpenPGP signature block, nothing after": a single line that
+# starts a signature block (any of the four kinds git knows: PGP SIGNATURE, PGP MESSAGE, SIGNED MESSAGE, SSH SIGNATURE), it is the PGP SIGNATURE one,
+# and the object ends with its END line. Then gpgv checks the signature over the signed text, releaseVerifyStatus checks its answer (one good signature,
+# of the pinned key itself, class 00, SHA-256 or stronger), and the signed text must name this tag (`tag <name>`), a commit (`type commit`) and, when
+# given, the expected one (`object <sha>`). Nothing is written outside a temporary directory, nothing is imported.
+function releaseTagVerify {
+    local -x GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
+    local tag=$1 expected=${2^^} commit=${3:-} ring dir status rc sha payload sigfile hdr_tag hdr_type hdr_object markers
+    [[ "$expected" =~ ^[0-9A-F]{40}$ ]] || { echo -e "\e[31mRelease\e[0m the signer of the tag $tag cannot be checked: no pinned full fingerprint" >&2; return 1; }
+    sha=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "refs/tags/$tag" 2>/dev/null)
+    [[ "$sha" =~ ^[0-9a-f]{40}$ && "$(git -C "$PROJECT_PATH" cat-file -t "$sha" 2>/dev/null)" == tag ]] \
+        || { echo -e "\e[31mRelease\e[0m $tag is not an annotated tag of this repository: nothing to verify" >&2; return 1; }
+    ring=$(releasePinnedKeyring "$expected") || return 1
+    dir=$(dirname "$ring"); payload=$dir/payload; sigfile=$dir/signature
+    if ! git -C "$PROJECT_PATH" cat-file tag "$sha" > "$dir/tag.object" 2>/dev/null \
+        || [[ "$(git -C "$PROJECT_PATH" hash-object -t tag "$dir/tag.object" 2>/dev/null)" != "$sha" ]]; then
+        rm -rf "$dir"
+        echo -e "\e[31mRelease\e[0m the bytes of the tag $tag are not the object that its ref names: refused" >&2
+        return 1
+    fi
+    markers=$(grep -cE '^-----BEGIN (PGP SIGNATURE|PGP MESSAGE|SIGNED MESSAGE|SSH SIGNATURE)-----' "$dir/tag.object")
+    if [[ "$markers" != 1 ]] || ! grep -qx -- '-----BEGIN PGP SIGNATURE-----' "$dir/tag.object" \
+        || [[ "$(tail -n 1 "$dir/tag.object")" != '-----END PGP SIGNATURE-----' || -n "$(tail -c 1 "$dir/tag.object")" ]]; then
+        rm -rf "$dir"
+        echo -e "\e[31mRelease\e[0m the tag $tag is not exactly a signed text, one OpenPGP signature block and nothing after it: refused" >&2
+        return 1
+    fi
+    awk -v p="$payload" -v s="$sigfile" 'BEGIN {n = 0} /^-----BEGIN PGP SIGNATURE-----$/ {n = 1} {if (n) print > s; else print > p}' "$dir/tag.object"
+    if [[ ! -s "$payload" || ! -s "$sigfile" ]]; then
+        rm -rf "$dir"
+        echo -e "\e[31mRelease\e[0m the tag $tag carries no OpenPGP signature: refused" >&2
+        return 1
+    fi
+    status=$(releaseGpgv --homedir "$dir" --keyring "$ring" --status-fd 1 "$sigfile" "$payload" 2>/dev/null); rc=$?
+    hdr_tag=$(awk '/^$/ {exit} /^tag / {print substr($0, 5); exit}' "$payload")
+    hdr_type=$(awk '/^$/ {exit} /^type / {print substr($0, 6); exit}' "$payload")
+    hdr_object=$(awk '/^$/ {exit} /^object / {print substr($0, 8); exit}' "$payload")
+    rm -rf "$dir"
+    if ! releaseVerifyStatus "$status" "$rc" "$expected" 00; then
+        echo -e "\e[31mRelease\e[0m the tag $tag: ${VERIFY_WHY}: refused" >&2
+        return 1
+    fi
+    if [[ "$hdr_tag" != "$tag" || "$hdr_type" != commit || ! "$hdr_object" =~ ^[0-9a-f]{40}$ ]]; then
+        echo -e "\e[31mRelease\e[0m the signed text of the tag $tag does not name this tag and a commit (tag '$hdr_tag', type '$hdr_type'): refused" >&2
+        return 1
+    fi
+    if [[ -n "$commit" && "$hdr_object" != "$commit" ]]; then
+        echo -e "\e[31mRelease\e[0m the signed text of the tag $tag names the commit $hdr_object, not $commit: refused" >&2
+        return 1
+    fi
+    echo -e "\e[37mRelease\e[0m tag $tag: good signature of $expected, names the commit $hdr_object"
+}
+
+# Read-only verb (make verify-tag VERSION=): the LOCAL tag VERSION must be signed by the pin of .tools/config and name a commit. It says nothing about
+# the remotes (a fetch never replaces an existing local tag) and its commit check is the one the tag makes for itself: whether that commit is the one
+# of `stable` is for the owner to read in the line it prints. The pin and the keys are read from the working tree, so they must be the ones of HEAD.
+function routerVerifyTag {
+    local tag=$1 pin=${RELEASE_TAG_SIGNKEY:-} commit
+    [[ "$pin" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo -e "\e[31mRelease\e[0m RELEASE_TAG_SIGNKEY of .tools/config is not a full fingerprint: nothing to compare the signer with" >&2; return 1; }
+    git -C "$PROJECT_PATH" diff --quiet HEAD -- .tools/config docs/pgp_keys.asc 2>/dev/null \
+        || { echo -e "\e[31mRelease\e[0m .tools/config or docs/pgp_keys.asc differs from HEAD: the pin and the keys must be the committed ones" >&2; return 1; }
+    commit=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "refs/tags/$tag^{commit}") \
+        || { echo -e "\e[31mRelease\e[0m there is no local tag $tag" >&2; return 1; }
+    echo -e "\e[37mRelease\e[0m verifying the local tag $tag against the pin ${pin^^} of .tools/config (the remotes are not read)"
+    releaseTagVerify "$tag" "$pin" "$commit"
+}
+
+# The tag $1 was created by this run, failed its verification, and was never pushed by it: remove it, unless a remote has a tag of that name (then it
+# may be a pushed one, which is never touched) or a remote cannot be read (then nothing is decided from a doubt). Owner decision of 2026-12-18.
+function releaseTagDropOwn {
+    local tag=$1 remote seen
+    for remote in "${GITHUB_REPONAME:-origin}" "${GITLAB_REPONAME:-gitlab}"; do
+        if ! seen=$(git -C "$PROJECT_PATH" ls-remote --tags "$remote" "refs/tags/$tag" 2>/dev/null); then
+            echo -e "\e[31mRelease\e[0m cannot read the tags of $remote: the local tag $tag is left in place, the owner decides" >&2
+            return 1
+        fi
+        if [[ -n "$seen" ]]; then
+            echo -e "\e[31mRelease\e[0m $remote already has a tag $tag: the local tag is left in place, a pushed tag is never touched" >&2
+            return 1
+        fi
+    done
+    if git -C "$PROJECT_PATH" tag -d "$tag" &>/dev/null; then
+        echo -e "\e[31mRelease\e[0m the local tag $tag was removed (made by this run, never pushed, no remote has it)" >&2
+    else
+        echo -e "\e[31mRelease\e[0m the local tag $tag could not be removed: the owner decides" >&2
+        return 1
+    fi
+}
+
+# Create the release tag $1 on $2 with message $3: signed with the key of the release owner and verified against its fingerprint right after, by gpgv
+# against docs/pgp_keys.asc (releaseTagVerify: git tag -v alone accepts any key the keyring trusts and runs the gpg.program of the git config). The
+# commit is resolved to ONE id first and that id is what is tagged and what the check compares with; a name that does not resolve stops before any tag
+# is made. A tag that does not verify is removed when it is this run's own and no remote has it (releaseTagDropOwn).
 function releaseTagCreate {
-    local tag=$1 commit=$2 message=$3 fpr got
+    local tag=$1 commit=$2 message=$3 fpr sha
     if ! releaseTagSigned; then
         echo -e "\e[33mRelease\e[0m \e[33mWARN\e[0m UNSIGNED release tag $tag" >&2
         git -C "$PROJECT_PATH" tag "$tag" "$commit" -m "$message (UNSIGNED: created with RELEASE_UNSIGNED_TAG=yes)"
         return $?
     fi
-    fpr=$(releaseTagFingerprint) || return 1
-    git -C "$PROJECT_PATH" tag -u "$fpr" "$tag" "$commit" -m "$message" || return 1
-    if ! git -C "$PROJECT_PATH" tag -v "$tag" &>/dev/null; then
-        echo -e "\e[31mRelease\e[0m the signed tag $tag does not verify: deleted" >&2
-        git -C "$PROJECT_PATH" tag -d "$tag" &>/dev/null
+    # a line that starts a signature block inside the message would make the tag unreadable for the check: refused before it is made
+    if grep -qE '^-----BEGIN (PGP|SSH|SIGNED)' <<<"$message"; then
+        echo -e "\e[31mRelease\e[0m the message of the tag $tag holds a line that starts a signature block: no tag made" >&2
         return 1
     fi
-    got=$(git -C "$PROJECT_PATH" verify-tag --raw "$tag" 2>&1 | awk '/VALIDSIG/ {print $NF}' | tail -1)
-    if [[ "${got^^}" != "$fpr" ]]; then
-        echo -e "\e[31mRelease\e[0m the tag $tag is signed by ${got:-an unknown key}, not by $fpr: deleted" >&2
-        git -C "$PROJECT_PATH" tag -d "$tag" &>/dev/null
+    sha=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "$commit^{commit}")
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo -e "\e[31mRelease\e[0m '$commit' does not resolve to a commit: no tag made" >&2; return 1; }
+    fpr=$(releaseTagFingerprint) || return 1
+    git -C "$PROJECT_PATH" tag -u "$fpr" "$tag" "$sha" -m "$message" || return 1
+    if ! releaseTagVerify "$tag" "$fpr" "$sha"; then
+        echo -e "\e[31mRelease\e[0m the signed tag $tag does not verify" >&2
+        releaseTagDropOwn "$tag"
         return 1
     fi
     echo -e "\e[37mRelease\e[0m tag $tag signed by $fpr and verified"

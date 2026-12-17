@@ -78,6 +78,8 @@ mkrepo() {
     cp "$W/repo/charts/$c/README.md" "$W/repo/docs/charts/$c.md"
   done
   echo "badge latest-v21.3.1" > "$W/repo/README.md"; echo "badge latest-v21.3.1" > "$W/repo/docs/index.md"
+  # public keys of the repository for a test that checks a signature against docs/pgp_keys.asc (a file given by the test, never a real key of the owner)
+  [[ -n "${FIXTURE_PGP_KEYS:-}" ]] && cp "$FIXTURE_PGP_KEYS" "$W/repo/docs/pgp_keys.asc"
   G init -q -b devel && G config user.name test && G config user.email test@example.com && G config commit.gpgsign false && G config tag.gpgsign false
   G add -A && G commit -q -m "base" && G branch master && G branch stable
 }

@@ -70,7 +70,7 @@ override need = $(if $($(1)),,$(error $(1)= is required for 'make $(firstword $(
         archive archive-legacy \
         sync-pull sync-push stable-keep \
         history-prune history-prune-all \
-        preflight postflight verify \
+        preflight postflight verify verify-tag \
         delete
 
 
@@ -119,6 +119,7 @@ help:
 	@echo "    make preflight                      Read-only checks before a release"
 	@echo "    make postflight                     Read-only checks of the consumer pins after a publish"
 	@echo "    make verify VERSION=x.y.z [CHARTS='a b']   Read-only verification of a published release"
+	@echo "    make verify-tag VERSION=x.y.z       Read-only check that the local tag is signed by the pinned key and names its commit"
 	@echo ""
 	@echo "  Repository"
 	@echo "    make archive                        Push active archive repos  (HELM_REPO_ARCHIVE_RELEASES in .tools/config)"
@@ -249,6 +250,10 @@ postflight:
 verify:
 	@$(call need,VERSION)
 	@$(RUN) verify
+
+verify-tag:
+	@$(call need,VERSION)
+	@$(RUN) verify-tag
 
 
 # ------------------------------------------------------------------------------
