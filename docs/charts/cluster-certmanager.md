@@ -51,7 +51,7 @@ helm install cluster-certmanager-operator startx/cluster-certmanager --set proje
 helm install cluster-certmanager-instance startx/cluster-certmanager --set project.enabled=false,operator.enabled=false,certmanager.enabled=true
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : CertManager operator (see [values.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-certmanager/values-startx.yaml))
 
@@ -119,3 +119,4 @@ oc apply -k .
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |

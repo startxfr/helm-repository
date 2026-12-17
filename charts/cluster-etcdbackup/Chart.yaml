@@ -6,7 +6,7 @@ description: Helm chart used to deploy a CronJob that backs up OpenShift etcd to
 # Helm chart application
 type: application
 # Version of this helm chart (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release guidelines)
-version: 21.3.476
+version: 21.3.501
 # Version name of the openshift-etcd-backup image (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release history)
 appVersion: "1.0.0"
 # Icon of this helm-chart
@@ -65,8 +65,20 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: security
+      description: "etcdRestore.directory must be a directory below /home/core (the restore pod is privileged and runs chmod 700 on it): another path, /etc or a .. segment is refused by the schema and the template; the README says that whoever can create a pod with the backup ServiceAccount is privileged on the control plane"
     - kind: changed
       description: "Align chart name, icon, metadata, sync-waves and documentation to repository conventions"
     - kind: security
       description: "Pin the third-party etcd backup image (v1.9.7) by digest instead of latest (new etcdBackup.image.digest key, pull policy IfNotPresent); the README documents what this privileged image can reach and the existing secret path for the S3 keys"
+    - kind: fixed
+      description: "An empty etcdBackup.s3_region, or one the S3 client refuses as an alias, no longer fails every backup: the value is only the local name of the object store, it is now made valid and defaults to backup"
+    - kind: fixed
+      description: "The alert EtcdBackupLastJobFailed resolves when a later backup succeeds, instead of firing as long as the failed Job exists"
+    - kind: added
+      description: "etcdBackup.retention_mode: prune deletes the old backups from the job itself, for an object store without the S3 lifecycle API or a bucket with other data, and none deletes nothing; the default lifecycle keeps the current behavior. New keys keep_pending, dnsPolicy and extraEnv, whose defaults change nothing"
+    - kind: added
+      description: "etcdRestore: a suspended CronJob used as a job template downloads one backup of the bucket on a control plane node, ready for cluster-restore.sh; the restore itself stays a manual step. The README documents the retention, the alerts and the restore procedures"
+    - kind: added
+      description: "etcdBackup.encryption: the backups can be encrypted on the control plane node before the upload, for an RSA public key whose private key never goes in the cluster; without it the bucket holds in clear the etcd snapshot and the encryption keys of etcd. Disabled by default; it needs retention_mode prune or none and OpenSSL 3.2 or later on the nodes. The restore preparation downloads an encrypted backup with the commands that decrypt it"
   artifacthub.io/containsSecurityUpdates: "true"

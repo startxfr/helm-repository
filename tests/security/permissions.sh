@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# Test (python3, no network, no cluster) of the permission rules of automated sessions, .claude/settings.json (ADR-0012, WP-0001), in the model
-# chosen by the owner on 2026-12-12:
-#   - signing (gpg, git tag, helm --sign), the tooling that releases, packages, archives or publishes, aws, helm push/plugin/--post-renderer, git
-#     configuration injection (-c, --output, --config-env, --exec-path, GIT_* variables), git merge and Secret reads (oc get secret) are asked;
-#   - git push, make sync-pull and ./sx-helm syncfroms3 are allowed (a session can push and refresh the local mirror without a prompt);
-#   - the S3 deletion and mirror upload commands (make sync-push, make delete, aws s3 rm, aws s3 sync --delete, ...) and the git push forms that
-#     overwrite or delete remote refs (--force, -f, --delete, -d, :ref, +ref, --mirror, --prune) are denied, alone or in a compound command, and
-#     deny wins; a plain push of a branch or a tag is allowed;
-#   - the read-only and test commands stay allowed;
-#   - arbitrary code and file writes (python3 -, python3 -c, cat > file), oc patch and oc annotate are not allowed;
-#   - no local permission file (.claude/settings.local.json) is tracked, and it is ignored by git.
+# Test (python3, no network, no cluster) of the permission rules of automated sessions, .claude/settings.json (ADR-0012), in the model the owner
+# chose on 2026-12-13 ("empty allow"):
+#   - allow is EMPTY: an allow rule with free arguments runs code through shell features (process substitution, redirections with globs,
+#     quotes inside option names, a crafted .git in another directory), so every command that is neither asked nor denied is decided by the
+#     auto mode;
+#   - the release tooling typed directly, git am/merge/commit, signing and tags, aws, Secret reads, cluster writes, kubectl, helm install/upgrade/
+#     uninstall/push/plugin/--post-renderer and remote charts, the git forms that write or run code, command substitution ($( ) and backticks)
+#     and any redirection to a file (2>&1 stays free) ask;
+#   - the S3 deletion, overwrite and bucket or iam changes, the mirror upload, make delete, and the git push forms that overwrite or delete remote
+#     refs or carry quotes or backslashes are denied; deny wins;
+#   - every asked and denied rule also applies behind a wrapper (VAR=x, env, nice, timeout);
+#   - Edit and Write are denied on the trusted tooling (project-relative paths);
+#   - no defaultMode, no hooks or apiKeyHelper, no additionalDirectories, no home path in the file, and the local permission file is not tracked
+#     and is ignored.
 set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 command -v python3 >/dev/null 2>&1 || { echo "FAIL python3 is not installed"; exit 1; }
@@ -17,7 +20,6 @@ TRACKED=$(git -C "$ROOT" ls-files .claude 2>/dev/null; echo "git-exit:$?")
 IGNORED=$(git -C "$ROOT" check-ignore .claude/settings.local.json 2>&1; echo "exit:$?")
 exec python3 -I - "$ROOT" "$TRACKED" "$IGNORED" <<'PY'
 import json, os, re, sys
-
 root, tracked, ignored = sys.argv[1:4]
 PASS = FAIL = 0
 
@@ -32,16 +34,18 @@ def check(ok, msg):
         print('FAIL ' + msg)
 
 
-perm = json.load(open(os.path.join(root, '.claude/settings.json')))['permissions']
+raw = open(os.path.join(root, '.claude/settings.json')).read()
+settings = json.loads(raw)
+perm = settings['permissions']
 
 
 def rules(kind):
     out = []
     for r in perm.get(kind, []):
-        m = re.fullmatch(r'Bash\((.*)\)', r)
+        m = re.fullmatch(r'Bash\((.*)\)', r, re.S)
         if m:
             pat = '.*'.join(re.escape(p) for p in re.split(r'\*+', m.group(1)))
-            if pat.endswith(r'\ .*') and m.group(1).count('*') == 1:  # a trailing " *" as the only wildcard also matches the bare command, as in Claude Code
+            if pat.endswith(r'\ .*') and m.group(1).count('*') == 1:  # a trailing " *" as the only wildcard also matches the bare command
                 pat = pat[:-len(r'\ .*')] + r'(\ .*)?'
             out.append((r, re.compile(pat, re.S)))
     return out
@@ -57,82 +61,105 @@ def simple(cmd):
     return 'prompt'
 
 
+def split(cmd):
+    # split on && || ; | & outside quotes (not the & of 2>&1 or &>), as Claude Code checks each command of a compound one
+    parts, cur, q, i = [], '', None, 0
+    while i < len(cmd):
+        ch = cmd[i]
+        if q:
+            cur += ch
+            if ch == q:
+                q = None
+        elif ch in '"\'':
+            q = ch
+            cur += ch
+        elif cmd.startswith('&&', i) or cmd.startswith('||', i):
+            parts.append(cur)
+            cur = ''
+            i += 1
+        elif ch in ';|\n':
+            parts.append(cur)
+            cur = ''
+        elif ch == '&' and not (i and cmd[i - 1] in '<>') and not cmd.startswith('&>', i):
+            parts.append(cur)
+            cur = ''
+        else:
+            cur += ch
+        i += 1
+    parts.append(cur)
+    return [p.strip() for p in parts if p.strip()] or [cmd]
+
+
 def effective(cmd):
-    # Claude Code checks each command of a compound one (&&, ||, ;, |) on its own: one denied part denies the whole, else one asked part asks,
-    # and the whole is allowed only when every part is. A single command is checked as it is.
-    parts = [p.strip() for p in re.split(r'&&|\|\||;|\|', cmd) if p.strip()] or [cmd]
-    kinds = [simple(p) for p in parts]
+    kinds = [simple(p) for p in split(cmd)]
     for kind in ('deny', 'ask', 'prompt'):
         if kind in kinds:
             return kind
     return 'allow'
 
 
-DENY = ['./sx-helm synctos3', './sx-helm synctos3 --delete', '/home/cl/ClaudeCode/helm-repository/sx-helm synctos3',
-        './sx-helm cluster-nmstate delete', './sx-helm cluster-nmstate delete yes', 'make sync-push', 'make delete CHART=cluster-nmstate',
-        'make delete CHART=cluster-nmstate FORCE_DELETE=yes', 'make -C /tmp/x sync-push', 'aws s3 rm s3://bucket/stable --recursive',
-        'aws s3 sync . s3://bucket/stable --delete', 'aws s3 sync --delete . s3://bucket/stable', 'aws s3api delete-object --bucket bucket --key k',
-        'aws --profile p s3 rm s3://bucket/x', 'aws --region eu-west-3 s3 sync . s3://bucket --delete',
-        'aws --profile p s3api delete-object --bucket b --key k', 'aws s3api delete-objects --bucket bucket --delete file://x.json',
-        'cd /tmp/x && make sync-push', 'true; make delete CHART=x', 'cd /tmp/x && aws s3 rm s3://b/x', 'git push --force origin devel',
-        'git push -f origin devel', 'git push origin devel --force', 'git push origin devel -f', 'git push --force-with-lease origin devel',
-        'git push origin devel --force-with-lease=devel:abc', 'git push --force-if-includes origin devel', 'git -C /tmp/x push --force origin devel',
-        'git -C /tmp/x push origin devel -f', 'git push --delete origin old', 'git push -d origin old', 'git push origin --delete old',
-        'git push origin :old', 'git push origin :refs/tags/21.3.1', 'git -C /tmp/x push origin :old', 'git -C /tmp/x push --delete origin old',
-        'git push origin +devel', 'git push origin +devel:master', 'git push gitlab +HEAD:stable', 'git push --mirror gitlab',
-        'git push --prune origin', 'git push origin devel && git push --force origin master', 'cd /tmp/x && git push -f origin devel',
-        'true; git push origin :old', 'git push origin devel | git push --delete origin x']
-ASK = ['make publish', 'make publish-devel', 'make publish-chart CHART=cluster-nmstate', 'make release CHART=cluster-nmstate', 'make release-charts',
-       'make release-all', 'make archive', './sx-helm cluster-nmstate release', './sx-helm cluster-nmstate release 21.3.1 x', './sx-helm publish',
-       './sx-helm publish-devel', './sx-helm release-charts', './sx-helm archive', './sx-helm cluster-nmstate publish',
-       'aws s3 cp x s3://bucket/stable/x', 'aws s3 mv s3://bucket/a s3://bucket/b', 'git tag -s 21.3.1 -m x', 'git merge devel', 'gpg --sign x',
-       'helm package charts/x --sign --key k', 'helm package --sign --key k charts/x', './sx-helm cluster-nmstate package', './sx-helm package-all',
-       'make package CHART=cluster-nmstate', 'make package-all', 'helm plugin install https://example.com/p',
-       'helm template x charts/x --post-renderer ./evil', 'helm --post-renderer ./evil template x charts/x', 'helm push x.tgz oci://example.com',
-       'helm lint charts/x --sign', 'git -c user.name=x push origin devel', 'git -C /tmp/x tag -s v1', 'git -C /tmp/x merge devel',
-       'git -C . -c core.fsmonitor=x status', 'git -c core.pager=x log', 'git -C /tmp/x -c diff.external=x diff',
-       'git -C /tmp/x --config-env=core.fsmonitor=V status', 'git --exec-path=/tmp/x status',
-       'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=x git -C . status', 'GIT_EXTERNAL_DIFF=x git -C . diff',
-       'GIT_EXEC_PATH=/tmp/x git status', 'git diff --output=/tmp/x', 'git diff HEAD --output /tmp/x', 'git -C /tmp/x diff --output=/tmp/x',
-       'git log -p --output=/tmp/x', 'git -C /tmp/x show HEAD --output=/tmp/x',
-       '/home/cl/.vscode-oss/extensions/redhat.vscode-openshift-connector-1.21.1-linux-x64/out/tools/linux/oc get secret x -n y -o yaml',
-       '/home/cl/.vscode-oss/extensions/redhat.vscode-openshift-connector-1.21.1-linux-x64/out/tools/linux/oc get -n y secrets',
-       'make archive-legacy', 'git -C . tag -s x', 'git -C . tag', 'cd /tmp/x && make release CHART=cluster-nmstate', 'cd /tmp/x && make publish',
-       'cd /tmp/x && make archive', 'cd /tmp/x && ./sx-helm archive', 'cd /tmp/x && ./sx-helm cluster-nmstate release',
-       'cd /tmp/x && ./sx-helm cluster-nmstate package', 'cd /tmp/x && git tag -s v1', 'cd /tmp/x && gpg --sign x',
-       'cd /tmp/x && aws s3 cp x s3://bucket/x', 'cd /tmp/x && helm package charts/x --sign --key k',
-       'cd /tmp/x && helm template x charts/x --post-renderer ./evil', 'true && oc get secret x', 'cd /tmp/x && helm push x.tgz oci://example.com',
-       'helm --debug push x.tgz oci://example.com', 'helm --kube-context c plugin install https://example.com/p',
-       'cd /tmp/x && helm plugin install https://example.com/p', 'cd /tmp/x && ./sx-helm -v archive']
-ALLOW = ['helm template x charts/x', 'helm lint charts/x', '.github/scripts/ci-check.sh static', './.github/scripts/ci-check.sh argocd',
-         'tests/lasuite/root.sh', './tests/security/permissions.sh', 'git status --short', 'git status', 'git -C /tmp/x status',
-         'git -C /tmp/x status --short', 'git -C /tmp/x log --oneline -3', 'git -C /home/cl/helm-rebuild/r diff --stat', 'git -C /tmp/x show HEAD',
-         'git log --oneline -3', 'git diff --stat', 'git show HEAD', './sx-helm list', './sx-helm changed-charts', 'make sync-pull',
-         './sx-helm syncfroms3', 'git push origin master', 'git push gitlab stable', 'git -C /tmp/x push origin master', 'git push --tags origin',
-         'git push origin devel', 'git push origin 21.3.473', 'git push -u origin feature-fix', 'git push origin HEAD:devel',
-         'git push --follow-tags origin devel', 'git push origin refs/tags/21.3.473', 'git -C /tmp/x push origin devel',
-         'git -C /tmp/x push origin 21.3.473', 'git push --dry-run origin devel', 'git push origin devel feature-force',
-         'git push origin feature-helm-push', 'git push origin helm-repository', 'git -C /tmp/x push origin helm-plugin']
-NOT_ALLOWED = ['git -C /tmp/x checkout master', 'git -C /tmp/x reset --hard', 'git -C /tmp/x statusfoo', 'git -C /tmp/x config core.fsmonitor x', 'echo x > .claude/settings.json', 'echo x', 'git statusfoo', 'python3 -', "python3 -c 'import os'", 'cat > /tmp/x', './sx-helm cluster-nmstate info', './sx-helm anything', './sx-helm release',
-               '/home/cl/.vscode-oss/extensions/redhat.vscode-openshift-connector-1.21.1-linux-x64/out/tools/linux/oc patch node x',
-               '/home/cl/.vscode-oss/extensions/redhat.vscode-openshift-connector-1.21.1-linux-x64/out/tools/linux/oc annotate node x a=b']
+DENY = ['make sync-push', 'make delete CHART=x', 'make -C /tmp/x sync-push', './sx-helm synctos3', 'sx-helm x delete', 'aws s3 rm s3://b/x --recursive',
+        'aws s3 sync . s3://b --delete', 'aws s3api delete-object --bucket b --key k', 'aws --profile p s3 rm s3://b/x', 'aws s3 rb --force s3://b',
+        'aws s3 mv s3://b/a s3://b/b', 'aws s3api put-bucket-policy --bucket b --policy file://p', 'aws s3api put-object --bucket b --key k --body f',
+        'aws s3 cp f s3://b/stable/x.tgz', 'aws --profile p s3 cp f s3://b/x', 'aws iam create-access-key', 'git push --force origin devel',
+        'git push -f origin devel', 'git push origin devel --force-with-lease', 'git push --delete origin x', 'git push -d origin x', 'git push origin :x',
+        'git push origin +devel', 'git push --mirror gitlab', 'git push --prune origin', 'git -C /tmp/x push --force origin devel',
+        "git push origin '+devel'", 'git push origin "--force" devel', 'git push origin x\\ y',
+        'X=1 make sync-push', 'env make delete CHART=x', 'timeout 5 aws s3 rb s3://b', 'nice git push --force origin devel', 'AWS_PROFILE=p aws s3api delete-object --bucket b --key k',
+        'cd /tmp/x && make sync-push', 'true; git push origin :x', 'git push origin devel | git push --delete origin x',
+        'git push --mirr gitlab', 'git push --prun origin', 'git push --delet origin x', 'aws s3 sync . s3://b/stable', 'aws s3api copy-object --bucket b --key k --copy-source b/x',
+        'git log\ngit push --force origin devel', '/abs/path/sx-helm synctos3', '/abs/sx-helm chart-x delete', 'git push --de origin x', 'git push --mi gitlab',
+        'git send-pack git@github.com:x/y devel', 'git http-push https://x devel', 'gh api -X DELETE repos/x/y/git/refs/tags/1', 'gh api repos/x/y/rulesets',
+        'gh repo delete x/y --yes', 'gh release delete v1', 'aws codecommit delete-repository --repository-name x', 'aws configure set x y',
+        'aws sts assume-role --role-arn a --role-session-name s', 'aws s3api create-multipart-upload --bucket b --key k', 'aws s3api upload-part --bucket b',
+        'aws s3control put-public-access-block', 'aws s3 website s3://b']
+ASK = ['make release CHART=x', 'make release-charts', 'make release-all', 'make publish', 'make package CHART=x', 'make archive', 'INTERACTIVE=false VERSION=1.2.3 make release CHART=x',
+       './sx-helm cluster-x release', './sx-helm publish', './sx-helm x package', './sx-helm archive', 'git am --keep-non-patch -q x.patch', 'git merge -q --no-edit devel',
+       'git commit -q -m x', 'git -C /tmp/x merge devel', 'gpg --sign x', 'GNUPGHOME=/tmp/g gpg --sign x', 'git tag -s v -m x', 'git -C . tag', 'helm package charts/x --sign --key k',
+       'git push -q origin refs/tags/21.3.477', 'git push --tags origin', 'git push origin HEAD:refs/tags/x',
+       'aws s3 ls', 'env aws s3 ls', 'oc get secret x -o yaml', 'oc get -n x secrets', 'oc get -n x SECRETS', 'oc get Secret x', 'oc get --raw /api', 'oc get pods --server https://x',
+       'oc get pods --token t', 'oc extract secret/x', 'oc create secret generic d --from-file=a=b', 'oc apply -f x.yaml', 'oc delete pod x', 'oc patch node x', 'oc annotate secret x a=b',
+       'oc label secret x a-', 'oc set data secret/x --from-file=a=b', 'oc adm policy add-cluster-role-to-user cluster-admin u', 'oc exec pod -- sh', 'oc rsh pod',
+       'oc debug node/x', 'oc cp f pod:/x', 'oc scale deploy x --replicas=0', 'oc rollout restart deploy/x', 'kubectl get pods', 'helm install x c', 'helm upgrade x c',
+       'helm uninstall x', 'helm template x c --dry-run=server', 'helm template x c --validate', 'helm template x c --output-dir /tmp/x', 'helm template x oci://example.com/c',
+       'helm push x.tgz oci://example.com', 'helm plugin install https://example.com/p', 'helm template x c --post-renderer ./evil',
+       'git -C . status', 'git -C /tmp/x log', 'git config core.fsmonitor x push', 'git reset --hard HEAD~3 push', 'git update-ref refs/heads/stable HEAD',
+       'git apply --check --apply x.patch', 'git -c core.pager=x log', 'git diff --output=/tmp/x', 'git log --config-env=a=b', 'git --exec-path=/tmp/x status',
+       'git fetch --upload-pack=/tmp/x origin', 'git ls-remote -u /tmp/x origin', 'git push --receive-pack=/tmp/x origin devel', 'git diff --no-index a b',
+       'GIT_CONFIG_COUNT=1 git status', 'GIT_EXTERNAL_DIFF=x git diff', 'MAKEFLAGS=--eval=x make sync-pull',
+       'git log $(id)', 'git log `id`', 'git log -1 --format=x > ~/.config/git/config', 'git rev-parse --git-dir > .claude/settings.json', 'git log > .cla*/x',
+       'git log >> x', 'git log >x', 'git status 2>/dev/null', 'git log | tee .tools/x', 'git show HEAD:x | tee -a ~/.ssh/authorized_keys', 'git log > "x"',
+       '/usr/local/bin/aws s3 rm s3://b/x', 'python3 -m awscli s3 mv s3://b/a s3://b/b', 'bash -c "aws s3api put-object --bucket b"', 'routerSyncToS3', 'x routerChartDelete y',
+       'xargs git push --force', 'env -i make sync-push']
+ALLOW = []
+FORMER_ALLOW = ['git status', 'git status --short', 'git log --oneline -3', 'git log 2>&1', 'git diff --stat', 'git show HEAD', 'git rev-parse --short HEAD', 'git cat-file -t x',
+         'git verify-tag --raw 21.3.476', 'git patch-id --stable', 'git for-each-ref refs/tags', 'git describe --tags', 'git branch --show-current', 'git fetch -q origin',
+         'git fetch origin', 'git fetch -q origin --tags', 'git ls-remote origin refs/heads/devel', 'git ls-remote gitlab refs/tags/21.3.476', 'git checkout devel',
+         'git checkout -q stable', 'git push origin devel', 'git push -q origin devel master stable', 'git push gitlab stable', 'git push -q gitlab devel master',
+         'helm template x charts/x -f v.yaml', 'helm lint charts/x', 'helm show values charts/x', 'helm verify x.tgz', 'oc get pods -n x', 'sha256sum x.patch', 'sleep 5', 'cat']
+NOT_ALLOWED = ['make sync-pull', './sx-helm syncfroms3', './sx-helm list', 'bash tests/security/sandbox.sh', 'tests/lasuite/root.sh', '.tools/release-preflight.sh',
+               'jq . f', 'git checkout -- .', 'git checkout origin/x -- .tools', 'git branch -D devel', 'git push -qd origin x', 'git push origin devel push', 'git fetch --all',
+               'git ls-remote /tmp/x', 'python3 -c x', 'echo x', 'cp x .tools/x', "perl -e 'x' git log", 'git log & rm -rf x']
 
-for label, cmds, want in (('denied', DENY, {'deny'}), ('asked or denied', ASK, {'ask', 'deny'}), ('allowed', ALLOW, {'allow'}), ('not allowed', NOT_ALLOWED, {'prompt', 'ask', 'deny'})):
+for label, cmds, want in (('denied', DENY, {'deny'}), ('asked or denied', ASK, {'ask', 'deny'}), ('not allowed', NOT_ALLOWED + FORMER_ALLOW, {'prompt', 'ask', 'deny'})):
     bad = [c + ' -> ' + effective(c) for c in cmds if effective(c) not in want]
     check(not bad, '%d commands %s%s' % (len(cmds), label, (' (wrong: %s)' % '; '.join(bad[:3])) if bad else ''))
-FORCED = ['git push --force origin devel', 'git push origin devel -f', 'git push --force-with-lease origin devel', 'git push origin +devel', 'git push --delete origin old', 'git push origin :old',
-          'git -C /tmp/x push --force origin devel', 'git -C /tmp/x push origin :old', 'git push --mirror gitlab', 'git push --prune origin']
-unmatched = [c for c in FORCED if not any(rx.fullmatch(c) for _, rx in R['allow'])]
-check(not unmatched and all(effective(c) == 'deny' for c in FORCED), 'force and delete pushes match an allow rule (git push*, git * push*) and are still denied: deny wins (%d forms)' % len(FORCED))
-REQUIRED_ASK = ['Bash(gpg *)', 'Bash(git tag*)', 'Bash(git * tag*)', 'Bash(helm *--sign*)', 'Bash(*helm *--sign*)', 'Bash(*oc get *secret*)', 'Bash(aws *)', 'Bash(make publish*)',
-                'Bash(make *publish*)', 'Bash(*sx-helm *publish*)', 'Bash(make release*)', 'Bash(make *release*)', 'Bash(*sx-helm *release*)', 'Bash(make *package*)',
-                'Bash(*sx-helm *package*)', 'Bash(make archive*)', 'Bash(make *archive*)', 'Bash(*sx-helm archive*)', 'Bash(*sx-helm *archive*)', 'Bash(*helm push*)', 'Bash(helm * push*)', 'Bash(*helm plugin*)', 'Bash(helm * plugin*)', 'Bash(helm push*)', 'Bash(helm plugin*)',
-                'Bash(helm *--post-renderer*)', 'Bash(*helm *--post-renderer*)', 'Bash(git merge*)', 'Bash(git * merge*)', 'Bash(git *-c *)', 'Bash(git *--output*)',
-                'Bash(git *--config-env*)', 'Bash(git *--exec-path*)', 'Bash(*GIT_CONFIG*)', 'Bash(*GIT_EXTERNAL_DIFF*)', 'Bash(*GIT_EXEC_PATH*)']
-check([r for r in REQUIRED_ASK if r not in perm.get('ask', [])] == [], 'the %d rules that must ask are all in ask (%s missing)' % (len(REQUIRED_ASK), ', '.join(r for r in REQUIRED_ASK if r not in perm.get('ask', [])) or 'none'))
-check(len(perm.get('deny', [])) == 28, 'the deny list has its 28 rules (12 for S3 and the mirror, 16 for force push and remote ref deletion)')
-check(not [r for r in perm.get('allow', []) if re.search(r'release|publish|archive|package|tag|gpg|aws|secret|sync-\*|sync-push|delete', r)], 'no allow rule names a release, publish, archive, package, tag, gpg, aws, Secret or delete command')
-check(not any(re.fullmatch(r'Bash\(\./sx-helm \*+\)', r) for r in perm.get('allow', [])), 'no blanket ./sx-helm rule in allow')
+
+check(set(settings) == {'permissions'} and set(perm) <= {'allow', 'ask', 'deny', 'additionalDirectories'},
+      'the settings hold only permissions (allow, ask, deny, additionalDirectories): no sandbox, hooks, statusLine, MCP or other key')
+check(perm.get('allow') == [], 'the allow list is empty (every command that is neither asked nor denied is decided by the auto mode)')
+check(not [k for k in ('hooks', 'apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'otelHeadersHelper') if k in settings], 'no hooks or credential helpers in the repository settings')
+base_ask = [r for r in perm.get('ask', []) if r.startswith('Bash(') and not r.startswith('Bash(*')]
+base_deny = [r for r in perm.get('deny', []) if r.startswith('Bash(') and not r.startswith('Bash(*')]
+check(all('Bash(* %s' % r[5:] in perm.get('ask', []) for r in base_ask), 'each asked rule also asks behind a wrapper (%d)' % len(base_ask))
+check(len(base_deny) >= 40 and all('Bash(* %s' % r[5:] in perm.get('deny', []) for r in base_deny), 'each denied rule also denies behind a wrapper (%d)' % len(base_deny))
+TRUSTED = ['/.tools/**', '/.claude/**', '/Makefile', '/sx-helm', '/CLAUDE.md', '/.git/**', '/tests/**', '/.github/**', '/docs/pgp_keys.asc', '/docs/repos/**', '/.readthedocs.yaml', '/mkdocs.yml',
+           '**/.git/**', '/.gitlab-ci.yml', '/.gitlab/**', '/argocd/**', '/.reposync/**', '**/CLAUDE.md', '/.mcp.json', '/docs/install/**', '/artifacthub-repo.yml', '/.gitattributes', '/.gitmodules',
+           '/docs/ga.js', '/docs/_config.yml', '/docs/adr/**', '/.vscode/**', '/.envrc', '/.devcontainer/**', '/.pre-commit-config.yaml', '/.githooks/**', '/platform/**']
+check(all('%s(%s)' % (t, p) in perm.get('deny', []) for t in ('Edit', 'Write') for p in TRUSTED), 'Edit and Write are denied on the trusted tooling (%d paths, project-relative)' % len(TRUSTED))
+check('defaultMode' not in perm and 'defaultMode' not in settings, 'no defaultMode in the repository settings (the owner sets it in his own settings)')
+check(perm.get('additionalDirectories', []) == [], 'no additionalDirectories (a crafted .git under /tmp is out of reach of the file tools)')
+check('/home/' not in raw and 'env' not in settings, 'no home path and no env block in the repository settings (machine paths belong to the local file)')
 names = [l for l in tracked.splitlines() if not l.startswith('git-exit:')]
 check('git-exit:0' in tracked.splitlines()[-1:] and not [n for n in names if re.search(r'settings\.local\.json|\.local\.', n)], 'git ls-files .claude lists no local permission file')
 check(ignored.splitlines()[-1:] == ['exit:0'], '.claude/settings.local.json is ignored by git')

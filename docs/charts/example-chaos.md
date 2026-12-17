@@ -1,7 +1,8 @@
 # ![example-chaos](https://helm-repository.readthedocs.io/en/latest/img/example-chaos.svg "Example Chart : Chaos") Example Chart : Chaos
 [![Artifacthub](https://img.shields.io/badge/ArtifactHub-STARTX_example--chaos-E28A2B.svg)](https://artifacthub.io/packages/search?ts_query_web=example+chaos+startx)
 
-> **Deprecated** : this chart is no longer maintained and will not receive new features. Use the
+> **Retired** : this chart is retired. No release includes it any more (`RETIRED_CHARTS` in `.tools/config`), it receives no new
+> feature and no fix. Use the
 > [chaos-xxx charts](https://helm-repository.readthedocs.io#chaos-helm-charts) instead :
 > [chaos-cerberus](https://helm-repository.readthedocs.io/en/latest/charts/chaos-cerberus) (cluster health watchdog),
 > [chaos-kraken](https://helm-repository.readthedocs.io/en/latest/charts/chaos-kraken) (krkn chaos scenarios),

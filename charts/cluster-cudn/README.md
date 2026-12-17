@@ -162,7 +162,7 @@ nncp:
           state: present
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : STARTX demo tenants (`startx-cudn-blue` on a Layer2 primary cluster network, `startx-cudn-green` on a Layer3 namespaced network), see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-cudn/values-startx.yaml)
 - **startx_noinfra** : same content, used by the ArgoCD examples, see [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-cudn/values-startx_noinfra.yaml)
@@ -295,3 +295,4 @@ the `k8s.ovn.org/user-defined-network-protection` finalizer added by OVN-Kuberne
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |

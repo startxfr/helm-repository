@@ -102,7 +102,7 @@ Set `operator.operatorGroup.enabled=false` when an OperatorGroup already exists 
 (for example created by the `operatorLoki` or `operatorElastic` block of another STARTX chart): a namespace must
 hold a single OperatorGroup.
 
-#### Other available values
+#### Other values files
 
 - **startx** : Loki log store placed on the infra nodes with full STARTX context (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-loki/values-startx.yaml))
 - **startx_noinfra** : same deployment without infra node placement (see [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-loki/values-startx_noinfra.yaml))
@@ -311,3 +311,4 @@ Rendering fails when no store is set or when no key source is provided.
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |

@@ -33,6 +33,7 @@ Conventions of all the shell scripts:
 | `dvo-matrix.py`, `dvo-matrix2.py` | see the header | cluster-dvo input matrix, before/after |
 | `scenario_keys.py`, `krkn-run.sh` | see the header | krkn scenario keys against the upstream examples, and a krkn run in a pod |
 | `prove-newchart.sh` | `<SRC> <NEW> <SRCSHORT> <SHORT>` | runs the commands of the `/new-chart` skill literally on a clean copy and the CI modes after it |
+| `patch-check.sh` | `<patch> <base-commit>` | sha256 and patch-id of the file, `git apply --check` on a clean archive of the base, README equal to its docs copy for each changed chart; `CI_CHECK=1` runs ci-check from the patched tree, which **executes repository code** (helm 3.14 or newer first on PATH): refused when the patch touches `.github/`, `.gitlab*`, `.tools/`, `tests/`, `Makefile`, `sx-helm` or `.githooks`, or sets an executable mode; run it under `.tools/sandbox` with `KUBECONFIG=/dev/null`, on a reviewed patch only; `EXPECT_SHA256` or `EXPECT_PATCH_ID` pin the reviewed file; renamed, copied and symlinked files fail the check |
 
 ## Generators used for the README conventions (already applied, kept as a record)
 

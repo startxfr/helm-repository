@@ -1066,6 +1066,12 @@
                                 "title": "Template the destinations",
                                 "description": "Run the destinations through the Helm tpl function with {vars: application.vars, Values}. Default false.",
                                 "default": false
+                            },
+                            "guard": {
+                                "type": "boolean",
+                                "title": "Guard of the La Suite root",
+                                "description": "Run the guard of the La Suite numerique root (cluster-argocd.lasuiteGuard) for this AppProject: it validates application.vars and the perimeter of the root before anything is rendered, even when no Application is rendered, and fails the render. Default false.",
+                                "default": false
                             }
                         }
                     }

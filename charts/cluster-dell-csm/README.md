@@ -87,7 +87,7 @@ helm install cluster-dell-csm startx/cluster-dell-csm -f my-array.yaml \
   --set volumeSnapshotClasses.enabled=true
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : Dell CSM driver, storage classes and snapshot class with full STARTX context and infra nodes placement (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-dell-csm/values-startx.yaml))
 - **startx_noinfra** : same deployment without infra nodes placement (see [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-dell-csm/values-startx_noinfra.yaml))
@@ -295,3 +295,4 @@ Rendering fails when no store is set or when the `config` key is not provided.
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |

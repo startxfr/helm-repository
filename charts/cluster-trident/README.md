@@ -73,7 +73,7 @@ helm install cluster-trident-operator startx/cluster-trident --set project.enabl
 helm install cluster-trident-instance startx/cluster-trident -f my-backends.yaml --set project.enabled=false,operator.enabled=false,orchestrator.enabled=true,backends.enabled=true,storageClasses.enabled=true,volumeSnapshotClasses.enabled=true
 ```
 
-#### Other available values
+#### Other values files
 
 - **startx** : Trident operator, orchestrator, ONTAP-NAS backend and storage classes (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-trident/values-startx.yaml))
 
@@ -149,3 +149,4 @@ The backend credentials must be provided by overriding `backends.list` in the `c
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |

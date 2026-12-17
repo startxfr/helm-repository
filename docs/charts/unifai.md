@@ -137,7 +137,7 @@ spec:
   source:
     repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
     chart: unifai
-    targetRevision: 21.3.470
+    targetRevision: 21.3.501
     helm:
       values: |
         stack:
@@ -168,7 +168,7 @@ spec:
   source:
     repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
     chart: unifai
-    targetRevision: 21.3.470
+    targetRevision: 21.3.501
     helm:
       # The definitions belong to the operator Application
       skipCrds: true
@@ -407,3 +407,4 @@ kubectl -n unifai logs deploy/unifai-operator-controller-manager
 | 21.3.418 | 2026-11-23 | commit a stable release of all charts |
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
+| 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |

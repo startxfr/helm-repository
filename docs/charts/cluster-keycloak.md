@@ -45,7 +45,7 @@ xxxxxx TO DO xxxxxx
 helm install startx/cluster-keycloak
 ```
 
-## Other available values
+## Values files
 
 - **startx** : Keycloak operator (see [values.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-keycloak/values-startx.yaml))
 

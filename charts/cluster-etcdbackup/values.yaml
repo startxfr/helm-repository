@@ -49,14 +49,17 @@ etcdBackup:
   failedJobsHistoryLimit: 3
   startingDeadlineSeconds: 600
 
-  # S3 destination (non-sensitive)
+  # S3 destination (non-sensitive). The bucket must be dedicated to the etcd backups of one cluster:
+  # the backups are written at its root, in one folder per run (etcd-backup-<date>).
   s3_endpoint: ""
+  # Only used as the local name (alias) of the object store in the backup script, never sent as a region.
+  # The characters that the alias does not accept are replaced, and an empty value becomes "backup".
   s3_region: ""
   s3_bucket_name: ""
 
   # S3 credentials. Two modes:
   #  1. Inline: leave `secretName` empty and fill `s3_access_key` + `s3_secret_key`.
-  #     The chart will render a Secret named "<release>-etcd-backup-s3" of type Opaque.
+  #     The chart will render a Secret named "etcd-backup-s3" of type Opaque.
   #  2. External: set `secretName` to an existing Secret in the same namespace
   #     containing keys `OCP_BACKUP_S3_ACCESS_KEY` and `OCP_BACKUP_S3_SECRET_KEY`.
   s3_secret:
@@ -64,21 +67,66 @@ etcdBackup:
     s3_access_key: ""
     s3_secret_key: ""
 
-  # Retention (passed through to the backup script)
+  # Retention. retention_mode tells who deletes the old backups:
+  #  - lifecycle (default): the backup script sets one expiration rule of keep_days days on the whole bucket.
+  #    The object store must support the S3 lifecycle API; keep_count is not used.
+  #  - prune: the job deletes the old backups itself after a successful upload, for an object store without
+  #    lifecycle API or a bucket with other data. A backup is deleted when it is older than keep_days days and
+  #    is not one of the keep_count most recent ones (0 disables one of the two rules).
+  #  - none: nothing is deleted by the chart.
+  retention_mode: lifecycle
   keep_days: 30
   keep_count: 10
+  # A backup that could not be uploaded stays in /var/tmp/etcd-backup on the control plane node and is uploaded
+  # by the next run on that node. Maximum number kept on a node, the backup of the run included (0: no limit).
+  keep_pending: 0
+
+  # Encryption of the backups on the control plane node, before the upload. Without it the bucket holds in clear the
+  # etcd snapshot and the archive of the static resources, which carries the encryption keys of etcd.
+  # It needs retention_mode prune or none, and OpenSSL 3.2 or later on the control plane nodes (checked by the job).
+  encryption:
+    enabled: false
+    # RSA public key in PEM format (-----BEGIN PUBLIC KEY-----), 2048 bits or more, that the backups are encrypted
+    # for. Its private key is only needed to restore: it never goes in the cluster nor in a values file.
+    publicKey: ""
+
+  # DNS policy of the pods, which use the host network. ClusterFirst (default) resolves with the DNS of the node:
+  # the Services of the cluster are not resolved. ClusterFirstWithHostNet resolves them, for an S3 endpoint
+  # hosted in the cluster.
+  dnsPolicy: ClusterFirst
+
+  # Extra environment variables of the backup and restore containers (list of container env entries: name and
+  # value, or valueFrom), for example HTTP_PROXY, HTTPS_PROXY and NO_PROXY on a cluster with a cluster-wide proxy.
+  extraEnv: []
 
   # Custom CA bundle for S3 endpoint (self-signed or private CA)
   useS3Ca: false
   # PEM-encoded CA bundle, inserted verbatim into the s3-ca ConfigMap.
   s3CaCert: ""
 
-  # Alerting — minutes since last successful backup before the alert fires.
+  # Alerting — hours since last successful backup before the alert fires.
   # The default expression checks for >24h without a success.
+  # The rules are evaluated by the platform monitoring when the namespace carries the label
+  # openshift.io/cluster-monitoring: "true" (set by the project values below), otherwise by the monitoring of
+  # user-defined projects when it is enabled.
   alerting:
     enabled: true
     noBackupForHours: 24
     severity: critical
+
+# Restore preparation: a suspended CronJob used as a job template, which downloads one backup of the bucket on a
+# control plane node. It uses the S3 settings of etcdBackup and restores nothing: see the Procedures of the README
+etcdRestore:
+  enabled: false
+  # Backup to download: latest (the most recent complete backup), the name of a backup folder of the bucket
+  # (etcd-backup-2026-01-31T00:00:07+00:00), or list to only print the backups of the bucket.
+  backup: latest
+  # Control plane node that receives the backup (value of its kubernetes.io/hostname label).
+  # Empty: any control plane node, named in the log of the job.
+  node: ""
+  # Directory of the node that receives the backup, in one sub-directory per backup. Below /home/core only (the restore pod is
+  # privileged and runs chmod 700 on it): any other path is refused.
+  directory: /home/core/assets/etcd-restore
 
 # Configuration of the project (see https://helm-repository.readthedocs.io/en/latest/charts/project)
 project:

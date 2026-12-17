@@ -33,7 +33,15 @@ fi
 
 CHARTS=("$@")
 if [[ ${#CHARTS[@]} -eq 0 ]]; then
-    for d in charts/*/; do [[ -f $d/Chart.yaml ]] && CHARTS+=("$(basename "$d")"); done
+    # a retired chart (RETIRED_CHARTS in .tools/config) is not part of a new release: it is not expected on the indexes
+    RETIRED=$(bash -c 'source .tools/config >/dev/null 2>&1; echo "${RETIRED_CHARTS:-}"')
+    read -r -a RETIRED_LIST <<< "$RETIRED"
+    for d in charts/*/; do
+        [[ -f $d/Chart.yaml ]] || continue
+        c=$(basename "$d")
+        [[ " ${RETIRED_LIST[*]} " == *" $c "* ]] && { echo "note  $c is retired (RETIRED_CHARTS): not checked"; continue; }
+        CHARTS+=("$c")
+    done
 fi
 # names of the internal charts (a dependency on one of them must be pinned on the release version)
 for d in charts/*/; do [[ -f $d/Chart.yaml ]] && basename "$d"; done > "$W/internal.txt"

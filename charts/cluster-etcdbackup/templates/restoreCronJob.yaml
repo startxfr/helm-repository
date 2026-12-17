@@ -1,0 +1,129 @@
+{{- $restore := .Values.etcdRestore | default dict -}}
+{{- if $restore.enabled }}
+{{- $ns := .Values.etcdBackup.namespace | default "etcd-backup" -}}
+{{- $image := include "etcd-backup.image" . -}}
+{{- $backup := $restore.backup | default "latest" | toString -}}
+{{- $dir := $restore.directory | default "/home/core/assets/etcd-restore" | toString | trimSuffix "/" -}}
+{{- if not (regexMatch "^(latest|list|etcd-backup-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2})$" $backup) }}
+{{- fail (printf "cluster-etcdbackup: etcdRestore.backup must be latest, list or the name of a backup folder of the bucket, like etcd-backup-2026-01-31T00:00:07+00:00 (got %q)" $backup) }}
+{{- end }}
+{{- /* the restore pod is privileged and runs chmod 700 on this host directory: it must stay below /home/core (no /etc, /usr, /var/lib), with no .. segment */ -}}
+{{- if not (regexMatch "^/home/core(/[A-Za-z0-9_-][A-Za-z0-9._-]*)+$" $dir) }}
+{{- fail (printf "cluster-etcdbackup: etcdRestore.directory must be a directory below /home/core (/home/core/assets/etcd-restore for example), made of letters, digits, '.', '_' and '-', with no .. segment (got %q)" ($restore.directory | toString)) }}
+{{- end }}
+{{- /*
+Restore preparation. The CronJob is suspended and never runs by itself: it is the template of the job that an operator
+creates with "oc create job --from=cronjob/etcd-restore". That job downloads one backup of the bucket in a directory
+of a control plane node and stops there: cluster-restore.sh stops etcd and the API server, so it stays a manual step.
+Unlike the backup pod, this pod only mounts the directory it writes in.
+*/}}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: etcd-restore
+  namespace: {{ $ns | quote }}
+  labels:
+    {{- include "etcd-backup.labels" . | nindent 4 }}
+    app.kubernetes.io/name: etcd-restore-cronjob
+  annotations:
+    {{- include "etcd-backup.annotations" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "15"
+spec:
+  schedule: "0 0 1 1 *"
+  suspend: true
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            {{- include "etcd-backup.labels" . | nindent 12 }}
+        spec:
+          serviceAccountName: etcd-backup
+          restartPolicy: Never
+          dnsPolicy: {{ .Values.etcdBackup.dnsPolicy | default "ClusterFirst" }}
+          hostNetwork: true
+          nodeSelector:
+            node-role.kubernetes.io/control-plane: ""
+            {{- if $restore.node }}
+            kubernetes.io/hostname: {{ $restore.node | quote }}
+            {{- end }}
+          tolerations:
+            - effect: NoSchedule
+              key: node-role.kubernetes.io/master
+              operator: Exists
+          containers:
+            - name: restore-etcd
+              image: {{ $image | quote }}
+              imagePullPolicy: {{ .Values.etcdBackup.image.pullPolicy | default (ternary "IfNotPresent" "Always" (not (empty .Values.etcdBackup.image.digest))) }}
+              command:
+                - /bin/bash
+                - "-c"
+                - |
+                  set -euo pipefail
+                  {{- if .Values.etcdBackup.useS3Ca }}
+                  echo "Setting up custom CA certificates..."
+                  cp /tmp/s3-ca/ca-bundle.crt /etc/pki/ca-trust/source/anchors/s3-ca-bundle.crt
+                  update-ca-trust extract
+                  echo "CA certificates updated successfully"
+                  {{- end }}
+                  {{- include "etcd-backup.script.common" . | nindent 18 }}
+                  {{- include "etcd-backup.script.restore" . | nindent 18 }}
+              env:
+                {{- if .Values.etcdBackup.useS3Ca }}
+                - name: SSL_CERT_FILE
+                  value: /etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem
+                {{- end }}
+                - name: SX_NODE_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: spec.nodeName
+                - name: SX_RESTORE_BACKUP
+                  value: {{ $backup | quote }}
+                - name: SX_RESTORE_DIR
+                  value: {{ $dir | quote }}
+                {{- with .Values.etcdBackup.extraEnv }}
+                {{- toYaml . | nindent 16 }}
+                {{- end }}
+              envFrom:
+                - configMapRef:
+                    name: backup-config
+                - secretRef:
+                    name: {{ include "etcd-backup.s3SecretName" . | quote }}
+              resources:
+                requests:
+                  cpu: {{ .Values.etcdBackup.resources.requests.cpu | default "500m" | quote }}
+                  memory: {{ .Values.etcdBackup.resources.requests.memory | default "128Mi" | quote }}
+                limits:
+                  cpu: {{ .Values.etcdBackup.resources.limits.cpu | default "1000m" | quote }}
+                  memory: {{ .Values.etcdBackup.resources.limits.memory | default "512Mi" | quote }}
+              securityContext:
+                privileged: true
+                runAsUser: 0
+              volumeMounts:
+                {{- if .Values.etcdBackup.useS3Ca }}
+                - name: s3-ca-cert
+                  mountPath: /tmp/s3-ca
+                  readOnly: true
+                {{- end }}
+                - name: restore
+                  mountPath: /restore
+          volumes:
+            {{- if .Values.etcdBackup.useS3Ca }}
+            - name: s3-ca-cert
+              configMap:
+                name: s3-ca
+                items:
+                  - key: ca-bundle.crt
+                    path: ca-bundle.crt
+                defaultMode: 420
+            {{- end }}
+            - name: restore
+              hostPath:
+                path: {{ $dir | quote }}
+                type: DirectoryOrCreate
+{{- end }}
