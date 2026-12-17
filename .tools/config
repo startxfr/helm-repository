@@ -93,3 +93,14 @@ RELEASE_TAG_SIGNKEY="FAC998719FEFFB2E03E119EE0F36B25015D3A34D" # gitleaks:allow 
 
 # noschema is a frozen legacy repository: publish no longer regenerates it. Set to true (or export it) to regenerate.
 HELM_REPO_REPUBLISH_NOSCHEMA="false"
+
+# Keep-list of the stable index (owner decision of 2026-12-17): the stable index serves only the versions named in
+# .tools/stable-keep.txt, a list that `make stable-keep` generates from this rule and that is committed after review (publish refuses a
+# list that is out of date or not committed). The rule keeps, in stable: the STABLE_KEEP_RECENT latest versions of the current major of
+# every chart, the exact-version dependencies of every kept version (transitively), for the older majors the latest version of every chart
+# plus the latest per chart of each major of STABLE_KEEP_MAJORS, every version that no other index serves, and every exact version that an
+# Application of the repository pins (charts/cluster-argocd/values*.yaml, charts/*/examples/argocd: a root in use points at it). A pinned
+# version missing from the stable mirror stops the list (restore the package, or move the pin first). The packages themselves
+# stay in the bucket: a version that leaves the stable index is still served by release-<major> and installable by its URL.
+STABLE_KEEP_RECENT=2
+STABLE_KEEP_MAJORS="19 18 16 14 12"

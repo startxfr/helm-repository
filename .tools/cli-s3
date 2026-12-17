@@ -6,11 +6,17 @@ SXH_AWS_CONF_PATH=~/.aws
 # The only entry point to the AWS CLI: every call of the tooling goes through it, so that HELM_REPO_AWSPROFILE (.tools/config), a named
 # profile, applies to all of them (ADR-0009, WP-0002). It never assumes a role or calls sts by itself.
 function awsCmd {
+    local start rc
+    start=$(releaseNow 2>/dev/null)
     if [[ -n "${HELM_REPO_AWSPROFILE:-}" ]]; then
         aws --profile "$HELM_REPO_AWSPROFILE" "$@"
     else
         aws "$@"
     fi
+    rc=$?
+    # The run log names the operation only (s3 ls, s3api head-object...), never its arguments
+    [[ -n "${RELEASE_LOG:-}" && -n "$start" ]] && releaseLogStep "aws $1 ${2:-}" "$start" "$rc"
+    return $rc
 }
 
 
@@ -81,15 +87,23 @@ function awsS3PutImmutable {
     awsS3ObjectIdentical "$file" "$bucket" "$key"
     status=$?
     case $status in
-        0) echo -e "\e[33mUpload\e[0m s3://$bucket/$key already published, identical: skipped"; return 0;;
-        1) echo -e "\e[31mUpload\e[0m s3://$bucket/$key already exists with other bytes: refused, a published object is never replaced" >&2; return 1;;
-        2) return 1;;
+        0) echo -e "\e[33mUpload\e[0m s3://$bucket/$key already published, identical: skipped"; releaseLogObject "$key" kept-identical; return 0;;
+        1) echo -e "\e[31mUpload\e[0m s3://$bucket/$key already exists with other bytes: refused, a published object is never replaced" >&2; releaseLogObject "$key" refused-differ; return 1;;
+        2) releaseLogObject "$key" refused-unknown; return 1;;
     esac
     awsCmd s3api put-object --bucket "$bucket" --key "$key" --body "$file" --if-none-match '*' \
         --checksum-algorithm SHA256 --content-type "$(awsS3ContentType "$file")" >/dev/null || {
         echo -e "\e[31mUpload\e[0m s3://$bucket/$key not created (the conditional write was refused or failed)" >&2
+        releaseLogObject "$key" refused-put
         return 1
     }
+    releaseLogObject "$key" created
+}
+
+# One line of the run log per uploaded object and its outcome (created, kept-identical, refused-*); the key is a public package path
+function releaseLogObject {
+    [[ -n "${RELEASE_LOG:-}" ]] || return 0
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%H:%M:%S)" "${RELEASE_LOG_CHART:--}" object 0 "$2" "$1" >> "$RELEASE_LOG"
 }
 
 # Upload a single file to the S3 bucket. A package or a provenance file is created once and never replaced.

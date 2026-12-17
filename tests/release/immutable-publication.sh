@@ -78,37 +78,38 @@ put stable/index.yaml "served version"; put stable/only-remote.tgz "remote only"
 run routerSyncToS3 > "$W/o10" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && [[ \"\$(cat $B/stable/index.yaml)\" == 'served version' ]] && [[ \"\$(cat $B/stable/fresh.txt)\" == 'local new' ]] && [[ -e $B/stable/only-remote.tgz ]] && ! grep -q 's3 sync' '$W/aws.log' && ! grep -q -e '--delete' '$W/aws.log' && ! grep -q 's3 rm' '$W/aws.log'" "sync-push creates the missing keys only: the served index is not replaced, the remote-only package is not deleted, no sync, no rm"
 
-# 5. the index that goes out keeps every served version, digest and url
-INDEX_SERVED='apiVersion: v1\nentries:\n  demo:\n  - version: 1.0.0\n    digest: aaa\n    urls: [https://example.invalid/stable/demo-1.0.0.tgz]\n'
-served_index() { mkdir -p "$FAKE_SERVED/stable"; printf "$INDEX_SERVED" > "$FAKE_SERVED/stable/index.yaml"; }
-publish() { run doHelmrepositoryRefresh stable stable "https://example.invalid" Publish 36 no; }
-newrepo; served_index; mkdir -p "$W/repo/.reposync/stable"; echo "docs index before" > "$W/repo/docs/repos/stable/index.yaml"; G add -A; G commit -q -m idx >/dev/null 2>&1
+# 5. the index that goes out keeps every served version, digest and url (on release-21: the stable index follows its keep-list,
+#    tests/release/stable-keep.sh)
+INDEX_SERVED='apiVersion: v1\nentries:\n  demo:\n  - version: 1.0.0\n    digest: aaa\n    urls: [https://example.invalid/21/demo-1.0.0.tgz]\n'
+served_index() { mkdir -p "$FAKE_SERVED/21"; printf "$INDEX_SERVED" > "$FAKE_SERVED/21/index.yaml"; }
+publish() { mkdir -p "$W/repo/docs/repos/21"; run doHelmrepositoryRefresh release-21 21 "https://example.invalid" Publish 36 no; }
+newrepo; served_index; mkdir -p "$W/repo/.reposync/21"; mkdir -p "$W/repo/docs/repos/21"; echo "docs index before" > "$W/repo/docs/repos/21/index.yaml"; G add -A; G commit -q -m idx >/dev/null 2>&1
 publish > "$W/o11" 2>&1; rc=$?
-check "[[ $rc -ne 0 ]] && grep -q 'demo-1.0.0 is served and missing' '$W/o11' && grep -q 'nothing published' '$W/o11' && ! grep -q 's3 sync\|put-object' '$W/aws.log' && [[ \"\$(cat $W/repo/docs/repos/stable/index.yaml)\" == 'docs index before' ]]" "a mirror that misses a served version refuses the publish: no upload, the repository index file is unchanged"
-printf 'apiVersion: v1\nentries:\n  demo:\n  - version: 1.0.0\n    digest: bbb\n    urls: [https://example.invalid/stable/demo-1.0.0.tgz]\n' > "$W/new.yaml"
+check "[[ $rc -ne 0 ]] && grep -q 'demo-1.0.0 is served and missing' '$W/o11' && grep -q 'nothing published' '$W/o11' && ! grep -q 's3 sync\|put-object' '$W/aws.log' && [[ \"\$(cat $W/repo/docs/repos/21/index.yaml)\" == 'docs index before' ]]" "a mirror that misses a served version refuses the publish: no upload, the repository index file is unchanged"
+printf 'apiVersion: v1\nentries:\n  demo:\n  - version: 1.0.0\n    digest: bbb\n    urls: [https://example.invalid/21/demo-1.0.0.tgz]\n' > "$W/new.yaml"
 FAKE_HELM_INDEX="$W/new.yaml" publish > "$W/o12" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'demo-1.0.0 has another digest' '$W/o12' && ! grep -q 's3 sync' '$W/aws.log'" "the same version with another digest is refused"
 printf 'apiVersion: v1\nentries:\n  demo:\n  - version: 1.0.0\n    digest: aaa\n    urls: [https://evil.invalid/demo-1.0.0.tgz]\n' > "$W/new.yaml"
 FAKE_HELM_INDEX="$W/new.yaml" publish > "$W/o13" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'demo-1.0.0 has other urls' '$W/o13' && ! grep -q 's3 sync' '$W/aws.log'" "the same version and digest with other urls is refused"
-printf 'apiVersion: v1\nentries:\n  demo:\n  - version: 1.0.0\n    digest: aaa\n    urls: [https://example.invalid/stable/demo-1.0.0.tgz]\n  - version: 1.0.1\n    digest: ccc\n    urls: [https://example.invalid/stable/demo-1.0.1.tgz]\n' > "$W/new.yaml"
+printf 'apiVersion: v1\nentries:\n  demo:\n  - version: 1.0.0\n    digest: aaa\n    urls: [https://example.invalid/21/demo-1.0.0.tgz]\n  - version: 1.0.1\n    digest: ccc\n    urls: [https://example.invalid/21/demo-1.0.1.tgz]\n' > "$W/new.yaml"
 FAKE_HELM_INDEX="$W/new.yaml" publish > "$W/o14" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]] && grep -q 'demo-1.0.1' '$W/repo/docs/repos/stable/index.yaml' && grep -q 'push' '$W/push.log'" "an index that keeps what is served and adds a version goes out (rc=$rc)"
-newrepo; served_index; mkdir -p "$W/repo/.reposync/stable"
+check "[[ $rc -eq 0 ]] && grep -q 'demo-1.0.1' '$W/repo/docs/repos/21/index.yaml' && grep -q 'push' '$W/push.log'" "an index that keeps what is served and adds a version goes out (rc=$rc)"
+newrepo; served_index; mkdir -p "$W/repo/.reposync/21"
 INDEX_ALLOW_REMOVE="demo-1.0.0" publish > "$W/o15" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && grep -q 'removed on purpose: demo-1.0.0' '$W/o15' && G log -1 --format=%B | grepq -q 'Versions removed on purpose (INDEX_ALLOW_REMOVE): demo-1.0.0'" "INDEX_ALLOW_REMOVE with the named version lets that version go, says so and names it in the index commit message"
-newrepo; served_index; mkdir -p "$W/repo/.reposync/stable"
+newrepo; served_index; mkdir -p "$W/repo/.reposync/21"
 INDEX_ALLOW_REMOVE="demo-9.9.9" publish > "$W/o16" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'demo-1.0.0 is served and missing' '$W/o16'" "INDEX_ALLOW_REMOVE naming another version does not help"
 
 # 6. the served index must be readable: 404 only for a new repository, any other answer refuses; https only
-newrepo; mkdir -p "$W/repo/.reposync/stable"; rm -f "$W/repo/docs/repos/stable/index.yaml"; G add -A; G commit -q -m noidx >/dev/null 2>&1
+newrepo; mkdir -p "$W/repo/.reposync/21"; rm -f "$W/repo/docs/repos/21/index.yaml"; G add -A; G commit -q -m noidx >/dev/null 2>&1
 publish > "$W/o17" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && grep -q 'serves no index yet: new repository' '$W/o17'" "404 and no local index: a new repository, allowed"
-newrepo; mkdir -p "$W/repo/.reposync/stable"; echo "docs index" > "$W/repo/docs/repos/stable/index.yaml"; G add -A; G commit -q -m idx
+newrepo; mkdir -p "$W/repo/.reposync/21"; mkdir -p "$W/repo/docs/repos/21"; echo "docs index" > "$W/repo/docs/repos/21/index.yaml"; G add -A; G commit -q -m idx
 publish > "$W/o18" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'cannot read the served index' '$W/o18' && ! grep -q 's3 sync' '$W/aws.log'" "404 but a local index exists: refused"
-newrepo; served_index; mkdir -p "$W/repo/.reposync/stable"
+newrepo; served_index; mkdir -p "$W/repo/.reposync/21"
 FAKE_CURL_CODE=500 publish > "$W/o19" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'HTTP 500' '$W/o19' && ! grep -q 's3 sync' '$W/aws.log'" "an HTTP error on the served index refuses the publish"
 check "[[ -s '$FAKE_CURL_LOG' ]] && ! grep -v -e '--proto =https' '$FAKE_CURL_LOG' | grepq -q ." "every curl call of the tooling is https only"

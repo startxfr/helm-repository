@@ -21,7 +21,7 @@ S
 chmod +x "$W/bin/helm"
 # the two functions under test, extracted from the cli
 extract() { awk -v f="$1" '$0 ~ "^function "f" \\{" {p=1} p {print} p && /^}/ {exit}' "$ROOT/.tools/cli"; }
-{ extract routerChartPackage; extract releaseAllCharts; } > "$W/funcs.sh"
+{ for f in releaseNow releaseLogInit releaseLogStep releaseTimed releaseLogSummary routerChartPackage releaseAllCharts; do extract "$f"; done; } > "$W/funcs.sh"
 cat > "$W/harness.sh" <<'S'
 export PATH="$W/bin:$PATH" HELM_LOG="$W/helm.log" PROJECT_CHARTPATH="$W/charts" SXHELM_SIGN=disabled
 git() { :; }
