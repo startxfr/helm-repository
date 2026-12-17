@@ -7,6 +7,8 @@ source "$PROJECT_LIBPATH/config"
 # Path-dependent variables - require PROJECT_PATH / PROJECT_LIBPATH set by the caller (sx-helm)
 # The signing preflight runs once per process: its flag is never inherited from the environment.
 unset RELEASE_SIGNING_CHECKED
+# The run log of a release is opened by this process (releaseLogInit), never inherited from the environment.
+unset RELEASE_LOG RELEASE_LOG_CHART
 SHARED_TEMPLATE_NAME=_startx.tpl
 SHARED_TEMPLATE=.tools/$SHARED_TEMPLATE_NAME
 SHARED_NAME=_sample_
@@ -22,6 +24,52 @@ INTERACTIVE="${INTERACTIVE:-true}"
 
 #####################
 ## GENERIC FUNCTIONS
+
+# Run log of a release: one line per step and per uploaded object (time, chart, step, milliseconds, status, detail), so that the time of a
+# release can be split. It lives outside the repository (TMPDIR) in a file created by mktemp, holds no secret (no argument of a command,
+# no environment), and is opened once per process: a value inherited from the environment is dropped at load time.
+function releaseNow {
+    if [[ -n "${EPOCHREALTIME:-}" ]]; then echo "${EPOCHREALTIME/[.,]/}"; else date +%s%6N; fi
+}
+
+function releaseLogInit {
+    [[ -n "${RELEASE_LOG:-}" ]] && return 0
+    local dir="${TMPDIR:-/tmp}" real_dir real_project
+    real_dir=$(readlink -f -- "$dir" 2>/dev/null) || return 0
+    [[ -n "${PROJECT_PATH:-}" ]] || return 0
+    real_project=$(readlink -f -- "$PROJECT_PATH" 2>/dev/null) || return 0
+    # A log inside the working copy would be a change the release guard stops on: no log then, the release itself goes on
+    case "$real_dir/" in "$real_project/"*) return 0;; esac
+    # mktemp creates the file 0600 with a random name, so a planted file or link of the same name cannot be reused
+    RELEASE_LOG=$(mktemp --suffix=.log "$real_dir/sx-release-${1:-run}-XXXXXX" 2>/dev/null) || RELEASE_LOG=""
+    [[ -n "$RELEASE_LOG" ]] && echo -e "\e[36mRelease\e[0m run log: $RELEASE_LOG"
+    return 0
+}
+
+# $1 step, $2 start (releaseNow), $3 status, $4 detail (optional, never a secret)
+function releaseLogStep {
+    [[ -n "${RELEASE_LOG:-}" ]] || return 0
+    local ms=$(( ( $(releaseNow) - $2 ) / 1000 ))
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%H:%M:%S)" "${RELEASE_LOG_CHART:--}" "$1" "$ms" "$3" "${4:-}" >> "$RELEASE_LOG"
+}
+
+# Run "$@" as the step $1 of the run log, return its status unchanged
+function releaseTimed {
+    local step=$1 start rc
+    shift
+    start=$(releaseNow)
+    "$@"
+    rc=$?
+    releaseLogStep "$step" "$start" "$rc"
+    return $rc
+}
+
+# Total time per step of the run log, the slowest first
+function releaseLogSummary {
+    [[ -n "${RELEASE_LOG:-}" && -s "$RELEASE_LOG" ]] || return 0
+    echo -e "\e[36mRelease\e[0m time per step (run log $RELEASE_LOG):"
+    awk -F'\t' '{ t[$3] += $4; n[$3]++ } END { for (s in t) printf "  %9.1f s %6d call(s)  %s\n", t[s] / 1000, n[s], s }' "$RELEASE_LOG" | sort -rn
+}
 
 # Paths git sees as changed under the given pathspecs (relative to PROJECT_PATH): modified or deleted, staged, and untracked
 # files that are not ignored; with IGNORED=yes also the files git ignores (helm package ships them all). NUL separated, no duplicates.
@@ -549,11 +597,13 @@ function releaseAllCharts {
     # does not refresh it, only the retry with a refresh of routerChartPackage does. A failing repository is not fatal here: the
     # chart that needs it falls back to the normal dependency update, which fails alone if the repository is really unreachable.
     # A resumed run goes through this function again and refreshes again.
-    if ! helm repo update >/dev/null; then
+    releaseLogInit "$1"
+    if ! releaseTimed repo-update helm repo update >/dev/null; then
         echo -e "\e[31mRelease\e[0m \e[33mWARN\e[0m helm repo update failed for at least one repository : continuing, each chart retries with a refresh if its dependencies cannot be resolved" >&2
     fi
     PACKAGE_SKIP_REFRESH=true releaseAllChartsRun "$@"
     pins_status=$?
+    RELEASE_LOG_CHART="" releaseLogSummary
     [[ -n "$pins_cache" ]] && rm -rf -- "$pins_cache"
     unset BUMP_PINS_CACHE BUMP_PINS_RUN
     return $pins_status
@@ -940,7 +990,7 @@ function routerChartPackage {
         if [[ "${2:-}" == "release" ]]; then
             local chart_rel="${chart_dir#"$PROJECT_PATH"/}"
             # Everything is committed by now, RELEASE_ALLOW_PATHS included: any leftover change is unexpected
-            RELEASE_ALLOW_PATHS="" IGNORED=yes releaseGuard "$chart_name" "$chart_rel" "$chart_rel/Chart.lock" "$chart_rel/charts" || return 1
+            RELEASE_ALLOW_PATHS="" IGNORED=yes releaseTimed guard-package releaseGuard "$chart_name" "$chart_rel" "$chart_rel/Chart.lock" "$chart_rel/charts" || return 1
         fi
         cd "$PROJECT_CHARTPATH" || exit 1
         echo -e "\e[34mPackage\e[0m download dependencies for \e[1m$chart_name\e[0m"
@@ -949,10 +999,10 @@ function routerChartPackage {
         # A chart whose update fails that way is tried once more with the normal refresh (a repository missing from the cache).
         local dep_ok=1
         if [[ "${PACKAGE_SKIP_REFRESH:-}" == "true" ]]; then
-            helm dependency update --skip-refresh "$chart_dir" && dep_ok=0
+            releaseTimed dependency-update helm dependency update --skip-refresh "$chart_dir" && dep_ok=0
             [[ $dep_ok -ne 0 ]] && echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m dependency update without refresh failed for \e[1m$chart_name\e[0m : retrying with a refresh"
         fi
-        if [[ $dep_ok -ne 0 ]] && ! helm dependency update "$chart_dir"; then
+        if [[ $dep_ok -ne 0 ]] && ! releaseTimed dependency-refresh helm dependency update "$chart_dir"; then
             echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m dependencies of \e[1m$chart_name\e[0m cannot be resolved, nothing packaged" >&2
             cd - &>/dev/null || exit 1
             return 1
@@ -960,20 +1010,20 @@ function routerChartPackage {
         local package_status=0
         if [[ "$SXHELM_SIGN" == "enabled" ]]; then
             echo -e "\e[34mPackage\e[0m sign and package \e[1m$chart_name\e[0m v$current_release"
-            helm package "$chart_name" --sign \
+            releaseTimed package-sign helm package "$chart_name" --sign \
                 --key "$SXHELM_SIGN_KEY" \
                 --keyring "$SXHELM_SIGN_KEYRING" \
                 --passphrase-file "$SXHELM_SIGN_KEYPASSPHRASEFILE" || package_status=1
             # The key was chosen by user id: the package only goes on when the signer is the pinned fingerprint
             if [[ $package_status -eq 0 ]]; then
                 local expected_signer
-                expected_signer=$(releaseSigningFingerprint) && releasePackageVerifySigner "${chart_name}-${current_release}.tgz.prov" "$expected_signer" || package_status=1
+                expected_signer=$(releaseSigningFingerprint) && releaseTimed verify-signer releasePackageVerifySigner "${chart_name}-${current_release}.tgz.prov" "$expected_signer" || package_status=1
                 [[ $package_status -ne 0 ]] && rm -f "${chart_name}-${current_release}.tgz" "${chart_name}-${current_release}.tgz.prov"
             fi
         else
             echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m the package of \e[1m$chart_name\e[0m will be UNSIGNED (SXHELM_SIGN is not enabled)" >&2
             echo -e "\e[34mPackage\e[0m package \e[1m$chart_name\e[0m v$current_release"
-            helm package "$chart_name" || package_status=1
+            releaseTimed package helm package "$chart_name" || package_status=1
         fi
         cd - &>/dev/null || exit 1
         if [[ $package_status -ne 0 ]]; then
@@ -1048,10 +1098,15 @@ function routerChartRelease {
         releaseSigningPreflight || return 1
         local chart_rel="${chart_dir#"$PROJECT_PATH"/}" docs_copy="docs/charts/${chart_name}.md"
         # Ignored files of the chart directory are looked at too (helm package ships them), except what helm itself writes there
-        IGNORED=yes releaseGuard "$chart_name" "$chart_rel $docs_copy" "$chart_rel/Chart.lock" "$chart_rel/charts" || return 1
+        # A release of one chart opens its own run log and prints its summary; inside releaseAllCharts the run log of the run is used
+        local own_log=""
+        [[ -z "${RELEASE_LOG:-}" ]] && own_log=yes
+        releaseLogInit "$chart_name-$next_release"
+        RELEASE_LOG_CHART=$chart_name
+        IGNORED=yes releaseTimed guard releaseGuard "$chart_name" "$chart_rel $docs_copy" "$chart_rel/Chart.lock" "$chart_rel/charts" || return 1
         # Pins on the charts of this repository : the latest version already published, strictly below this release (ADR-0006).
         # Nothing is written when one of them cannot be resolved or when the index is unreachable.
-        if ! python3 -I "$PROJECT_LIBPATH/bump-pins.py" --apply --only "$chart_name" --below "$next_release"; then
+        if ! releaseTimed bump-pins python3 -I "$PROJECT_LIBPATH/bump-pins.py" --apply --only "$chart_name" --below "$next_release"; then
             echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m dependency pins cannot be resolved : nothing bumped, publish the missing dependency first" >&2
             return 1
         fi
@@ -1071,15 +1126,19 @@ function routerChartRelease {
         read -r -a extra_paths <<< "${RELEASE_ALLOW_PATHS:-}"
         local commit_message="[chart/$chart_name] $current_release → $next_release : $next_description"
         [[ ${#extra_paths[@]} -gt 0 ]] && commit_message+=$'\n\n'"Also committed, listed in RELEASE_ALLOW_PATHS: ${extra_paths[*]}"
-        gitCommitPaths "$commit_message" \
+        releaseTimed commit gitCommitPaths "$commit_message" \
             "$chart_rel/Chart.yaml" "$chart_rel/README.md" "$docs_copy" "${extra_paths[@]}" || {
             echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m bump not committed, nothing packaged" >&2
             return 1
         }
+        local package_start
+        package_start=$(releaseNow)
         routerChartPackage "$chart_name" release || {
+            releaseLogStep package-total "$package_start" 1
             echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m not uploaded : the bump commit stays in git, fix the chart and release it again" >&2
             return 1
         }
+        releaseLogStep package-total "$package_start" 0
         echo -e "\e[35mRelease\e[0m move \e[1m$packagename\e[0m → $pkgdestpath"
         mv "${PROJECT_CHARTPATH}/${packagename}" "${pkgdestpath}/${packagename}"
         awsS3FileUpload "${pkgdestpath}/${packagename}" "${subrepo}" $HELM_REPO_AWSBUCKET
@@ -1095,6 +1154,7 @@ function routerChartRelease {
             cp "${pkgdestpath}/${packagename}.prov" "${majorpath}/${packagename}.prov"
             awsS3FileUpload "${majorpath}/${packagename}.prov" "$STABLE_MAINRELEASE" $HELM_REPO_AWSBUCKET
         fi
+        if [[ -n "$own_log" ]]; then releaseLogSummary; fi
     else
         echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m chart \e[1m$chart_name\e[0m not found in $chart_dir"
         routerList
