@@ -179,6 +179,8 @@ devel → /release-chart [chart] (single chart: bump + package + sign + upload)
            → /release-master   (master holds devel: a check, `make publish` already merged it)
                 → /release-stable (merge master→stable + publish + signed tag)
 /update-chart-deps  /check-versions  /new-chart  /new-major-release
+/chart-tools                  (README History pruning, dry run first; schema of one chart; writes files, never commits)
+/package [chart|all]          (signed local package with the pinned key; no upload, no commit)
 ```
 
 From `./sx-helm` (removed once the permission rules for the router have been used in a release) to `make` and to the skills:
@@ -186,7 +188,10 @@ From `./sx-helm` (removed once the permission rules for the router have been use
 | `./sx-helm`                                  | `make`                            | Skill                                                                   |
 | -------------------------------------------- | --------------------------------- | ----------------------------------------------------------------------- |
 | `list`, `version`, `changed-charts`, `<chart> info` | `list`, `version`, `changed-charts`, `info` | `/release-status`                                              |
-| `<chart> test`, `lint`, `schemagen`          | `test`, `lint`, `schema`          | `/chart-check`                                                          |
+| `<chart> test`, `lint`                       | `test`, `lint`                    | `/chart-check`                                                          |
+| `<chart> schemagen`                          | `schema`                          | `/chart-tools`                                                          |
+| `<chart> history-prune`, `history-prune-all` | `history-prune`, `history-prune-all` | `/chart-tools`                                                       |
+| `<chart> package`, `package-all`             | `package`, `package-all`          | `/package`                                                              |
 | `<chart> release`                            | `release`                         | `/release-chart`                                                        |
 | `release-charts`                             | `release-charts`                  | `/release-all`                                                          |
 | `release auto`                               | `release-oneshot`                 | none: not the normal path                                               |

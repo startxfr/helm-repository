@@ -70,6 +70,9 @@ RELEASE_CHANGED_ONLY="true"
 # expect it in a new release. The value is assigned here, never read from the environment: a session cannot un-retire a chart by exporting
 # it, only a reviewed change of this file does. No dollar sign here: this file is sourced by a shell.
 RETIRED_CHARTS="example-chaos"
+# Charts whose values.schema.json is written by hand (descriptions, enums): make schema never regenerates them (ADR-0003). A list of exact names, assigned here,
+# never read from the environment. No dollar sign: this file is sourced by a shell.
+SCHEMA_HANDWRITTEN="unifai"
 
 # Release guard (ADR-0010, WP-0004): a release commits only the files it writes (Chart.yaml, README.md and the docs copy of the chart;
 # .tools/repo-release, README.md and docs/index.md for the repository) and stops when git lists any other change in the chart directory

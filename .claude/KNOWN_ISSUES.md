@@ -50,7 +50,7 @@ Must match the chart name, not `sxapi`. Charts affected: `chaos-*`, `cluster-vau
   (`fork/unifai-operator`, one release tag). Never edit them by hand : run `.tools/sync-unifai-operator.sh <tag>`,
   then report the image digests it prints in `values.yaml` and `Chart.yaml` (`appVersion`, `artifacthub.io/images`).
 - `charts/unifai/values.schema.json` is hand-written (descriptions, enums). Do **not** run `make schema CHART=unifai` :
-  it overwrites the file with an auto-generated one.
+  it overwrites the file with an auto-generated one. The tool refuses it: the chart is named in `SCHEMA_HANDWRITTEN` of `.tools/config`.
 - The chart README deliberately does not follow the repository README layout : it is written for readers who
   only care about UnifAI. Keep `## History` last (the release tooling appends rows at the end of the file).
 - Helm does not upgrade the CRDs in `crds/`. When the operator version changes, say so in the release notes

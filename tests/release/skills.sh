@@ -35,8 +35,8 @@ shared = os.path.join(root, '.claude/skills/_shared/release-rules.md')
 check(os.path.isfile(shared), 'the shared rules file exists')
 check(not os.path.exists(os.path.join(root, '.claude/skills/_shared/SKILL.md')), 'the shared rules file is not itself a skill')
 
-FILE_WRITERS = {'check-versions'}   # rewrite files of the working tree only: not started by the model, read the shared rules
-WRITERS = {'release-chart', 'release-all', 'publish', 'release-master', 'release-stable', 'update-chart-deps', 'new-major-release'}
+FILE_WRITERS = {'check-versions', 'chart-tools'}   # rewrite files of the working tree only: not started by the model, read the shared rules
+WRITERS = {'release-chart', 'release-all', 'publish', 'release-master', 'release-stable', 'update-chart-deps', 'new-major-release', 'package'}
 names = set()
 for f in skills:
     d = os.path.basename(os.path.dirname(f))
@@ -78,6 +78,18 @@ check(not (referenced & {'release-devel', 'new-major-line'} - {'new-major-line'}
 check(all(n in names or n not in ('release-chart', 'release-all', 'publish', 'release-master', 'release-stable', 'chart-check', 'release-status') for n in referenced),
       'the skills a skill hands over to exist')
 
+ct = open(os.path.join(root, '.claude/skills/chart-tools/SKILL.md'), encoding='utf-8').read()
+check('make history-prune-all DRY_RUN=yes' in ct and ct.index('make history-prune-all DRY_RUN=yes') < ct.index('`make history-prune-all`'), 'chart-tools runs the dry run of history-prune-all before the real run')
+check('README files would change' in ct and 'wait for the owner' in ct.lower() and 'not a confirmation of the real run' in ct, 'chart-tools prints the count of README files and waits for the owner before the real run')
+check('SCHEMA_HANDWRITTEN' in ct and 'hand-written' in ct and 'a session never installs a plugin' in ct, 'chart-tools never regenerates a hand-written schema and never installs a plugin')
+check('never commits' in ct and not re.search(r'git (commit|add|push)\b', ct), 'chart-tools commits nothing')
+pk = open(os.path.join(root, '.claude/skills/package/SKILL.md'), encoding='utf-8').read()
+check('make package CHART=<name>' in pk and 'make package-all' in pk and 'Name it before anything runs' in pk, 'package names one chart or all before it runs')
+check('only a package signed by the pinned key is kept' in pk and 'no one types it' in pk and 'never reads, prints or stores that file' in pk and 'types the passphrase' not in pk and 'never uses another key' in pk, 'package says what it guarantees (a package signed by the pinned key is kept), that the passphrase is read from a file and that no one types it')
+check('Chart.lock' in pk and 'git ignores both' in pk, 'package says that the dependency update rewrites ignored files')
+git_ignore = open(os.path.join(root, '.gitignore')).read().split()
+check('charts/*.tgz' in git_ignore and 'charts/*.tgz.prov' in git_ignore and 'never uses a glob to delete' in pk, 'the local packages are ignored by git and the skill names the exact files to remove')
+check('Nothing is uploaded' in pk and not re.search(r'make (publish|release|sync-push)', pk), 'package uploads, bumps and commits nothing')
 stable = open(os.path.join(root, '.claude/skills/release-stable/SKILL.md'), encoding='utf-8').read()
 check(stable.index('**Publish first.**') < stable.index('git checkout stable'), 'release-stable publishes BEFORE it checks out stable: the publish ends on devel, a tag made after it would land there')
 check('git tag -u <RELEASE_TAG_SIGNKEY> "<version>" stable ' in stable and re.search(r'git rev-parse "<version>\^\{commit\}" stable', stable),
@@ -108,7 +120,7 @@ allskill = open(os.path.join(root, '.claude/skills/release-all/SKILL.md'), encod
 check('make preflight' in allskill and allskill.index('make preflight') < allskill.index('**Summary and confirmation.**'), 'release-all offers make preflight before the summary')
 claude = open(os.path.join(root, 'CLAUDE.md'), encoding='utf-8').read()
 rows = re.findall(r'^\| (.+?) +\| (.+?) +\| (.+?) +\|$', claude, re.M)
-pairs = [('syncfroms3', 'sync-pull'), ('synctos3', 'sync-push'), ('archiveLegacy', 'archive-legacy'), ('release auto', 'release-oneshot'), ('<chart> publish', 'publish-chart'), ('schemagen', 'schema')]
+pairs = [('syncfroms3', 'sync-pull'), ('synctos3', 'sync-push'), ('archiveLegacy', 'archive-legacy'), ('release auto', 'release-oneshot'), ('<chart> publish', 'publish-chart'), ('<chart> schemagen', 'schema'), ('<chart> package', 'package'), ('<chart> history-prune', 'history-prune')]
 missing = [a for a, b in pairs if not any('`%s`' % a in r[0] and '`%s`' % b in r[1] for r in rows)]
 check(not missing, 'CLAUDE.md maps the verbs of ./sx-helm to the make targets and to the skills (%s)' % (', '.join(missing) or 'all %d pairs' % len(pairs)))
 check('there is no `create` target' in claude, 'CLAUDE.md says that /new-chart is the only path and that there is no create target')

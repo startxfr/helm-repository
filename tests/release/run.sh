@@ -230,5 +230,20 @@ read -r first_legacy _ < <(sed -n 's/^HELM_REPO_LEGACY_RELEASES="\(.*\)"/\1/p' "
 : > "$refresh_log"; rc=$(rc_of pub "release-$first_legacy" routerArchiveLegacy)
 check "[[ $rc -ne 0 && \"\$(cat '$refresh_log')\" == 'release-$first_legacy' ]]" "and so does the legacy archive (rc=$rc)"
 
+# 9. schema generation: a schema is replaced only when the generator succeeded and wrote something, and a hand-written one is never touched
+sed -i '/^SX_CONFIG_COMPLETE=/i SCHEMA_HANDWRITTEN="hand"' "$R/.tools/config"
+printf '{"old":true}\n' > "$R/charts/demo/values.schema.json"; mkdir -p "$R/charts/hand"; printf 'apiVersion: v2\nname: hand\nversion: 21.3.1\n' > "$R/charts/hand/Chart.yaml"; echo "a: 1" > "$R/charts/hand/values.yaml"; printf '{"hand":true}\n' > "$R/charts/hand/values.schema.json"
+cp "$W/bin/helm" "$W/helm.keep"
+printf '#!/usr/bin/env bash\necho "helm $*" >> "%s"\ncase "$1" in schema-gen) case "$(cat "%s/schema.mode" 2>/dev/null)" in ok) echo "{\\"generated\\":true}";; empty) ;; fail) exit 1;; esac;; esac\nexit 0\n' "$W/helm.log" "$W" > "$W/bin/helm"; chmod +x "$W/bin/helm"
+schema() { ( cd "$R" && env "$@" PATH="$W/bin:$PATH" /bin/bash -p .tools/run schema ); }
+echo ok > "$W/schema.mode"; rc=$(rc_of schema CHART=demo); check "[[ $rc -eq 0 ]] && grep -q 'generated' '$R/charts/demo/values.schema.json'" "make schema replaces the schema of a generated chart (rc=$rc)"
+printf '{"old":true}\n' > "$R/charts/demo/values.schema.json"
+echo fail > "$W/schema.mode"; rc=$(rc_of schema CHART=demo); check "[[ $rc -ne 0 ]] && grep -q 'old' '$R/charts/demo/values.schema.json' && grep -q 'was not changed' '$W/out'" "a generator that fails (plugin missing) leaves the schema as it was and the exit status is a failure (rc=$rc)"
+echo empty > "$W/schema.mode"; rc=$(rc_of schema CHART=demo); check "[[ $rc -ne 0 ]] && grep -q 'old' '$R/charts/demo/values.schema.json'" "a generator that writes nothing leaves the schema as it was (rc=$rc)"
+: > "$W/helm.log"; echo ok > "$W/schema.mode"; rc=$(rc_of schema CHART=hand); check "[[ $rc -ne 0 ]] && grep -q 'hand' '$R/charts/hand/values.schema.json' && grep -q 'hand-written' '$W/out' && ! grep -q 'schema-gen' '$W/helm.log'" "a chart named in SCHEMA_HANDWRITTEN is never regenerated, and the generator is not even called (rc=$rc)"
+rm -rf "$R/.claude"; : > "$W/helm.log"; rc=$(rc_of schema CHART=hand); check "[[ $rc -ne 0 ]] && grep -q 'hand' '$R/charts/hand/values.schema.json' && ! grep -q 'schema-gen' '$W/helm.log'" "and without any KNOWN_ISSUES.md text: the list is the setting of the tooling, a reworded sentence cannot open it (rc=$rc)"
+rc=$(rc_of schema CHART=handy); check "[[ $rc -ne 0 ]] && grep -q 'no chart named' '$W/out'" "the list is exact names: another name is not matched (it is simply not a chart, rc=$rc)"
+cp "$W/helm.keep" "$W/bin/helm"
+
 echo "summary: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]
