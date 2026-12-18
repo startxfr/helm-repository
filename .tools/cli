@@ -599,19 +599,22 @@ function routerList {
 
 # Publish stable + noschema + current release repos to S3 and push to git
 function routerPublish {
-    doHelmrepositoryRefresh "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_BASEURL" Publish 36
+    # A publish merges devel into master and pushes both: only from the work branch. And each repository is refreshed only if the one before was accepted
+    # (a refused stable index must not be followed by the upload, the commit, the merge and the push of release-N): the router has no `set -e`.
+    releaseOnWorkBranch || return 1
+    doHelmrepositoryRefresh "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_BASEURL" Publish 36 || return 1
     # noschema is a frozen legacy repository (18.11.71): it is only regenerated when explicitly asked for
     if [[ "${HELM_REPO_REPUBLISH_NOSCHEMA:-false}" == "true" ]]; then
-        doHelmrepositoryRefresh noschema            noschema                "$HELM_REPO_BASEURL" Publish 36
+        doHelmrepositoryRefresh noschema            noschema                "$HELM_REPO_BASEURL" Publish 36 || return 1
     fi
-    doHelmrepositoryRefresh "release-$STABLE_MAINRELEASE" "$STABLE_MAINRELEASE" "$HELM_REPO_BASEURL" Publish 36
+    doHelmrepositoryRefresh "release-$STABLE_MAINRELEASE" "$STABLE_MAINRELEASE" "$HELM_REPO_BASEURL" Publish 36 || return 1
 }
 
 # Archive recent (non-current) OCP release repos.
 # The list of release numbers is driven by HELM_REPO_ARCHIVE_RELEASES in .tools/config.
 function routerArchive {
     for release in $HELM_REPO_ARCHIVE_RELEASES; do
-        doHelmrepositoryRefresh "release-${release}" "${release}" "$HELM_REPO_BASEURL" Archive 37
+        doHelmrepositoryRefresh "release-${release}" "${release}" "$HELM_REPO_BASEURL" Archive 37 || return 1
     done
 }
 
@@ -619,7 +622,7 @@ function routerArchive {
 # The list of release numbers is driven by HELM_REPO_LEGACY_RELEASES in .tools/config.
 function routerArchiveLegacy {
     for release in $HELM_REPO_LEGACY_RELEASES; do
-        doHelmrepositoryRefresh "release-${release}" "${release}" "$HELM_REPO_BASEURL" Archive 37
+        doHelmrepositoryRefresh "release-${release}" "${release}" "$HELM_REPO_BASEURL" Archive 37 || return 1
     done
 }
 

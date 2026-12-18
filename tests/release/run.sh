@@ -209,5 +209,26 @@ rc=$(rc_of bash -c "cd '$R' && PATH='$W/bin:$PATH' PROJECT_PATH='$R' PROJECT_LIB
 check "[[ $rc -ne 0 ]] && grep -q '1 chart(s) failed' '$W/out'" "package-all returns a failure when one chart failed, whatever the last chart does (rc=$rc)"
 cp "$W/helm.keep" "$W/bin/helm"
 
+# 10. publish and archive stop at the first refused repository (the router has no set -e), and publish runs on the work branch only
+refresh_log="$W/refresh.log"
+# the refresh of an index is replaced after the cli is sourced: it logs the repository and refuses the one named in the first argument
+pub() { local refuse=$1 fn=$2; ( cd "$R" && REFUSE="$refuse" LOG="$refresh_log" PATH="$W/bin:$PATH" bash -c 'set +u; export PROJECT_PATH="$PWD" PROJECT_LIBPATH="$PWD/.tools" PROJECT_CHARTPATH="$PWD/charts" INTERACTIVE=false; source .tools/cli; source .tools/cli-s3; doHelmrepositoryRefresh() { echo "$1" >> "$LOG"; [[ "$1" == "$REFUSE" ]] && return 1; return 0; }; "$0"' "$fn" ); }
+stable_name=$(sed -n 's/^HELM_REPO_SUBDEFAULT="\(.*\)"/\1/p' "$R/.tools/config")
+main_rel=$(sed -n 's/^STABLE_MAINRELEASE="\(.*\)"/\1/p' "$R/.tools/config")
+: > "$refresh_log"; rc=$(rc_of pub "$stable_name" routerPublish)
+check "[[ $rc -ne 0 && \"\$(cat '$refresh_log')\" == '$stable_name' ]]" "a refused stable index stops the publish: release-N is not refreshed, nothing is merged or pushed after it (rc=$rc)"
+: > "$refresh_log"; rc=$(rc_of pub nothing routerPublish)
+check "[[ $rc -eq 0 && \"\$(tr '\n' ' ' < '$refresh_log')\" == '$stable_name release-$main_rel ' ]]" "an accepted stable index is followed by release-N, in that order (rc=$rc)"
+git -C "$R" checkout -q -b elsewhere
+: > "$refresh_log"; rc=$(rc_of pub nothing routerPublish)
+check "[[ $rc -ne 0 && ! -s '$refresh_log' ]] && grep -q 'a release runs on' '$W/out'" "publish refuses to run off the work branch, before any repository is refreshed (rc=$rc)"
+git -C "$R" checkout -q devel
+read -r first_archive _ < <(sed -n 's/^HELM_REPO_ARCHIVE_RELEASES="\(.*\)"/\1/p' "$R/.tools/config")
+: > "$refresh_log"; rc=$(rc_of pub "release-$first_archive" routerArchive)
+check "[[ $rc -ne 0 && \"\$(cat '$refresh_log')\" == 'release-$first_archive' ]]" "a refused archive index stops the archive at that repository (rc=$rc)"
+read -r first_legacy _ < <(sed -n 's/^HELM_REPO_LEGACY_RELEASES="\(.*\)"/\1/p' "$R/.tools/config")
+: > "$refresh_log"; rc=$(rc_of pub "release-$first_legacy" routerArchiveLegacy)
+check "[[ $rc -ne 0 && \"\$(cat '$refresh_log')\" == 'release-$first_legacy' ]]" "and so does the legacy archive (rc=$rc)"
+
 echo "summary: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]
