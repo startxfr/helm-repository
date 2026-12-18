@@ -133,6 +133,10 @@ check "[[ $rc -ne 0 ]] && grep -q 'stable-keep.txt is missing, not committed' '$
 setup; commit_list; echo "demo-21.3.1" >> "$W/repo/.tools/stable-keep.txt"
 publish > "$W/p2" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'changed in the working copy' '$W/p2' && ! grep -q 's3 sync\|put-object' '$W/aws.log'" "a keep-list changed in the working copy is refused"
+setup; commit_list; G update-index --assume-unchanged .tools/stable-keep.txt; echo "demo-21.3.1" >> "$W/repo/.tools/stable-keep.txt"
+publish > "$W/p2b" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && grep -q 'changed in the working copy' '$W/p2b' && ! grep -q 's3 sync\|put-object' '$W/aws.log'" "a keep-list edited under assume-unchanged (git diff says nothing) is refused too (rc=$rc)"
+G update-index --no-assume-unchanged .tools/stable-keep.txt
 setup; commit_list; both 21 demo 21.3.4
 publish > "$W/p3" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'enters: demo-21.3.4' '$W/p3' && grep -q 'leaves: demo-21.3.2' '$W/p3' && ! grep -q 's3 sync\|put-object' '$W/aws.log'" "a keep-list out of date (a new release) is refused, with what enters and leaves"

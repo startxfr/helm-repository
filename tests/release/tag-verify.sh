@@ -207,6 +207,13 @@ mktag 21.3.10 21.3.10 "$OTHERCOMMIT" commit; G update-ref refs/tags/21.3.11 "$(G
 rc=$(rc_of vt 21.3.11); check "[[ $rc -ne 0 ]] && grep -q 'does not name this tag' '$W/out'" "verify-tag refuses a signed tag object that was re-pointed under another name (rc=$rc)"
 sed_pin "$OTHER"; rc=$(rc_of vt 21.3.2); check "[[ $rc -ne 0 ]] && grep -q 'differs from HEAD' '$W/out'" "verify-tag refuses a pin that is not the committed one (rc=$rc)"
 G checkout -q -- .tools/config
+# a hidden edit (assume-unchanged, skip-worktree) of the pin or of the keys: git diff says nothing, the blob comparison does
+sed_pin "$PIN"; G commit -q --allow-empty -m "pin back"; G update-index --assume-unchanged .tools/config; sed -i "s/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY=\"$OTHER\"/" "$W/repo/.tools/config"
+rc=$(rc_of vt 21.3.2); check "[[ $rc -ne 0 ]] && grep -q 'differs from HEAD' '$W/out'" "verify-tag refuses a pin edited under assume-unchanged (rc=$rc)"
+G update-index --no-assume-unchanged .tools/config; G checkout -q -- .tools/config
+G update-index --skip-worktree docs/pgp_keys.asc; printf '\n# hidden\n' >> "$W/repo/docs/pgp_keys.asc"
+rc=$(rc_of vt 21.3.2); check "[[ $rc -ne 0 ]] && grep -q 'differs from HEAD' '$W/out'" "verify-tag refuses public keys edited under skip-worktree (rc=$rc)"
+G update-index --no-skip-worktree docs/pgp_keys.asc; G checkout -q -- docs/pgp_keys.asc
 sed_pin ""; G commit -q -am "no pin"; rc=$(rc_of vt 21.3.2); check "[[ $rc -ne 0 ]] && grep -q 'is not a full fingerprint' '$W/out'" "verify-tag without a pinned key in .tools/config refuses (rc=$rc)"
 G reset -q --hard HEAD~1
 rc=$(rc_of vt 21.3.2); check "[[ $rc -eq 0 ]]" "and accepts again once the pin is back (rc=$rc)"

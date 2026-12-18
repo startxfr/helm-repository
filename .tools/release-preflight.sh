@@ -13,6 +13,10 @@ aws() { if [[ -n "$HELM_REPO_AWSPROFILE" ]]; then command aws --profile "$HELM_R
 
 [[ "$(git branch --show-current)" == "devel" ]] && ok "on branch devel" || bad "not on devel"
 [[ -z "$(git status --short)" ]] && ok "working tree clean" || bad "uncommitted changes: $(git status --short | wc -l) file(s)"
+# git status trusts the index flags: a file marked assume-unchanged or skip-worktree can be edited and not shown
+listing=$(git ls-files -v) || bad "git ls-files -v failed: the index flags are unknown"
+hidden=$(awk '$1 ~ /^[a-zS]$/ {sub(/^[^ ]+ /, ""); print}' <<<"$listing")
+[[ -z "$hidden" ]] && ok "no file hidden from git by an index flag" || bad "files hidden from git (assume-unchanged or skip-worktree): $(head -5 <<<"$hidden" | tr '\n' ' ')"
 if ps -eo args | grep -E "(^|/)sx-helm |make (release|publish)|\.tools/run (release|publish|archive|package)" | grep -v -E "grep|preflight" >/dev/null; then bad "a release or publish process is running"; else ok "no release process running"; fi
 git fetch -q origin 2>/dev/null
 echo "info  commits ahead of origin/devel: $(git rev-list --count origin/devel..devel), behind: $(git rev-list --count devel..origin/devel)"

@@ -71,6 +71,31 @@ function releaseLogSummary {
     awk -F'\t' '{ t[$3] += $4; n[$3]++ } END { for (s in t) printf "  %9.1f s %6d call(s)  %s\n", t[s] / 1000, n[s], s }' "$RELEASE_LOG" | sort -rn
 }
 
+# git diff and git status trust the index: a file marked assume-unchanged (a lower case tag in git ls-files -v) or skip-worktree (S) can be edited and no command of git shows it, and
+# helm package would pack the working tree. Lists the files of the given pathspecs (relative to PROJECT_PATH) that carry such a flag, and returns 1 when there are some.
+function gitIndexFlagsClear {
+    local listing hidden
+    # git first, awk after: the status of a pipeline is awk's (no pipefail in the router), so a failing git would read as "nothing hidden"
+    listing=$(git -C "$PROJECT_PATH" ls-files -v -- "$@" 2>/dev/null) \
+        || { echo -e "\e[31mRelease\e[0m cannot read the index flags of the files (git ls-files -v failed): refused" >&2; return 1; }
+    hidden=$(awk '$1 ~ /^[a-zS]$/ {sub(/^[^ ]+ /, ""); print}' <<<"$listing")
+    if [[ -n "$hidden" ]]; then
+        echo -e "\e[31mRelease\e[0m git is told not to look at these files (assume-unchanged or skip-worktree: an edit would be invisible, and packaged): $(head -5 <<<"$hidden" | tr '\n' ' ')" >&2
+        echo "  Clear the flag first: git update-index --no-assume-unchanged --no-skip-worktree -- <file>" >&2
+        return 1
+    fi
+}
+
+# Is the file (repository relative) tracked, a regular file, and byte for byte the blob of HEAD (no filter)? Fail closed: a missing or untracked file, a failure of git: no.
+# git diff HEAD trusts the index flags (assume-unchanged, skip-worktree): the blob is hashed and compared instead.
+function gitBlobEqualsHead {
+    local f=$1 head work
+    head=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "HEAD:$f") || return 1
+    [[ -f "$PROJECT_PATH/$f" && ! -L "$PROJECT_PATH/$f" ]] || return 1
+    work=$(git -C "$PROJECT_PATH" hash-object --no-filters -- "$PROJECT_PATH/$f") || return 1
+    [[ -n "$head" && "$head" == "$work" ]]
+}
+
 # Paths git sees as changed under the given pathspecs (relative to PROJECT_PATH): modified or deleted, staged, and untracked
 # files that are not ignored; with IGNORED=yes also the files git ignores (helm package ships them all). NUL separated, no duplicates.
 function gitChangedPaths {
@@ -119,6 +144,9 @@ function releaseGuard {
     local unexpected=() staged=()
     local extra=()
     releaseAllowedPaths || return 1
+    # a file that the index hides from git is not guarded at all: refused first
+    # shellcheck disable=SC2086
+    gitIndexFlagsClear $scopes "${allowed[@]}" || return 1
     read -r -a extra <<< "${RELEASE_ALLOW_PATHS:-}"
     if [[ ${#extra[@]} -gt 0 ]]; then
         echo -e "\e[33mRelease\e[0m \e[1m$label\e[0m RELEASE_ALLOW_PATHS accepts these files: ${extra[*]}" >&2
@@ -429,8 +457,8 @@ function releaseTagVerify {
 function routerVerifyTag {
     local tag=$1 pin=${RELEASE_TAG_SIGNKEY:-} commit
     [[ "$pin" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo -e "\e[31mRelease\e[0m RELEASE_TAG_SIGNKEY of .tools/config is not a full fingerprint: nothing to compare the signer with" >&2; return 1; }
-    git -C "$PROJECT_PATH" diff --quiet HEAD -- .tools/config docs/pgp_keys.asc 2>/dev/null \
-        || { echo -e "\e[31mRelease\e[0m .tools/config or docs/pgp_keys.asc differs from HEAD: the pin and the keys must be the committed ones" >&2; return 1; }
+    { gitBlobEqualsHead .tools/config && gitBlobEqualsHead docs/pgp_keys.asc; } \
+        || { echo -e "\e[31mRelease\e[0m .tools/config or docs/pgp_keys.asc differs from HEAD (or is hidden from git by an index flag, missing or untracked): the pin and the keys must be the committed ones" >&2; return 1; }
     commit=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "refs/tags/$tag^{commit}") \
         || { echo -e "\e[31mRelease\e[0m there is no local tag $tag" >&2; return 1; }
     echo -e "\e[37mRelease\e[0m verifying the local tag $tag against the pin ${pin^^} of .tools/config (the remotes are not read)"
@@ -935,7 +963,7 @@ function doHelmrepositoryGenerate {
 # Check the keep-list of the stable index: committed, unchanged in the working copy, and equal to what the rule gives on the local mirror
 function stableKeepCheck {
     local list="$PROJECT_LIBPATH/stable-keep.txt"
-    if ! git -C "$PROJECT_PATH" ls-files --error-unmatch -- "$list" &>/dev/null || ! git -C "$PROJECT_PATH" diff --quiet HEAD -- "$list"; then
+    if ! gitBlobEqualsHead .tools/stable-keep.txt; then
         echo -e "\e[31mGenerate\e[0m .tools/stable-keep.txt is missing, not committed or changed in the working copy: review and commit it first (make stable-keep)" >&2
         return 1
     fi

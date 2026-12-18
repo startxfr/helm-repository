@@ -44,6 +44,21 @@ RELEASE_ALLOW_PATHS="charts/demo/values.yaml" run routerChartRelease demo auto 2
 check "[[ $rc -eq 0 ]] && [[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md charts/demo/values.yaml docs/charts/demo.md ' ]]" "RELEASE_ALLOW_PATHS lets the edit through and it is committed with the bump ($(files_of_head))"
 check "grep -q 'RELEASE_ALLOW_PATHS accepts these files: charts/demo/values.yaml' '$W/out4b' && G log -1 --format=%B | grepq -q 'listed in RELEASE_ALLOW_PATHS: charts/demo/values.yaml'" "the allowed path is printed and named in the commit message"
 
+# 4a. a file that the index hides from git (assume-unchanged, skip-worktree) is not guarded: the release refuses before any bump or package
+for flag in assume-unchanged skip-worktree; do
+  mkrepo; reset_logs; G update-index --$flag charts/demo/values.yaml; echo "key: hidden edit" > "$W/repo/charts/demo/values.yaml"
+  check "[[ -z \"\$(G status --porcelain)\" ]]" "the fixture: a $flag file that is edited does not show in git status"
+  run routerChartRelease demo auto 21.3.2 "hidden" > "$W/out4h" 2>&1; rc=$?
+  check "[[ $rc -ne 0 ]] && grep -q 'charts/demo/values.yaml' '$W/out4h' && grep -q 'git update-index --no-assume-unchanged' '$W/out4h' && [[ \$(G rev-list --count HEAD) -eq 1 && \"\$(sed -n 's/^version: //p' $W/repo/charts/demo/Chart.yaml)\" == 21.3.1 ]] && [[ \$(calls '$W/aws.log') -eq 0 && \$(calls '$W/helm.log') -eq 0 ]]" "an edited $flag chart file stops the release before any bump or package (rc=$rc)"
+done
+
+# 4a2. git that fails to answer is a refusal, in a shell WITHOUT pipefail (the router has none): the status of a pipeline is the last command's
+mkrepo; reset_logs
+run eval 'set +o pipefail; git() { if [[ "$*" == *"ls-files -v"* ]]; then return 1; fi; command git "$@"; }; gitIndexFlagsClear charts/demo; echo "rc=$?"' > "$W/out4i" 2>&1
+check "grep -q 'rc=1' '$W/out4i' && grep -q 'cannot read the index flags' '$W/out4i'" "a git that fails on ls-files -v refuses (no pipefail): the check does not fail open"
+run eval 'set +o pipefail; git() { if [[ "$*" == *"ls-files -v"* ]]; then return 1; fi; command git "$@"; }; routerChartRelease demo auto 21.3.2 "git fails"' > "$W/out4j" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \$(G rev-list --count HEAD) -eq 1 && \$(calls '$W/aws.log') -eq 0 && \$(calls '$W/helm.log') -eq 0 ]] && grep -q 'cannot read the index flags' '$W/out4j'" "a release with a git that fails on ls-files -v stops before any bump or package (rc=$rc)"
+
 # 4b. RELEASE_ALLOW_PATHS names files, nothing else: a directory, ".", an absolute or parent path, a glob or a missing file stops the release
 mkrepo; reset_logs; echo "work in progress" > "$W/repo/notes-secret.txt"; echo "kind: Stray" > "$W/repo/charts/demo/templates/stray.yaml"
 for bad in "." "charts/demo" "charts/demo/" "$W/repo/notes-secret.txt" "../notes.txt" "charts/demo/templates/*" "no-such-file.txt"; do
