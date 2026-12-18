@@ -50,11 +50,14 @@ for v in 'demo;touch '"$PWN" 'demo$(touch '"$PWN"')' 'demo`touch '"$PWN"'`' 'a b
 other' '-x'; do
   refuse CHART "$v"
 done
-for v in '1.2' '1.2.3;touch '"$PWN" '21.3.2 ' 'v21.3.2' '21.3.2
+for v in '1.2' '21.3.010' '021.3.2' '21.03.2' '1.2.3;touch '"$PWN" '21.3.2 ' 'v21.3.2' '21.3.2
 x' '$(touch '"$PWN"')'; do refuse VERSION "$v"; done
 for v in 'a`touch '"$PWN"'`' 'a$(touch '"$PWN"')' 'a | b' 'a\b' 'a
 b' 'a{b}' 'a[b]' '-a' ' a' 'a<b>c' 'a & b' '<b>x</b>'; do refuse DESC "$v"; done
 refuse REF '--output=/tmp/x'; refuse REF 'a..b'; refuse REF 'a b'
+refuse GROUP 'cluster'; refuse GROUP 'all'; refuse GROUP 'cluster;x'
+rc=$(rc_of run_verb status GROUP=nope); check "[[ $rc -eq 2 ]] && grep -q 'GROUP has a value that is not accepted' '$W/out'" "a bad group is refused for the verb status too (rc=$rc)"
+rc=$(rc_of run_verb release-charts GROUP=nope); check "[[ $rc -eq 2 ]] && grep -q 'GROUP has a value that is not accepted' '$W/out'" "a bad group is refused for release-charts before anything runs (rc=$rc)"
 refuse CHARTS 'demo;touch '"$PWN"; refuse CHARTS 'demo nochart'; refuse CHARTS 'demo $(x)'
 refuse RELEASE_ALLOW_PATHS 'a;b'; refuse RELEASE_ALLOW_PATHS 'a$(x)'; refuse INDEX_ALLOW_REMOVE 'a;b'; refuse INDEX_ALLOW_REMOVE 'a$(x)'
 refuse RELEASE_ALL 'yes'; refuse RELEASE_ALL '1'; refuse FORCE_DELETE 'true'; refuse FORCE_DELETE 'maybe'; refuse RELEASE_UNSIGNED_TAG 'please'; refuse RELEASE_CONFIRM_S3_DELETE '1'; refuse RELEASE_CONFIRM_S3_PUSH 'true'; refuse DRY_RUN 'x'
@@ -67,6 +70,7 @@ rmdir "$W/open-tmp"
 refuse CHART 'nochart'
 rc=$(rc_of run_verb lint); check "[[ $rc -eq 2 ]] && grep -q 'CHART is required' '$W/out'" "a verb that needs a chart refuses to run without one (rc=$rc)"
 rc=$(rc_of run_verb verify); check "[[ $rc -eq 2 ]] && grep -q 'VERSION is required' '$W/out'" "a verb that needs a version refuses to run without one (rc=$rc)"
+rc=$(rc_of run_verb release-close); check "[[ $rc -eq 2 ]] && grep -q 'VERSION is required' '$W/out'" "release-close refuses to run without a version (rc=$rc)"
 rc=$(rc_of run_verb render-compare); check "[[ $rc -eq 2 ]] && grep -q 'REF is required' '$W/out'" "a verb that needs a git reference refuses to run without one (rc=$rc)"
 # a chart directory whose name holds a metacharacter exists: the pattern itself must refuse it, not only the lookup of the directory
 mkdir -p "$R/charts/a;b"
@@ -83,13 +87,13 @@ check "[[ $rc -eq 0 ]] && grep -q '^helm lint .*charts/demo\$' '$W/helm.log'" "v
 # 4. the environment is rebuilt
 export PYTHONPATH=/nonexistent GIT_DIR=/nonexistent GIT_CONFIG_COUNT=1 HELM_PLUGINS=/nonexistent LD_PRELOAD=/nonexistent/x.so \
        SOME_SECRET=hunter2 BASH_ENV="$W/bash_env" ENV="$W/bash_env" AWS_PROFILE=testprofile XDG_CONFIG_HOME=/nonexistent/xdg \
-       HELM_DATA_HOME=/nonexistent/helm HELM_CONFIG_HOME=/nonexistent/helm HELM_CACHE_HOME=/nonexistent/helm GROUP=cluster TEMPLATE=x \
+       HELM_DATA_HOME=/nonexistent/helm HELM_CONFIG_HOME=/nonexistent/helm HELM_CACHE_HOME=/nonexistent/helm TEMPLATE=x \
        HTTPS_PROXY=http://proxy.invalid:3128 KUBECONFIG=/nonexistent/kube
 printf 'touch "%s"\n' "$PWN" > "$W/bash_env"
 : > "$W/helm.log"; rm -f "$W/helm.env" "$PWN"
 rc=$(rc_of run_verb lint CHART=demo RELEASE_ALLOW_PATHS="charts/demo/values.yaml" HOME=/nonexistent/caller-home "BASH_FUNC_zzz%%=() { touch '$PWN'; }" "BASH_FUNC_helm%%=() { touch '$PWN'; }")
 check "[[ $rc -eq 0 && -s '$W/helm.env' ]]" "the verb runs with a polluted caller environment (rc=$rc)"
-for v in PYTHONPATH GIT_DIR GIT_CONFIG_COUNT HELM_PLUGINS LD_PRELOAD SOME_SECRET BASH_ENV ENV XDG_CONFIG_HOME HELM_DATA_HOME HELM_CONFIG_HOME HELM_CACHE_HOME GROUP TEMPLATE; do
+for v in PYTHONPATH GIT_DIR GIT_CONFIG_COUNT HELM_PLUGINS LD_PRELOAD SOME_SECRET BASH_ENV ENV XDG_CONFIG_HOME HELM_DATA_HOME HELM_CONFIG_HOME HELM_CACHE_HOME TEMPLATE; do
   check "! grep -q '^$v=' '$W/helm.env'" "$v does not reach the tools that the verb runs"
 done
 rc=$(rc_of run_verb lint CHART=demo RELEASE_ALLOW_PATHS="charts/demo/values.yaml" "LC_ALL%%=x" "PATH CHART=evil" "A-B=1"); check "[[ $rc -eq 0 ]] && ! grep -q '%%' '$W/helm.env' && ! grep -q '^PATH CHART' '$W/helm.env' && ! grep -q '^A-B' '$W/helm.env' && grep -q '^CHART=demo\$' '$W/helm.env'" "a name that is not a shell identifier (LC_ALL%%, a space, a dash) is dropped, not matched by substring against the whitelist (rc=$rc)"
@@ -110,7 +114,7 @@ rm -f "$PWN"; : > "$W/helm.log"
 rc=$( cd "$R" && env PATH="$W/bin:$PATH" CHART=demo ./.tools/run lint >/dev/null 2>&1; echo $? )
 check "[[ $rc -eq 0 && ! -e '$PWN' ]] && grep -q 'helm lint' '$W/helm.log'" "BASH_ENV is not read either when .tools/run is started by its own shebang, and the verb runs (rc=$rc)"
 unset PYTHONPATH GIT_DIR GIT_CONFIG_COUNT HELM_PLUGINS LD_PRELOAD SOME_SECRET BASH_ENV ENV AWS_PROFILE XDG_CONFIG_HOME HELM_DATA_HOME HELM_CONFIG_HOME \
-      HELM_CACHE_HOME GROUP TEMPLATE HTTPS_PROXY KUBECONFIG
+      HELM_CACHE_HOME TEMPLATE HTTPS_PROXY KUBECONFIG
 # a forged marker of "already rebuilt" with an unclean environment stops the run: it never loops and never goes on
 rc=$(rc_of run_verb lint CHART=demo SX_RUN_REEXEC=1 SOME_SECRET=x); check "[[ $rc -eq 2 ]] && grep -q 'still not clean' '$W/out'" "a forged rebuild marker over an unclean environment stops the run (rc=$rc)"
 # env_is_clean itself decides here: an environment that is exactly the clean one, plus one extra name, with the rebuild marker set
@@ -166,6 +170,8 @@ rc=$(rc_of mk list "need=\$(shell touch $PWN)"); check "[[ $rc -ne 0 && ! -e '$P
 : > "$R/empty.mk"; : > "$W/helm.log"
 rc=$(rc_of env MAKEFILES="$R/empty.mk" PATH="$W/bin:$PATH" make -s -C "$R" lint CHART=demo); check "[[ $rc -ne 0 && ! -s '$W/helm.log' ]] && grep -q 'MAKEFILES is set' '$W/out'" "a MAKEFILES variable stops make before any recipe (rc=$rc)"
 rc=$(rc_of mk --eval='X:=1' lint CHART=demo); check "[[ $rc -ne 0 && ! -s '$W/helm.log' ]] && grep -q -e '--eval is refused' '$W/out'" "--eval stops make before any recipe (rc=$rc)"
+rc=$(rc_of env GROUP=core PATH="$W/bin:$PATH" make -s -C "$R" status); check "[[ $rc -ne 0 ]] && grep -q 'GROUP comes from the environment' '$W/out' && ! grep -q '^branch:' '$W/out'" "GROUP in the environment is refused: it is given on the make command line (rc=$rc)"
+rc=$(rc_of env PATH="$W/bin:$PATH" make -s -C "$R" status GROUP=core); check "! grep -q 'GROUP comes from' '$W/out'" "GROUP on the make command line is not refused by the Makefile (rc=$rc)"
 : > "$W/helm.log"
 rc=$(rc_of env "RUN=touch $PWN; true" "SHELL=/bin/touch" PATH="$W/bin:$PATH" make -s -C "$R" lint CHART=demo); check "[[ $rc -eq 0 && ! -e '$PWN' ]] && grep -q '^helm lint' '$W/helm.log'" "RUN and SHELL in the environment do not change the recipes (rc=$rc)"
 # make -e lets the environment win over the Makefile: it is refused as a whole

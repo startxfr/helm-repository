@@ -7,6 +7,7 @@
 set -uo pipefail
 export LC_ALL=C
 export FIXTURE_S3=yes
+export FIXTURE_REMOTES=yes
 source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
 trap 'rm -rf "$W"' EXIT
 export FAKE_CURL_LOG="$W/curl.log"; : > "$FAKE_CURL_LOG"
@@ -34,6 +35,10 @@ check "grep -q '^aws s3 cp .*notes.txt' '$W/aws.log'" "a file that is neither a 
 # equal to the bucket, and the command that is printed to release the chart again works (the chaos 21.3.501 pair)
 M=$W/repo/.reposync
 strip() { sed -i -E 's/\x1b\[[0-9;]*m//g' "$@"; }
+# A file of the version in the mirror before the run, and a mirror directory that is missing or unusable, are refused BEFORE the bump (releaseStrayInMirror and releaseMirrorUnusable,
+# tested in groups.sh). The tests below are about the second line of defence, releaseStageCopy, when a file or a mode changes between those checks and the copy: both checks are
+# switched off for them (test only: the two functions are defined in the cli and no variable reads NOSTRAY).
+NOSTRAY='releaseStrayInMirror() { return 1; }; releaseMirrorUnusable() { return 1; }; '
 SIGNED='SXHELM_SIGN=enabled; releaseSigningPreflight() { return 0; }; routerChartPackage() { tar czf "$PROJECT_CHARTPATH/demo-21.3.2.tgz" -C "$PROJECT_CHARTPATH" demo; echo "provenance" > "$PROJECT_CHARTPATH/demo-21.3.2.tgz.prov"; }'
 # signing is stubbed above (the signature itself is tested in package-signer.sh): the package and its provenance file are made by the stub
 newrepo; put stable/demo-21.3.2.tgz "published bytes"
@@ -43,6 +48,8 @@ check "[[ $rc -ne 0 ]] && grep -q 'upload of demo-21.3.2.tgz to stable failed' '
 check "[[ ! -e $M/stable/demo-21.3.2.tgz && ! -e $M/stable/demo-21.3.2.tgz.prov && ! -e $M/21/demo-21.3.2.tgz && ! -e $M/21/demo-21.3.2.tgz.prov ]] && grep -q 'stable/demo-21.3.2.tgz: refused, removed from the mirror' '$W/o3d' && grep -q 'stable/demo-21.3.2.tgz.prov: not attempted, removed from the mirror' '$W/o3d' && grep -q '21/demo-21.3.2.tgz: not attempted, removed' '$W/o3d'" "the four copies of the run are removed from the mirror and each key is reported"
 check "grep -q 'make release CHART=demo VERSION=21.3.3' '$W/o3d'" "the report prints the command that releases the chart again"
 SIGNED3=${SIGNED//21.3.2/21.3.3}
+# the release gates read the committed index of the main release: an empty one (nothing is published yet)
+mkdir -p "$W/repo/docs/repos/21"; printf 'apiVersion: v1\nentries: {}\n' > "$W/repo/docs/repos/21/index.yaml"; G add docs/repos/21/index.yaml; G commit -q -m "an empty index"
 run eval "$SIGNED3"'; routerChartRelease demo auto 21.3.3 "retry"' > "$W/o3h" 2>&1; rc=$?
 strip "$W/o3h"
 check "[[ $rc -eq 0 && -e $B/stable/demo-21.3.3.tgz && -e $B/21/demo-21.3.3.tgz.prov ]]" "the command that is printed (the next version) releases the chart: the four objects are created (rc=$rc)"
@@ -61,14 +68,14 @@ check "[[ -e $M/stable/demo-21.3.2.tgz && -e $M/stable/demo-21.3.2.tgz.prov && !
 
 # a file that was in the mirror before the run is never removed, a mirror copy with other bytes is never replaced
 newrepo; put stable/demo-21.3.2.tgz "published bytes"; mkdir -p "$M/stable"; printf 'mirror bytes' > "$M/stable/demo-21.3.2.tgz"
-run eval "$SIGNED"'; routerChartRelease demo auto 21.3.2 "mirror copy with other bytes"' > "$W/o3i" 2>&1; rc=$?
+run eval "$NOSTRAY$SIGNED"'; routerChartRelease demo auto 21.3.2 "mirror copy with other bytes"' > "$W/o3i" 2>&1; rc=$?
 strip "$W/o3i"
 check "[[ $rc -ne 0 ]] && [[ \"\$(cat $M/stable/demo-21.3.2.tgz)\" == 'mirror bytes' ]] && grep -q 'already exists in the mirror with other bytes' '$W/o3i' && [[ \$(puts) -eq 0 ]]" "a mirror copy with other bytes is not replaced and not removed, nothing is uploaded, rc=$rc"
 check "[[ ! -e $W/repo/charts/demo-21.3.2.tgz && ! -e $W/repo/charts/demo-21.3.2.tgz.prov ]] && grep -q 'removed from the chart directory: demo-21.3.2.tgz' '$W/o3i'" "the package and its provenance file left in the chart directory by the failed run are removed and named"
 
 # a mirror that already holds an IDENTICAL copy is not an error: the copy stays, the source is not left behind, the upload goes on
 newrepo; mkdir -p "$M/stable"; printf 'same bytes' > "$M/stable/demo-21.3.2.tgz"
-run eval 'SXHELM_SIGN=disabled; routerChartPackage() { printf "same bytes" > "$PROJECT_CHARTPATH/demo-21.3.2.tgz"; }; routerChartRelease demo auto 21.3.2 "identical mirror copy"' > "$W/o3n" 2>&1; rc=$?
+run eval "$NOSTRAY"'SXHELM_SIGN=disabled; routerChartPackage() { printf "same bytes" > "$PROJECT_CHARTPATH/demo-21.3.2.tgz"; }; routerChartRelease demo auto 21.3.2 "identical mirror copy"' > "$W/o3n" 2>&1; rc=$?
 check "[[ $rc -eq 0 && -e $M/stable/demo-21.3.2.tgz && -e $B/stable/demo-21.3.2.tgz && -e $B/21/demo-21.3.2.tgz && ! -e $W/repo/charts/demo-21.3.2.tgz ]]" "a mirror copy with the same bytes is kept, the package of the chart directory is not left behind, the objects are created (rc=$rc)"
 
 # the copy of the upload that failed is looked up in the bucket before it is removed: a put that landed (the bytes are there) must not cost the mirror a key
@@ -135,34 +142,34 @@ check "[[ $rc -eq 143 && -e $M/stable/demo-21.3.2.tgz.prov ]] && grep -q 'stable
 
 # every staging step is checked: a copy into a read-only line directory, a package or provenance file that cannot be moved
 newrepo; mkdir -p "$M/21"; chmod 555 "$M/21"
-run eval "$SIGNED"'; routerChartRelease demo auto 21.3.2 "read-only line directory"' > "$W/o3u" 2>&1; rc=$?
+run eval "$NOSTRAY$SIGNED"'; routerChartRelease demo auto 21.3.2 "read-only line directory"' > "$W/o3u" 2>&1; rc=$?
 strip "$W/o3u"; chmod 755 "$M/21"
 check "[[ $rc -ne 0 && \$(puts) -eq 0 && ! -e $M/stable/demo-21.3.2.tgz ]] && grep -q 'cp .* failed' '$W/o3u'" "a copy into a read-only release-N directory stops the release before any upload and removes the copies (rc=$rc)"
 newrepo; mkdir -p "$M/21"; printf 'x' > "$M/21/demo-21.3.2.tgz"; chmod 555 "$M/21"
-run eval "$SIGNED"'; routerChartPackage() { printf "x" > "$PROJECT_CHARTPATH/demo-21.3.2.tgz"; echo p > "$PROJECT_CHARTPATH/demo-21.3.2.tgz.prov"; }; routerChartRelease demo auto 21.3.2 "provenance copy refused"' > "$W/o3v" 2>&1; rc=$?
+run eval "$NOSTRAY$SIGNED"'; routerChartPackage() { printf "x" > "$PROJECT_CHARTPATH/demo-21.3.2.tgz"; echo p > "$PROJECT_CHARTPATH/demo-21.3.2.tgz.prov"; }; routerChartRelease demo auto 21.3.2 "provenance copy refused"' > "$W/o3v" 2>&1; rc=$?
 strip "$W/o3v"; chmod 755 "$M/21"
 check "[[ $rc -ne 0 && \$(puts) -eq 0 ]] && grep -q 'cp .*demo-21.3.2.tgz.prov.* failed' '$W/o3v' && [[ -e $M/21/demo-21.3.2.tgz ]]" "the last copy (the line provenance file) that fails stops the release before any upload, the copy that was already there stays (rc=$rc)"
 newrepo; mkdir -p "$M/stable"; printf 'other' > "$M/stable/demo-21.3.2.tgz.prov"
-run eval "$SIGNED"'; routerChartRelease demo auto 21.3.2 "provenance mirror copy with other bytes"' > "$W/o3w" 2>&1; rc=$?
+run eval "$NOSTRAY$SIGNED"'; routerChartRelease demo auto 21.3.2 "provenance mirror copy with other bytes"' > "$W/o3w" 2>&1; rc=$?
 strip "$W/o3w"
 check "[[ $rc -ne 0 && \$(puts) -eq 0 && \"\$(cat $M/stable/demo-21.3.2.tgz.prov)\" == other && ! -e $M/stable/demo-21.3.2.tgz ]] && grep -q 'demo-21.3.2.tgz.prov already exists in the mirror with other bytes' '$W/o3w'" "a provenance file already in the mirror with other bytes (key absent from the bucket) stops the release before any upload (rc=$rc)"
 
 # a package mirror copy with other bytes while the key is absent from the bucket: the release stops, nothing is uploaded
 newrepo; mkdir -p "$M/stable"; printf 'other' > "$M/stable/demo-21.3.2.tgz"
-run eval "$SIGNED"'; routerChartRelease demo auto 21.3.2 "package mirror copy with other bytes"' > "$W/o3y" 2>&1; rc=$?
+run eval "$NOSTRAY$SIGNED"'; routerChartRelease demo auto 21.3.2 "package mirror copy with other bytes"' > "$W/o3y" 2>&1; rc=$?
 strip "$W/o3y"
 check "[[ $rc -ne 0 && \$(puts) -eq 0 && \"\$(cat $M/stable/demo-21.3.2.tgz)\" == other ]] && grep -q 'demo-21.3.2.tgz already exists in the mirror with other bytes' '$W/o3y'" "a package already in the mirror with other bytes (key absent from the bucket) stops the release before any upload (rc=$rc)"
 # the line package that cannot be copied (a read-only release-N directory that holds only the provenance copy): stop, nothing is uploaded
 newrepo; mkdir -p "$M/21"; printf 'p\n' > "$M/21/demo-21.3.2.tgz.prov"; chmod 555 "$M/21"
-run eval "$SIGNED"'; routerChartPackage() { printf "x" > "$PROJECT_CHARTPATH/demo-21.3.2.tgz"; echo p > "$PROJECT_CHARTPATH/demo-21.3.2.tgz.prov"; }; routerChartRelease demo auto 21.3.2 "line package copy refused"' > "$W/o3z" 2>&1; rc=$?
+run eval "$NOSTRAY$SIGNED"'; routerChartPackage() { printf "x" > "$PROJECT_CHARTPATH/demo-21.3.2.tgz"; echo p > "$PROJECT_CHARTPATH/demo-21.3.2.tgz.prov"; }; routerChartRelease demo auto 21.3.2 "line package copy refused"' > "$W/o3z" 2>&1; rc=$?
 strip "$W/o3z"; chmod 755 "$M/21"
 check "[[ $rc -ne 0 && \$(puts) -eq 0 ]] && grep -q 'cp .*21/demo-21.3.2.tgz failed' '$W/o3z'" "the line package that cannot be copied stops the release before any upload (rc=$rc)"
 
-# the resume of a run of every chart does not skip a chart whose provenance file is missing from the mirror
+# a package in the mirror with no release commit is a named error on the plain path, not a chart skipped as released
 newrepo; mkdir -p "$M/21"; printf 'x' > "$M/21/demo-21.3.2.tgz"
 run eval "$SIGNED"'; chartListToRelease() { echo ./demo; }; releaseAllChartsRun 21.3.2 "resume"' > "$W/o3x" 2>&1; rc=$?
 strip "$W/o3x"
-check "! grep -q 'demo already released as 21.3.2 : skipped' '$W/o3x'" "a chart whose package is in the mirror without its provenance file is not skipped as released (signing on)"
+check "! grep -q 'demo already released as 21.3.2 : skipped' '$W/o3x' && grep -q 'demo: .*21/demo-21.3.2.tgz is in the mirror but the chart has no release commit' '$W/o3x'" "a package in the mirror with no release commit is not skipped as released: it is a named error (signing on)"
 
 # a chart that fails to release (a real release, an object refused) makes the run of every chart end non-zero and names it
 newrepo; put stable/demo-21.3.2.tgz "published bytes"

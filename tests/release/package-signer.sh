@@ -7,6 +7,7 @@
 set -uo pipefail
 export LC_ALL=C
 export FIXTURE_REAL_GPG=yes FIXTURE_REAL_HELM=yes FIXTURE_S3=yes
+export FIXTURE_REMOTES=yes
 source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
 cleanup() { [[ "${GNUPGHOME:-}" == "$W"/* ]] && gpgconf --kill all >/dev/null 2>&1; rm -rf "$W"; }
 trap cleanup EXIT

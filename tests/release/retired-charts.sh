@@ -7,6 +7,8 @@
 set -uo pipefail
 export LC_ALL=C
 export FIXTURE_S3=yes
+export FIXTURE_REMOTES=yes
+export FIXTURE_INDEX=yes
 source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
 trap 'rm -rf "$W"' EXIT
 
@@ -21,7 +23,7 @@ setup() {
   G add -A && G commit -q -m "change every chart"
   reset_logs
 }
-set_retired() { sed -i "s/^RETIRED_CHARTS=.*/RETIRED_CHARTS=\"$1\"/" "$W/repo/.tools/config"; }
+set_retired() { sed -i "s/^RETIRED_CHARTS=.*/RETIRED_CHARTS=\"$1\"/" "$W/repo/.tools/config"; G commit -q -am "retired: $1" 2>/dev/null || [[ -z "$(G status --porcelain -- .tools/config)" ]] || { echo "FAIL set_retired: .tools/config was not committed"; exit 1; }; }   # committed: the release gates read the committed config
 names() { tr -d ' ' | sed 's#^\./##' | sort | tr '\n' ' '; }
 
 # 0. the real config retires example-chaos and nothing else

@@ -194,9 +194,41 @@ function gitCommitPaths {
         return 1
     fi
     git -C "$PROJECT_PATH" --literal-pathspecs diff --cached --quiet -- "$@" && return 0
+    local before extra="" f p known
+    before=$(git -C "$PROJECT_PATH" rev-parse HEAD 2>/dev/null)
+    [[ "$before" =~ ^[0-9a-f]{40}$ ]] || { echo -e "\e[31mRelease\e[0m cannot read HEAD: nothing is committed" >&2; return 1; }
     if ! out=$(git -C "$PROJECT_PATH" --literal-pathspecs commit -m "$message" -- "$@" 2>&1); then
         echo -e "\e[31mRelease\e[0m git commit failed: $out" >&2
         return 1
+    fi
+    local listing
+    if ! listing=$(git -C "$PROJECT_PATH" diff-tree --no-commit-id --name-only -r --no-renames HEAD 2>/dev/null); then
+        git -C "$PROJECT_PATH" reset -q --soft "$before" && git -C "$PROJECT_PATH" reset -q &>/dev/null
+        echo -e "\e[31mRelease\e[0m the files of the new commit cannot be listed: it is undone, nothing is committed" >&2
+        return 1
+    fi
+    # A hook that runs git add puts other files in the commit: only the paths asked for may be in it, else the commit is undone (soft, nothing is lost) and refused
+    while IFS= read -r f; do
+        [[ -z "$f" ]] && continue
+        known=""
+        for p in "$@"; do [[ "$f" == "$p" || "$f" == "${p%/}"/* ]] && known=yes; done
+        [[ -n "$known" ]] || extra+=" $f"
+    done <<<"$listing"
+    if [[ -n "$extra" ]]; then
+        git -C "$PROJECT_PATH" reset -q --soft "$before" && git -C "$PROJECT_PATH" reset -q &>/dev/null || { echo -e "\e[31mRelease\e[0m the commit held files that were not asked for ($extra ) and could not be undone: STOP, tell the owner" >&2; return 1; }
+        echo -e "\e[31mRelease\e[0m the commit held files that were not asked for ($extra ): it is undone, the files are not staged, nothing is committed (a hook that runs git add?)" >&2
+        return 1
+    fi
+    # The release commit of a chart is READ BACK: the gates (make status, the tag preflight, the reuse of a version) find a release by its subject, and a commit-msg hook, a global hooksPath,
+    # commit.cleanup or core.commentChar can rewrite it (a ticket prefix): a failed release would then be invisible and its version could be used again. The subject that the tool reads must be the one it
+    # wrote, else the commit is undone (soft, nothing is lost) and the release stops before any package or upload. The caller says that this commit is a release commit (RELEASE_COMMIT_READBACK).
+    if [[ "${RELEASE_COMMIT_READBACK:-}" == yes ]]; then
+        local readback
+        if ! readback=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" head-subject-is "$message" 2>&1); then
+            git -C "$PROJECT_PATH" reset -q --soft "$before" && git -C "$PROJECT_PATH" reset -q &>/dev/null || { echo -e "\e[31mRelease\e[0m the subject of the release commit is not the one that was written and the commit could not be undone: STOP, tell the owner" >&2; return 1; }
+            echo -e "\e[31mRelease\e[0m the subject of the release commit is not the one that was written ($readback): it is undone, nothing is committed (a commit-msg hook, core.hooksPath, commit.cleanup or core.commentChar?)" >&2
+            return 1
+        fi
     fi
 }
 
@@ -385,6 +417,12 @@ function releaseTagFingerprint {
 
 # Before anything is bumped: a signed release needs gpg and the secret key of the release owner, otherwise stop now rather than after the merges.
 function releaseTagPreflight {
+    local unserved
+    unserved=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" unpublished) || return 1
+    if [[ -n "$unserved" ]]; then
+        echo -e "\e[31mRelease\e[0m stopped: released and not served by the committed index (a failed release): $(tr '\n' ';' <<<"$unserved") the version of repo-release is not tagged; make publish, or release them again" >&2
+        return 1
+    fi
     if ! releaseTagSigned; then
         echo -e "\e[33mRelease\e[0m \e[33mWARN\e[0m the release tag will be UNSIGNED (RELEASE_UNSIGNED_TAG=yes or RELEASE_TAG_SIGN not enabled)" >&2
         return 0
@@ -698,9 +736,15 @@ function chartListChanged {
     chartListChangedAll | chartFilterRetired
 }
 
+# The last release tag of the line this branch carries: exactly MAJOR.MINOR.PATCH, MAJOR of STABLE_MAINRELEASE, WHETHER OR NOT this branch contains it: the signed tags sit on
+# the merge commits of stable, which devel never contains, and a tree diff against the tag works all the same. A tag of another line (22.0.1 on a line-21 branch) or a
+# pre-release tag (21.3.9-rc1) is never "the last tag".
+function releaseLastTag {
+    git -C "$PROJECT_PATH" -c column.ui=never tag --list "${STABLE_MAINRELEASE}.*" --sort=-v:refname | grep -E "^${STABLE_MAINRELEASE}\.[0-9]+\.[0-9]+$" | head -1
+}
 function chartListChangedAll {
     local last chart
-    last=$(git -C "$PROJECT_PATH" tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+    last=$(releaseLastTag)
     if [[ -z "$last" ]]; then
         chartList
         return
@@ -712,6 +756,27 @@ function chartListChangedAll {
     done
 }
 
+# Group of a chart, from its name: core (project, operator, sxapi, unifai), cluster, example, chaos, other. The same rule as
+# .tools/release-status.py. Used by GROUP= on release-charts, which releases one group of charts under one shared version.
+function chartGroup {
+    case "$1" in
+        project|operator|sxapi|unifai) echo core;;
+        cluster-*) echo cluster;;
+        example-*) echo example;;
+        chaos|chaos-*) echo chaos;;
+        *) echo other;;
+    esac
+}
+
+# State of a run, set only by routerReleaseChartsOnly and routerRelease after their checks and reset when this file is loaded: a value in the environment of the caller
+# (make, ./sx-helm) is dropped here, so that nothing outside the checks can select charts, versions, mark a commit as a wave or skip the open-batch check.
+# RELEASE_PLAN = "chart version" lines of the wave, RELEASE_REPACK = the same for the charts to package again, RELEASE_WAVE = a run by waves (its release commits carry the
+# marker line), RELEASE_WAVE_BASE = the base V of that run, RELEASE_BATCH_RUN = a run of several charts (no single-chart close, no open-batch check per chart).
+RELEASE_PLAN=""
+RELEASE_REPACK=""
+RELEASE_WAVE=""
+RELEASE_WAVE_BASE=""
+RELEASE_BATCH_RUN=""
 # Charts a release must handle : the changed ones by default (RELEASE_CHANGED_ONLY in .tools/config), all of them
 # when RELEASE_ALL=true is exported (new OpenShift release, change of the shared tooling).
 function chartListToRelease {
@@ -725,7 +790,7 @@ function chartListToRelease {
 # Print the charts changed since the latest release tag
 function routerListChanged {
     local last
-    last=$(git -C "$PROJECT_PATH" tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+    last=$(releaseLastTag)
     echo "Charts changed since release tag ${last:-<none>} (retired charts left out: ${RETIRED_CHARTS:-none}) :"
     chartListChanged
     # A changed dependency does not reach its dependents by itself (ADR-0006): list the pins that are behind the index
@@ -741,6 +806,57 @@ function routerListChanged {
 function readmeSetTargetRevision {
     local readme="$1" version="$2"
     sed -i -E "s/^([[:space:]-]*)targetRevision: .*/\\1targetRevision: ${version}/" "$readme"
+}
+
+# A version of a batch (core V, dependents V+1...) must be a version that nothing used: well formed, above .tools/repo-release, not a tag here, on origin or on gitlab
+# (a tag is never reused). Run on the work branch, before the first upload; a remote that cannot be read stops the run (the check fails closed).
+function releaseVersionFree {
+    local version=$1 current remote refs
+    # no leading zero in a number (21.3.010 is not a version: release-status.py refuses a repo-release that holds one, on the verbs that read it)
+    local vre='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+    [[ "$version" =~ $vre ]] || { echo -e "\e[31mRelease\e[0m '$version' is not a version X.Y.Z (no leading zero)" >&2; return 1; }
+    releaseOnWorkBranch || return 1
+    gitBlobEqualsHead .tools/repo-release || { echo -e "\e[31mRelease\e[0m .tools/repo-release differs from HEAD (edited, staged, missing, or hidden from git by an index flag): refused, the committed value is the reference" >&2; return 1; }
+    current=$(git -C "$PROJECT_PATH" show HEAD:.tools/repo-release 2>/dev/null) || { echo -e "\e[31mRelease\e[0m cannot read .tools/repo-release at HEAD: refused" >&2; return 1; }
+    [[ "$current" =~ $vre ]] || { echo -e "\e[31mRelease\e[0m .tools/repo-release does not hold a version X.Y.Z: refused" >&2; return 1; }
+    if [[ "$version" == "$current" || "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)" != "$version" ]]; then
+        echo -e "\e[31mRelease\e[0m $version is not above .tools/repo-release ($current)" >&2
+        return 1
+    fi
+    if git -C "$PROJECT_PATH" rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+        echo -e "\e[31mRelease\e[0m $version is already a tag, and a tag is never reused" >&2
+        return 1
+    fi
+    for remote in "$GITHUB_REPONAME" "$GITLAB_REPONAME"; do
+        if ! refs=$(git -C "$PROJECT_PATH" ls-remote --tags "$remote" "refs/tags/$version" 2>/dev/null); then
+            echo -e "\e[31mRelease\e[0m cannot read the tags of $remote (a tag is never reused, so it has to be checked): nothing was done" >&2
+            return 1
+        fi
+        if [[ -n "$refs" ]]; then
+            echo -e "\e[31mRelease\e[0m $version is already a tag on $remote, and a tag is never reused" >&2
+            return 1
+        fi
+    done
+}
+
+# Every version of a computed set (V to the highest) is checked, before the first upload of a batch AND before each later wave: a tag can appear in between.
+function releaseVersionsFree {
+    local v
+    for v in "$@"; do releaseVersionFree "$v" || return 1; done
+}
+
+# A batch released BY WAVES is OPEN while .tools/release-batch exists (written in the release commit of its first wave, removed by make release-close in the commit that writes
+# repo-release); release-status.py open-batch checks it against a fresh computation from committed data and exits 2 on any inconsistency, which refuses every release path.
+# A plain release-charts, release-oneshot and a single-chart release REFUSE to run inside an open batch, whatever VERSION they get, and there is no resume exception: they would
+# release again, at other versions, charts that are already released, or move repo-release over the batch (stale pins, a tag over a half released batch). The calls inside a
+# run by waves are not checked again (RELEASE_BATCH_RUN). A failed single-chart release is not an open batch: its release commit has written repo-release.
+function releaseBatchOpenCheck {
+    local open
+    [[ -n "${RELEASE_BATCH_RUN:-}" ]] && return 0
+    open=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" open-batch) || return 1
+    [[ -z "$open" ]] && return 0
+    echo -e "\e[31mRelease\e[0m a batch released by waves is open: $(tr '\n' ';' <<<"$open") (above .tools/repo-release): go on with GROUP=all VERSION=<its base> until it is complete, then make release-close; nothing else releases while it is open" >&2
+    return 1
 }
 
 # Release the selected charts (see chartListToRelease), one after the other. The pins of a chart on the charts of this
@@ -778,7 +894,35 @@ function releaseAllCharts {
 
 function releaseAllChartsRun {
     local failed=()
-    local chart selected names pkg
+    local chart selected names pkg ver line
+    RELEASE_DONE_COUNT=0    # the charts released or found released by this run: a run that did nothing does not write repo-release
+    if [[ -n "${RELEASE_PLAN:-}${RELEASE_REPACK:-}" ]]; then
+        # a batch released by waves: each chart has its own computed version (V + its wave); VERSION of the environment is the base, not the version of a chart
+        while read -r chart ver; do
+            [[ -z "$chart" ]] && continue
+            routerChartRepackage "$chart" "$ver" && RELEASE_DONE_COUNT=$((RELEASE_DONE_COUNT + 1)) || failed+=("$chart")
+        done <<<"$RELEASE_REPACK"
+        if [[ ${#failed[@]} -gt 0 ]]; then
+            echo -e "\e[31mRelease\e[0m ERROR ${#failed[@]} chart(s) could not be packaged again : ${failed[*]}. Nothing else is released in this run: a wave that starts above an unpublished chart would wedge the batch" >&2
+            return 1
+        fi
+        [[ -n "$RELEASE_PLAN" ]] && echo -e "\e[36mRelease\e[0m $(wc -l <<<"$RELEASE_PLAN") chart(s) of the wave"
+        while read -r chart ver; do
+            [[ -z "$chart" ]] && continue
+            if pkg=$(releaseStrayInMirror "$chart" "$ver"); then
+                # the plan says that this chart has no release commit at this version: a package of that name in the mirror is a stray file (a run that stopped, another source), never a release
+                echo -e "\e[36mRelease\e[0m \e[31mERROR\e[0m $chart has no release commit at $ver, but $pkg is in the mirror: not released, not skipped. The owner looks at that file (a published object is never replaced)" >&2
+                failed+=("$chart")
+                continue
+            fi
+            VERSION="$ver" routerChartRelease "$chart" "auto" "$ver" "$2" && RELEASE_DONE_COUNT=$((RELEASE_DONE_COUNT + 1)) || failed+=("$chart")
+        done <<<"$RELEASE_PLAN"
+        if [[ ${#failed[@]} -gt 0 ]]; then
+            echo -e "\e[31mRelease\e[0m ERROR ${#failed[@]} chart(s) failed : ${failed[*]}" >&2
+            return 1
+        fi
+        return 0
+    fi
     selected=$(chartListToRelease)
     if [[ -z "${selected//[[:space:]]/}" ]]; then
         echo -e "\e[36mRelease\e[0m no chart changed since the last release tag : nothing to release (RELEASE_ALL=true forces a full release)"
@@ -787,13 +931,13 @@ function releaseAllChartsRun {
     names=$(echo "$selected" | tr -d ' ' | sed 's#^\./##' | sort)
     echo -e "\e[36mRelease\e[0m $(echo "$names" | wc -w) chart(s) selected"
     for chart in $names; do
-        # Resumable : a package of this version already built and uploaded in a previous run is kept
-        pkg="$HELM_REPO_LOCALSYNC/$STABLE_MAINRELEASE/$chart-$1.tgz"
-        if [[ -f "$pkg" && ( "$SXHELM_SIGN" != "enabled" || -f "$pkg.prov" ) ]]; then
-            echo -e "\e[36mRelease\e[0m $chart already released as $1 : skipped"
+        # A plain run never resumes (a batch file or a repo-release above the charts stops it), so a package of this version in the mirror is a stray file, never a release
+        if pkg=$(releaseStrayInMirror "$chart" "$1"); then
+            echo -e "\e[36mRelease\e[0m \e[31mERROR\e[0m $chart: $pkg is in the mirror but the chart has no release commit at $1: not released, not skipped. The owner looks at that file (a published object is never replaced)" >&2
+            failed+=("$chart")
             continue
         fi
-        routerChartRelease "$chart" "auto" "$1" "$2" || failed+=("$chart")
+        routerChartRelease "$chart" "auto" "$1" "$2" && RELEASE_DONE_COUNT=$((RELEASE_DONE_COUNT + 1)) || failed+=("$chart")
     done
     if [[ ${#failed[@]} -gt 0 ]]; then
         echo -e "\e[31mRelease\e[0m ERROR ${#failed[@]} chart(s) failed : ${failed[*]}" >&2
@@ -809,12 +953,69 @@ function releaseAllChartsRun {
 function routerReleaseChartsOnly {
     local next_release="${VERSION:-}"
     local next_description="${DESC:-publish stable update for the full repository}"
-    local current_release
+    local current_release plan state versions line chart ver
     current_release=$(cat "$PROJECT_PATH/.tools/repo-release")
     [[ -z "$next_release" ]] && next_release=$(chartNextVersion "$current_release")
 
+    # A batch released by WAVES (GROUP=all|core|cluster|example|chaos). A pin is strictly below the version of the chart that carries it and resolves on the published
+    # index (ADR-0006), so each chart is released one version above its highest dependency of the same batch, and at V (the base) when it has none: release-status.py plan
+    # computes the versions and the wave from the committed data. A run releases the lowest wave that is not released yet (the charts of the group whose in-batch
+    # dependencies are published), skips what is released, prints what waits. The owner publishes, then runs the same command again, until it says that the batch is complete.
+    local RELEASE_PLAN="" RELEASE_REPACK="" RELEASE_WAVE="" RELEASE_WAVE_BASE=""
+    local default_release=$next_release
+    if [[ -n "${GROUP:-}" ]]; then
+        case "$GROUP" in all|core|cluster|example|chaos) ;; *) echo -e "\e[31mRelease\e[0m GROUP takes all, core, cluster, example or chaos" >&2; return 1;; esac
+        if [[ -z "${VERSION:-}" ]]; then
+            echo -e "\e[31mRelease\e[0m GROUP=$GROUP needs VERSION, the base V of the batch: it is given, never guessed" >&2
+            return 1
+        fi
+        if [[ "$INTERACTIVE" == "true" ]]; then
+            echo -e "\e[31mRelease\e[0m GROUP=$GROUP is refused in interactive mode: a typed version would replace the computed ones" >&2
+            return 1
+        fi
+        releaseOnWorkBranch || return 1
+        # the base is a version nothing used (above repo-release, not a tag here or on a remote) before the plan is computed from it
+        releaseVersionFree "$next_release" || return 1
+        plan=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" plan --version "$next_release" --group "$GROUP" $([[ "${RELEASE_ALL:-}" == "true" ]] && echo "--all")) || return 1
+        versions=$(sed -n 's/^versions: //p' <<<"$plan")
+        # every version of the computed set, before anything is bumped or uploaded, at each run: a tag can appear between two waves
+        releaseVersionsFree $versions || return 1
+        state=$(sed -n 's/^state: //p' <<<"$plan")
+        echo -e "\e[36mRelease\e[0m $(sed -n 's/^batch: //p' <<<"$plan"); versions of the batch: $versions"
+        grep -E '^(wait|unpublished): ' <<<"$plan" | sed 's/^/    /' | head -30
+        # a chart released and not published whose package is not in the mirror (the package or an upload failed) is packaged again, before anything else
+        while read -r chart ver; do
+            [[ -z "$chart" ]] && continue
+            [[ -f "$HELM_REPO_LOCALSYNC/$STABLE_MAINRELEASE/$chart-$ver.tgz" ]] || RELEASE_REPACK+="$chart $ver"$'\n'
+        done <<<"$(sed -n 's/^retry: //p' <<<"$plan")"
+        RELEASE_PLAN=$(sed -n 's/^release: //p' <<<"$plan")
+        if [[ -z "$RELEASE_PLAN" && -z "$RELEASE_REPACK" ]]; then
+            case "$state" in
+                complete)
+                    if [[ "$(sed -n 's/^batch: //p' <<<"$plan")" == "0 chart(s),"* ]]; then
+                        echo -e "\e[36mRelease\e[0m nothing to release: no chart changed since the last release tag (RELEASE_ALL=true releases every chart)"
+                    else
+                        echo -e "\e[36mRelease\e[0m the batch is complete: run make release-close VERSION=$(sed -n 's/^highest: //p' <<<"$plan")"
+                    fi;;
+                other)
+                    echo -e "\e[36mRelease\e[0m nothing left for GROUP=$GROUP: $(sed -n 's/^other: //p' <<<"$plan"); go on with the other groups, or GROUP=all";;
+                *)
+                    echo -e "\e[36mRelease\e[0m nothing to release now: the charts above wait for the dependencies of the wave before them to be published: make publish, then run this command again";;
+            esac
+            return 0
+        fi
+        RELEASE_WAVE=1
+        RELEASE_WAVE_BASE=$next_release
+        local RELEASE_BATCH_RUN=1
+    else
+        releaseBatchOpenCheck || return 1
+        local RELEASE_BATCH_RUN=1
+        # the version that is given or computed is a version that nothing used: above repo-release, not a tag here, on origin or on gitlab
+        releaseVersionFree "$next_release" || return 1
+    fi
+
     if [[ "$INTERACTIVE" != "true" ]]; then
-        echo -e "\e[36mRelease\e[0m all charts (charts-only) to $next_release"
+        echo -e "\e[36mRelease\e[0m ${GROUP:-all} charts (charts-only) from the base $next_release"
     else
         echo -en "\e[36mRelease\e[0m all charts - next version [$next_release] : "
         read -r nextRel
@@ -822,6 +1023,8 @@ function routerReleaseChartsOnly {
         echo -en "\e[36mRelease\e[0m all charts - description [$next_description] : "
         read -r nextDesc
         [[ "$nextDesc" != "" ]] && next_description=$nextDesc
+        # a version typed at the prompt is checked like a given one: above repo-release, not a tag here, on origin or on gitlab
+        if [[ "$next_release" != "$default_release" ]]; then releaseVersionFree "$next_release" || return 1; fi
     fi
 
     releaseAllCharts "$next_release" "$next_description" || {
@@ -829,9 +1032,87 @@ function routerReleaseChartsOnly {
         return 1
     }
 
+    if [[ -n "${GROUP:-}" ]]; then
+        # a group never writes .tools/repo-release: make release-close does, once the batch is complete
+        echo -e "\e[36mRelease\e[0m wave run done ($(grep -c . <<<"$RELEASE_PLAN$RELEASE_REPACK") chart(s)): .tools/repo-release is unchanged. make publish, then the same command again, until it says that the batch is complete, then make release-close"
+        return 0
+    fi
+    if [[ "${RELEASE_DONE_COUNT:-0}" -eq 0 ]]; then
+        echo -e "\e[36mRelease\e[0m nothing was released: .tools/repo-release stays at $current_release"
+        return 0
+    fi
     echo "$next_release" > "${PROJECT_PATH}/.tools/repo-release"
-    git add "${PROJECT_PATH}/.tools/repo-release" &>/dev/null
-    git commit -m "[release] bump all charts to $next_release" "${PROJECT_PATH}/.tools/repo-release" &>/dev/null
+    if ! { releaseGuard "release" "." .tools/repo-release && gitCommitPaths "[release] bump all charts to $next_release" .tools/repo-release; }; then
+        git -C "$PROJECT_PATH" reset -q HEAD -- .tools/repo-release &>/dev/null
+        printf '%s\n' "$current_release" > "${PROJECT_PATH}/.tools/repo-release"
+        echo -e "\e[31mRelease\e[0m .tools/repo-release could not be committed: it is back at $current_release" >&2
+        return 1
+    fi
+}
+
+# Close a batch released by waves: write the HIGHEST version of the batch in .tools/repo-release and commit that file with the removal of the batch file (the owner approved this rule on 2026-12-18; the
+# signed tag stays the owner's act). Close it AFTER the last make publish. VERSION is the highest version of the batch (the base V plus the highest wave).
+# It accepts EXACTLY the set that release-status.py computes (V = VERSION minus the highest offset) and refuses: a version or a computed version that is not above the current
+# one or is a tag (here or on a remote); a chart above VERSION; a chart of the batch that is not released AND published, or at another version than its computed one; an
+# in-batch pin that is not the version released in the batch for its dependency; a wrong pin (bump-pins --check-offline); another change of the tree; another branch.
+# Env: VERSION (required, X.Y.Z), RELEASE_ALL (the batch is every chart).
+function routerReleaseClose {
+    local version="${VERSION:-}" current chart cv unfinished above=() pins versions
+    if [[ -z "$version" ]]; then
+        echo -e "\e[31mRelease\e[0m release-close needs VERSION, the highest version of the batch" >&2
+        return 1
+    fi
+    releaseVersionFree "$version" || return 1
+    versions=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" versions --highest "$version" $([[ "${RELEASE_ALL:-}" == "true" ]] && echo --all)) || return 1
+    releaseVersionsFree $versions || return 1
+    current=$(cat "$PROJECT_PATH/.tools/repo-release")
+    releaseGuard "release close" "." || return 1
+    for chart in $(chartList | chartFilterRetired); do
+        cv=$(chartReadVersion "${chart#./}")
+        [[ -n "$cv" && "$cv" != "$version" && "$(printf '%s\n%s\n' "$cv" "$version" | sort -V | tail -1)" == "$cv" ]] && above+=("${chart#./}:$cv")
+    done
+    if [[ ${#above[@]} -gt 0 ]]; then
+        echo -e "\e[31mRelease\e[0m release-close refused: these charts are above $version: ${above[*]}" >&2
+        return 1
+    fi
+    unfinished=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" close-blockers --highest "$version" $([[ "${RELEASE_ALL:-}" == "true" ]] && echo --all)) || return 1
+    if [[ -n "$unfinished" ]]; then
+        echo -e "\e[31mRelease\e[0m release-close refused: the batch is not the computed set (release every wave and make publish, then close): $(tr '\n' ';' <<<"$unfinished")" >&2
+        return 1
+    fi
+    if ! pins=$(python3 -I "$PROJECT_LIBPATH/bump-pins.py" --check-offline 2>&1); then
+        echo -e "\e[31mRelease\e[0m release-close refused: a pin is wrong: ${pins:0:600}" >&2
+        return 1
+    fi
+    # the charts of each version of the batch, for the verification before the tag (read before the file is removed)
+    local verify_lines
+    verify_lines=$(git -C "$PROJECT_PATH" show HEAD:.tools/release-batch 2>/dev/null | awk 'NF == 3 && $3 ~ /^[0-9]+$/ && $1 !~ /^(base|highest|scope)$/ {a[$2] = a[$2] " " $1} END {for (v in a) print v ":" a[v]}' | sort -V)
+    echo "$version" > "${PROJECT_PATH}/.tools/repo-release"
+    rm -f -- "${PROJECT_PATH}/.tools/release-batch"
+    close_undo() {   # the two files go back to what they were and nothing stays staged: a failing guard or hook leaves nothing behind
+        git -C "$PROJECT_PATH" reset -q HEAD -- .tools/repo-release .tools/release-batch &>/dev/null
+        printf '%s\n' "$current" > "${PROJECT_PATH}/.tools/repo-release"
+        git -C "$PROJECT_PATH" checkout -q -- .tools/release-batch &>/dev/null
+    }
+    if ! releaseGuard "release close" "." .tools/repo-release .tools/release-batch; then
+        close_undo
+        return 1
+    fi
+    # the batch file is removed in the same commit that writes repo-release, and nothing else is in that commit
+    if ! gitCommitPaths "[release] bump all charts to $version" .tools/repo-release .tools/release-batch; then
+        close_undo
+        return 1
+    fi
+    echo -e "\e[36mRelease\e[0m .tools/repo-release is $version, committed on $WORK_BRANCH: the signed tag is yours (/release-stable)"
+    echo -e "\e[36mRelease\e[0m before the tag, one verification per version of the batch (a version holds only its own charts):"
+    while IFS=: read -r v names; do
+        [[ -n "$v" ]] && echo "    make verify VERSION=$v CHARTS=\"${names# }\""
+    done <<<"$verify_lines"
+}
+
+# Read-only facts about the release state (branch, tree, tags, next free version, charts changed since the last tag by group and state)
+function routerStatus {
+    python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" status ${GROUP:+--group "$GROUP"} ${VERSION:+--version "$VERSION"} $([[ "${RELEASE_ALL:-}" == "true" ]] && echo "--all")
 }
 
 # Full repository release: bump all charts, commit, tag, merge to master+stable, push
@@ -849,6 +1130,9 @@ function routerRelease {
     next_date="$(date +%Y-%m-%d)"
     next_release=$(chartNextVersion "$current_release")
     [[ -n "${VERSION:-}" ]] && next_release="$VERSION"
+    releaseBatchOpenCheck || return 1
+    local RELEASE_BATCH_RUN=1
+    local default_release=$next_release
 
     if [[ "auto" == "$auto_feature" || "$INTERACTIVE" != "true" ]]; then
         echo -e "\e[36mRelease\e[0m \e[1mrepository\e[0m auto-version to $next_release"
@@ -859,11 +1143,14 @@ function routerRelease {
         echo -en "\e[36mRelease\e[0m \e[1mrepository\e[0m Set release description [$next_description] : "
         read -r nextDesc
         [[ "$nextDesc" != "" ]] && next_description="$nextDesc"
+        if [[ "$next_release" != "$default_release" ]]; then releaseVersionFree "$next_release" || return 1; fi
     fi
 
     releaseOnWorkBranch || return 1
     releaseTagPreflight || return 1
     releaseSigningPreflight || return 1
+    # the version that is given or computed is a version that nothing used (after the key checks: they stop a release that cannot be signed before the tags are read)
+    releaseVersionFree "$next_release" || return 1
     releaseGuard "repository release" "." || return 1
     echo -e "\e[36mRelease\e[0m committing release to all charts"
     releaseAllCharts "$next_release" "$next_description" || {
@@ -871,6 +1158,10 @@ function routerRelease {
         return 1
     }
 
+    if [[ "${RELEASE_DONE_COUNT:-0}" -eq 0 ]]; then
+        echo -e "\e[36mRelease\e[0m nothing was released: no repo-release, no merge, no tag, no push (.tools/repo-release stays at $current_release)"
+        return 0
+    fi
     echo -e "\e[36mRelease\e[0m update $WORK_BRANCH to $next_release"
     echo "$next_release" > "${PROJECT_PATH}/.tools/repo-release"
     sed -i "s/latest-v$current_release/latest-v$next_release/" "$PROJECT_PATH/README.md"
@@ -1271,11 +1562,40 @@ function routerChartPackage {
     fi
 }
 
+# Print the first file of the mirror that belongs to the release of chart $1 at version $2 (the package and its provenance file, in stable and in the line) and return 0; return 1
+# when there is none. Such a file before the release commit is a stray file (a run that stopped, another source), never a release.
+function releaseStrayInMirror {
+    local dir ext f
+    for dir in "$HELM_REPO_LOCALSYNC/$HELM_REPO_SUBDEFAULT" "$HELM_REPO_LOCALSYNC/$STABLE_MAINRELEASE"; do
+        for ext in tgz tgz.prov; do
+            f="$dir/$1-$2.$ext"
+            if [[ -e "$f" || -L "$f" ]]; then printf '%s\n' "$f"; return 0; fi
+        done
+    done
+    return 1
+}
+
+# Print the first directory of the mirror (the mirror itself, stable, the line) that is missing, is a symbolic link (the copies would land where the link points, outside the mirror, and
+# a dangling link would be refused: one rule), or cannot be searched, read and written, and return 0; return 1 when all of them can.
+# A release would commit and then fail at the copy, and the version would be spent: nothing in a release creates these directories.
+function releaseMirrorUnusable {
+    local dir
+    for dir in "$HELM_REPO_LOCALSYNC" "$HELM_REPO_LOCALSYNC/$HELM_REPO_SUBDEFAULT" "$HELM_REPO_LOCALSYNC/$STABLE_MAINRELEASE"; do
+        if [[ -L "$dir" ]] || ! [[ -d "$dir" && -r "$dir" && -x "$dir" && -w "$dir" ]]; then printf '%s\n' "$dir"; return 0; fi
+    done
+    return 1
+}
+
 # Bump version, add history row, commit, package, upload .tgz to S3
 # Args: chart_name [auto|-a] [force_version] [force_description]
 # Env:  VERSION (force version), DESC (force description), INTERACTIVE
 function routerChartRelease {
     local chart_name=$1
+    releaseBatchOpenCheck || return 1
+    # A single-chart release closes itself (owner decision of 2026-12-18): it writes .tools/repo-release to its own version in its own release commit. Not inside a run of
+    # several charts (a plain run writes it once at its end, a batch by waves never writes it).
+    local single_close="" old_repo_release=""
+    [[ -z "${RELEASE_BATCH_RUN:-}" ]] && single_close=yes
     # Resolve mode: "auto"/"-a" → non-interactive; anything else → version string or empty
     local auto_feature=""
     local force_version="${VERSION:-}"
@@ -1305,6 +1625,12 @@ function routerChartRelease {
         echo -e "\e[35mRelease\e[0m \e[1m$chart_name\e[0m"
         current_release=$(chartReadVersion "$chart_name")
         next_release=$(chartNextVersion "$current_release")
+        if [[ -n "$single_close" && -z "$force_version" ]]; then
+            # the next version is above the chart AND above the repository version: repo-release is the highest version released
+            old_repo_release=$(cat "$PROJECT_PATH/.tools/repo-release" 2>/dev/null)
+            [[ "$old_repo_release" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && "$(printf '%s\n%s\n' "$current_release" "$old_repo_release" | sort -V | tail -1)" == "$old_repo_release" ]] \
+                && next_release=$(chartNextVersion "$old_repo_release")
+        fi
         [[ -n "$force_version" ]]     && next_release="$force_version"
         [[ -n "$force_description" ]] && next_description="$force_description"
 
@@ -1326,10 +1652,41 @@ function routerChartRelease {
                 echo -e "\e[35mRelease\e[0m \e[1m$chart_name\e[0m description set to $next_description"
             fi
         fi
+        # the description is the end of the subject of the release commit: at most 300 characters on EVERY path (the router checks DESC, the legacy entry point and the prompt do not), before anything changes
+        if (( ${#next_description} > 300 )); then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m the description is ${#next_description} characters long, the limit is 300: nothing bumped" >&2
+            return 1
+        fi
 
-        local packagename="${chart_name}-${next_release}.tgz"
+        local packagename="${chart_name}-${next_release}.tgz" stray
         releaseOnWorkBranch || return 1
+        # the version of a single-chart release is checked BEFORE anything is bumped or uploaded: above repo-release, not a tag here, on origin or on gitlab (a remote that cannot be read stops it)
+        if [[ -n "$single_close" ]]; then
+            releaseVersionFree "$next_release" || return 1
+            old_repo_release=$(cat "$PROJECT_PATH/.tools/repo-release")
+        fi
         releaseSigningPreflight || return 1
+        # a directory of the mirror that is missing or unusable would fail the copy after the release commit, and the version would be spent: stopped BEFORE the bump
+        if stray=$(releaseMirrorUnusable); then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m $next_release: the mirror directory $stray is missing, is a symbolic link, or cannot be searched, read and written: nothing bumped (the owner creates it with mkdir: make sync-pull does not create the directory of a new line)" >&2
+            return 1
+        fi
+        # a file of this version in the mirror (the package or its provenance file, in stable or in the line) is not the result of a release that has no commit: stopped BEFORE the bump
+        # (releaseStageCopy would find it after the release commit, and the version would be spent)
+        if stray=$(releaseStrayInMirror "$chart_name" "$next_release"); then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m $next_release: $stray is in the mirror, and the chart has no release commit at that version: nothing bumped. The owner looks at that file (a published object is never replaced)" >&2
+            return 1
+        fi
+        # a version that a release commit of this chart set is never used again, whether or not that commit was reverted (a revert leaves it in the history): stopped BEFORE the bump
+        local used_by_release
+        if ! used_by_release=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" version-used --chart "$chart_name" --version "$next_release"); then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m $next_release: the release commits of the chart cannot be read: nothing bumped" >&2
+            return 1
+        fi
+        if [[ -n "$used_by_release" ]]; then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m $next_release: a release commit of the chart already set this version (a failed release, or a release that was reverted: a revert leaves the commit in the history): a version of a release is never used again. Nothing bumped, release the chart at another version (make status prints the next free one)" >&2
+            return 1
+        fi
         local chart_rel="${chart_dir#"$PROJECT_PATH"/}" docs_copy="docs/charts/${chart_name}.md"
         # Ignored files of the chart directory are looked at too (helm package ships them), except what helm itself writes there
         # A release of one chart opens its own run log and prints its summary; inside releaseAllCharts the run log of the run is used
@@ -1337,14 +1694,28 @@ function routerChartRelease {
         [[ -z "${RELEASE_LOG:-}" ]] && own_log=yes
         releaseLogInit "$chart_name-$next_release"
         RELEASE_LOG_CHART=$chart_name
-        IGNORED=yes releaseTimed guard releaseGuard "$chart_name" "$chart_rel $docs_copy" "$chart_rel/Chart.lock" "$chart_rel/charts" || return 1
+        IGNORED=yes releaseTimed guard releaseGuard "$chart_name" "$chart_rel $docs_copy${single_close:+ .tools/repo-release}" "$chart_rel/Chart.lock" "$chart_rel/charts" || return 1
         # AWS access is checked before anything is bumped or committed (each upload checks it again and returns, it never exits in the middle of a release)
         awsAccessCheck || { echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m no AWS access: nothing bumped" >&2; return 1; }
+        # the state of a batch released by waves is computed BEFORE anything is bumped, and written with the release commit of the first wave
+        local batch_text=""
+        if [[ -n "${RELEASE_WAVE:-}" ]] && ! git -C "$PROJECT_PATH" cat-file -e HEAD:.tools/release-batch 2>/dev/null; then
+            batch_text=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" batch-file --version "$RELEASE_WAVE_BASE" $([[ "${RELEASE_ALL:-}" == "true" ]] && echo "--all"))                 || { echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m the state of the batch cannot be computed: nothing bumped" >&2; return 1; }
+        fi
         # Pins on the charts of this repository : the latest version already published, strictly below this release (ADR-0006).
         # Nothing is written when one of them cannot be resolved or when the index is unreachable.
         if ! releaseTimed bump-pins python3 -I "$PROJECT_LIBPATH/bump-pins.py" --apply --only "$chart_name" --below "$next_release"; then
             echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m dependency pins cannot be resolved : nothing bumped, publish the missing dependency first" >&2
             return 1
+        fi
+        if [[ -n "${RELEASE_WAVE:-}" ]]; then
+            # In a run by waves every pin on a chart of the same batch must be the version that batch computed for it (bump-pins resolves on the index: a higher published version of the dependency below this one would be taken)
+            local pin_bad
+            if ! pin_bad=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" check-pins --chart "$chart_name" --version "$RELEASE_WAVE_BASE" $([[ "${RELEASE_ALL:-}" == "true" ]] && echo "--all")) || [[ -n "$pin_bad" ]]; then
+                git -C "$PROJECT_PATH" checkout -q -- "$chart_rel/Chart.yaml" &>/dev/null
+                echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m nothing bumped, a pin is not the version computed for its dependency in this batch: ${pin_bad:0:400}" >&2
+                return 1
+            fi
         fi
         echo -e "\e[35mRelease\e[0m bump \e[1m$chart_name\e[0m: $current_release → $next_release"
         # Only the chart own version : the pins were resolved above and must not follow it
@@ -1362,11 +1733,49 @@ function routerChartRelease {
         read -r -a extra_paths <<< "${RELEASE_ALLOW_PATHS:-}"
         local commit_message="[chart/$chart_name] $current_release → $next_release : $next_description"
         [[ ${#extra_paths[@]} -gt 0 ]] && commit_message+=$'\n\n'"Also committed, listed in RELEASE_ALLOW_PATHS: ${extra_paths[*]}"
-        releaseTimed commit gitCommitPaths "$commit_message" \
-            "$chart_rel/Chart.yaml" "$chart_rel/README.md" "$docs_copy" "${extra_paths[@]}" || {
+        [[ -n "$single_close" ]] && { printf '%s\n' "$next_release" > "$PROJECT_PATH/.tools/repo-release"; commit_message+=$'\n\n'".tools/repo-release is $next_release (a single-chart release closes itself)"; }
+        # the first release commit of a run by waves carries the state of the batch (.tools/release-batch): the base, the highest version, the computed set
+        if [[ -n "$batch_text" ]]; then
+            printf '%s\n' "$batch_text" > "$PROJECT_PATH/.tools/release-batch"
+            commit_message+=$'\n\n'".tools/release-batch is written: the state of the batch released by waves (removed by make release-close)"
+        fi
+        RELEASE_COMMIT_READBACK=yes releaseTimed commit gitCommitPaths "$commit_message" \
+            "$chart_rel/Chart.yaml" "$chart_rel/README.md" "$docs_copy" ${single_close:+.tools/repo-release} ${batch_text:+.tools/release-batch} "${extra_paths[@]}" || {
             echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m bump not committed, nothing packaged" >&2
+            if [[ -n "$batch_text" ]]; then
+                git -C "$PROJECT_PATH" reset -q HEAD -- .tools/release-batch &>/dev/null
+                rm -f -- "$PROJECT_PATH/.tools/release-batch"
+            fi
+            if [[ -n "$single_close" ]]; then
+                # nothing was committed: the file goes back to what it was and nothing stays staged
+                git -C "$PROJECT_PATH" reset -q HEAD -- .tools/repo-release &>/dev/null
+                printf '%s\n' "$old_repo_release" > "$PROJECT_PATH/.tools/repo-release"
+            fi
             return 1
         }
+        releasePackageUpload "$chart_name" "$next_release" || {
+            # no restore commit: .tools/repo-release stays at the version of the failed run, so that nothing is left half done in git. It names a version that is NOT fully published:
+            # that version is never tagged unless make verify VERSION=<repo-release> CHARTS=<chart> passes first, and the chart is released again at the next version.
+            [[ -n "$single_close" ]] && echo -e "\e[35mRelease\e[0m \e[33mWARN\e[0m .tools/repo-release is $next_release, a version that is not fully published: do not tag it (make verify VERSION=$next_release CHARTS=$chart_name must pass first), release the chart again at a new version" >&2
+            return 1
+        }
+        if [[ -n "$single_close" ]]; then
+            echo -e "\e[35mRelease\e[0m .tools/repo-release is $next_release: after make publish, and before any tag of it: \e[1mmake verify VERSION=$next_release CHARTS=$chart_name\e[0m" >&2
+        fi
+        if [[ -n "$own_log" ]]; then releaseLogSummary; fi
+    else
+        echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m chart \e[1m$chart_name\e[0m not found in $chart_dir"
+        routerList
+        return 1
+    fi
+}
+
+# Package the chart at its CURRENT committed version, stage the copies of the mirror and upload them: the part of a release that follows the release commit.
+# $1 chart, $2 version (the one of Chart.yaml). Returns 1 when the package, a copy or an upload fails (the caller decides what to restore); never touches git.
+function releasePackageUpload {
+    local chart_name=$1 next_release=$2
+    local packagename="${chart_name}-${next_release}.tgz" subrepo=$HELM_REPO_SUBDEFAULT
+    local pkgdestpath="$HELM_REPO_LOCALSYNC/${HELM_REPO_SUBDEFAULT}"
         local package_start
         package_start=$(releaseNow)
         routerChartPackage "$chart_name" release || {
@@ -1402,12 +1811,38 @@ function routerChartRelease {
             releaseUploadReport "$chart_name" "$(chartNextVersion "$next_release")" "$packagename"
             return 1
         fi
-        if [[ -n "$own_log" ]]; then releaseLogSummary; fi
-    else
-        echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m chart \e[1m$chart_name\e[0m not found in $chart_dir"
-        routerList
+}
+
+# A chart released by a run by waves (release commit made) whose package did not reach the mirror (the package or an upload failed): package it again, upload it. The release
+# commit stays as it is; nothing is bumped. $1 chart, $2 version: both must be the committed ones.
+function routerChartRepackage {
+    local chart_name=$1 version=$2 current own_log=""
+    current=$(chartReadVersion "$chart_name")
+    if [[ "$current" != "$version" ]]; then
+        echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m is at $current, not at $version: it is not packaged again" >&2
         return 1
     fi
+    releaseOnWorkBranch || return 1
+    # "released" is read from a commit subject: the pins of Chart.yaml (check-pins reads the work tree, which releaseGuard has made equal to HEAD) are checked like those of a chart
+    # that is bumped, before anything is signed or uploaded; the pins of a chart outside the batch are only checked as below its version
+    local pin_bad pins_wrong
+    if [[ -n "${RELEASE_WAVE_BASE:-}" ]]; then
+        if ! pin_bad=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" check-pins --chart "$chart_name" --version "$RELEASE_WAVE_BASE" $([[ "${RELEASE_ALL:-}" == "true" ]] && echo "--all")) || [[ -n "$pin_bad" ]]; then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m is not packaged again: a pin is not the version computed for its dependency in this batch: ${pin_bad:0:400}" >&2
+            return 1
+        fi
+    fi
+    if ! pins_wrong=$(python3 -I "$PROJECT_LIBPATH/bump-pins.py" --check-offline 2>&1); then
+        echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m is not packaged again: a pin is wrong: ${pins_wrong:0:400}" >&2
+        return 1
+    fi
+    releaseSigningPreflight || return 1
+    [[ -z "${RELEASE_LOG:-}" ]] && own_log=yes
+    releaseLogInit "$chart_name-$version"
+    RELEASE_LOG_CHART=$chart_name
+    echo -e "\e[35mRelease\e[0m \e[1m$chart_name\e[0m $version released but not in the mirror: package and upload again"
+    releasePackageUpload "$chart_name" "$version" || return 1
+    if [[ -n "$own_log" ]]; then releaseLogSummary; fi
 }
 
 # The local copies of one release, in the order of their upload. They live in arrays of the calling function (up_file, up_prefix, up_made,
@@ -1491,8 +1926,14 @@ function releaseUploadReport {
     local n_up=0 n_all=${#up_file[@]}
     for i in "${!up_file[@]}"; do [[ "${up_state[$i]}" == uploaded ]] && n_up=$((n_up + 1)); done
     [[ $n_up -gt 0 ]] && echo -e "  \e[31mHALF PUBLISHED\e[0m: $n_up of $n_all object(s) of $1 are in the bucket, a version that is never released in full: release the chart again at a new version, and do not tag it" >&2
-    echo "  do not run make publish before the chart is released again: a key in the bucket and not in every index would be served half" >&2
-    echo -e "  release the chart again at a new version: \e[1mmake release CHART=$1 VERSION=$2\e[0m" >&2
+    echo "  do not run make publish while a half published version is in the bucket: make publish does not refuse it, and the stable index keeps every stable-only version (stable-keep rule 4), so it would be served: the owner decides (CLAUDE.md, Repository version)" >&2
+    if [[ -n "${RELEASE_BATCH_RUN:-}" && -z "${RELEASE_WAVE:-}" ]]; then
+        echo -e "  this chart is part of a run of several charts (no batch file, repo-release not written): a single-chart release is refused above it. The owner decides (CLAUDE.md, Abandoning a batch)" >&2
+    elif [[ -n "${RELEASE_WAVE:-}" ]] || git -C "$PROJECT_PATH" cat-file -e HEAD:.tools/release-batch 2>/dev/null; then
+        echo -e "  the chart is part of an open batch, which refuses a single-chart release: run the same GROUP= command again (it packages and uploads the chart again); if the mirror refuses it (other bytes), the owner abandons the batch (CLAUDE.md, Abandoning a batch)" >&2
+    else
+        echo -e "  release the chart again at a new version: \e[1mmake release CHART=$1 VERSION=$2\e[0m" >&2
+    fi
 }
 
 # SIGINT or SIGTERM while the copies are staged or uploaded (routerChartRelease): report and clean as for a failed upload, then stop with 128 + the signal ($4: INT or TERM)

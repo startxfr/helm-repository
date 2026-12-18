@@ -2,9 +2,9 @@
 # helm-repository Makefile: the single public entry point of the tooling.
 #
 # Usage:
-#   make <target> [CHART=<name>] [VERSION=x.y.z] [DESC="..."]
+#   make <target> [CHART=<name>] [VERSION=x.y.z] [DESC="..."] [GROUP=all|core|cluster|example|chaos]
 #
-# Every target runs .tools/run with ONE fixed verb. The parameters (CHART, VERSION, DESC, REF, CHARTS, DRY_RUN) reach it through
+# Every target runs .tools/run with ONE fixed verb. The parameters (CHART, VERSION, DESC, GROUP, REF, CHARTS, DRY_RUN) reach it through
 # the environment, never inside a recipe line that a shell would parse, and .tools/run checks each of them against an allow-list pattern
 # before it does anything. This file holds no logic and no variable of .tools/config.
 # All targets that target a single chart require CHART=. INTERACTIVE=false (default) skips every prompt.
@@ -29,7 +29,7 @@ ifneq ($(origin MAKEFILE_LIST),file)
 $(error MAKEFILE_LIST was not set by make: refused)
 endif
 override THIS := $(abspath $(lastword $(MAKEFILE_LIST)))
-override PARAMETERS := CHART VERSION DESC REF CHARTS LINE DRY_RUN INTERACTIVE RELEASE_ALL RELEASE_ALLOW_PATHS RELEASE_UNSIGNED_TAG \
+override PARAMETERS := CHART VERSION DESC GROUP REF CHARTS LINE DRY_RUN INTERACTIVE RELEASE_ALL RELEASE_ALLOW_PATHS RELEASE_UNSIGNED_TAG \
                        RELEASE_CONFIRM_S3_DELETE RELEASE_CONFIRM_S3_PUSH INDEX_ALLOW_REMOVE FORCE_DELETE
 ifneq ($(strip $(MAKEFILES)),)
 $(error MAKEFILES is set: refused)
@@ -49,6 +49,13 @@ override .EXTRA_PREREQS :=
 MAKEFLAGS += -r
 .SUFFIXES:
 $(THIS): ;
+# GROUP selects the charts of a batch: a name generic enough to sit in someone's environment. A GROUP of the environment is refused: it is given on the make command line.
+# LIMIT: a GROUP= definition carried by a MAKEFLAGS of the environment cannot be told from the command line (make parses both into the same command-line variable: origin
+# "command line", MAKEOVERRIDES=GROUP=..., MAKEFLAGS without it), so it is not refused here. It can only select a group release, which needs VERSION (never guessed) and refuses
+# the interactive mode; the control for a MAKEFLAGS that a session sets is the ask rule of .claude/settings.json.
+ifeq ($(origin GROUP),environment)
+$(error GROUP comes from the environment: refused, pass it on the make command line: make release-charts GROUP=<name> VERSION=<V>)
+endif
 $(foreach v,$(PARAMETERS),$(eval override $(v) := $$(value $(v))))
 
 # Exported by name and by value to the recipes. A recipe line never contains $(CHART), $(DESC)... : a value with a quote, a semicolon or
@@ -62,10 +69,10 @@ override RUN := /bin/bash -p '$(dir $(THIS)).tools/run'
 override need = $(if $($(1)),,$(error $(1)= is required for 'make $(firstword $(value MAKECMDGOALS))', for example: make $(firstword $(value MAKECMDGOALS)) $(1)=<value>))
 
 .PHONY: help \
-        list version changed-charts info \
+        list version changed-charts status info \
         test lint lint-all test-all schema static conventions schema-check render-compare \
         package package-all \
-        release release-charts release-oneshot release-all \
+        release release-charts release-close release-oneshot release-all \
         publish publish-devel publish-chart \
         archive archive-legacy \
         sync-pull sync-push stable-keep \
@@ -87,6 +94,7 @@ help:
 	@echo "    make version                        Print tool, oc and helm versions"
 	@echo "    make info        CHART=<name>       Show chart metadata"
 	@echo "    make changed-charts                 Charts changed since the last release tag, and dependents that lag"
+	@echo "    make status [GROUP=] [VERSION=V]    Branch, tree, tags, next free version, changed charts by group and state, the computed waves for the base V"
 	@echo ""
 	@echo "  Development (per chart)"
 	@echo "    make test        CHART=<name>       helm template + helm lint"
@@ -109,7 +117,9 @@ help:
 	@echo "    make release        CHART=<name>    Bump version, history row, upload to S3"
 	@echo "                        [VERSION=x.y.z] [DESC='...']"
 	@echo "    make release-charts [VERSION=x.y.z] Bump+package every changed chart, no merge/tag/push"
-	@echo "                        [DESC='...']"
+	@echo "                        [DESC='...'] [GROUP=all|core|cluster|example|chaos: a batch by waves, VERSION is then its base V; one run releases the lowest wave not"
+	@echo "                        released yet, make publish, run it again until it says the batch is complete; .tools/repo-release is not written]"
+	@echo "    make release-close  VERSION=x.y.z   Check the batch, write its HIGHEST version in .tools/repo-release, commit it"
 	@echo "    make release-oneshot [VERSION=x.y.z] One go: release every chart, merge, tag and push (not the normal path)"
 	@echo "                        [DESC='...']"
 	@echo "    make stable-keep                    Regenerate .tools/stable-keep.txt (versions of the stable index), review, commit"
@@ -133,7 +143,7 @@ help:
 	@echo ""
 	@echo "  Variables"
 	@echo "    CHART, VERSION (x.y.z), DESC (printable ASCII, 300 characters, none of < > & backtick dollar backslash pipe brackets braces),"
-	@echo "    REF (git ref), CHARTS (chart names separated by spaces), DRY_RUN=yes, INTERACTIVE=false (the only value)"
+	@echo "    GROUP (all|core|cluster|example|chaos), REF (git ref), CHARTS (chart names separated by spaces), DRY_RUN=yes, INTERACTIVE=false (the only value)"
 	@echo ""
 
 
@@ -149,6 +159,9 @@ version:
 
 changed-charts:
 	@$(RUN) changed-charts
+
+status:
+	@$(RUN) status
 
 info:
 	@$(call need,CHART)
@@ -220,6 +233,10 @@ release:
 
 release-charts:
 	@$(RUN) release-charts
+
+release-close:
+	@$(call need,VERSION)
+	@$(RUN) release-close
 
 release-oneshot:
 	@$(RUN) release-oneshot

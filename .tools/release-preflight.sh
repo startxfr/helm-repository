@@ -21,7 +21,7 @@ if ps -eo args | grep -E "(^|/)sx-helm |make (release|publish)|\.tools/run (rele
 git fetch -q origin 2>/dev/null
 echo "info  commits ahead of origin/devel: $(git rev-list --count origin/devel..devel), behind: $(git rev-list --count devel..origin/devel)"
 [[ "$(git rev-list --count devel..origin/devel)" == "0" ]] && ok "devel contains origin/devel" || bad "origin/devel has commits missing locally"
-last=$(git tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+last=$(git -c column.ui=never tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
 echo "info  last release tag: ${last:-none}, .tools/repo-release: $(cat .tools/repo-release)"
 echo "info  charts that would be released: $(./sx-helm changed-charts 2>/dev/null | tail -n +2 | wc -l) (RELEASE_ALL=true for every chart)"
 # ADR-0006, depending on the stage of the release:

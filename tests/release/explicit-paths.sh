@@ -9,6 +9,8 @@
 set -uo pipefail
 export LC_ALL=C
 export FIXTURE_S3=yes
+export FIXTURE_REMOTES=yes
+export FIXTURE_INDEX=yes
 source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
 trap 'rm -rf "$W"' EXIT
 
@@ -16,7 +18,7 @@ trap 'rm -rf "$W"' EXIT
 mkrepo; reset_logs
 run routerChartRelease demo auto 21.3.2 "first" > "$W/out1" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]]" "a clean chart releases (rc=$rc)"
-check "[[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md docs/charts/demo.md ' ]]" "the bump commit holds exactly Chart.yaml, README.md and the docs copy ($(files_of_head))"
+check "[[ \"\$(files_of_head)\" == '.tools/repo-release charts/demo/Chart.yaml charts/demo/README.md docs/charts/demo.md ' ]]" "the bump commit holds exactly .tools/repo-release, Chart.yaml, README.md and the docs copy ($(files_of_head))"
 check "grep -q '^version: 21.3.2' '$W/repo/charts/demo/Chart.yaml'" "the chart is bumped to 21.3.2"
 check "[[ \$(calls '$W/aws.log') -ge 3 ]] && ! grep -v '^aws s3 ls\|^aws s3api \(head-object\|put-object\)' '$W/aws.log' | grepq -q . && grep -q 'put-object.*--if-none-match' '$W/aws.log' && ! grep -q 's3 cp' '$W/aws.log'" "the fake aws saw only s3 ls, head-object and put-object (the package and its provenance are created once, in stable and in 21)"
 check "grep -q '^helm package demo' '$W/helm.log' && ! grep -q -e '--sign' '$W/helm.log'" "the package was built by the fake helm, unsigned (the signer check has its own test)"
@@ -41,7 +43,7 @@ mkrepo; reset_logs; echo "key: changed" > "$W/repo/charts/demo/values.yaml"
 run routerChartRelease demo auto 21.3.2 "stopped" > "$W/out4" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'charts/demo/values.yaml' '$W/out4' && [[ \$(G rev-list --count HEAD) -eq 1 ]]" "an uncommitted edit of the chart stops the release, nothing committed"
 RELEASE_ALLOW_PATHS="charts/demo/values.yaml" run routerChartRelease demo auto 21.3.2 "with edit" > "$W/out4b" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]] && [[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md charts/demo/values.yaml docs/charts/demo.md ' ]]" "RELEASE_ALLOW_PATHS lets the edit through and it is committed with the bump ($(files_of_head))"
+check "[[ $rc -eq 0 ]] && [[ \"\$(files_of_head)\" == '.tools/repo-release charts/demo/Chart.yaml charts/demo/README.md charts/demo/values.yaml docs/charts/demo.md ' ]]" "RELEASE_ALLOW_PATHS lets the edit through and it is committed with the bump ($(files_of_head))"
 check "grep -q 'RELEASE_ALLOW_PATHS accepts these files: charts/demo/values.yaml' '$W/out4b' && G log -1 --format=%B | grepq -q 'listed in RELEASE_ALLOW_PATHS: charts/demo/values.yaml'" "the allowed path is printed and named in the commit message"
 
 # 4a. a file that the index hides from git (assume-unchanged, skip-worktree) is not guarded: the release refuses before any bump or package
@@ -96,13 +98,13 @@ G checkout -q devel
 # 5. an unrelated modified file elsewhere is not committed and does not stop a chart release
 mkrepo; reset_logs; echo "key: changed" > "$W/repo/charts/other/values.yaml"; echo "work in progress" > "$W/repo/notes.txt"
 run routerChartRelease demo auto 21.3.2 "isolated" > "$W/out5" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]] && [[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md docs/charts/demo.md ' ]]" "a modified file of another chart is not committed ($(files_of_head))"
+check "[[ $rc -eq 0 ]] && [[ \"\$(files_of_head)\" == '.tools/repo-release charts/demo/Chart.yaml charts/demo/README.md docs/charts/demo.md ' ]]" "a modified file of another chart is not committed ($(files_of_head))"
 check "G status --porcelain | grepq -q 'charts/other/values.yaml' && G status --porcelain | grepq -q 'notes.txt'" "the unrelated changes are still pending after the release"
 
 # 6. files staged outside the chart are warned about and not committed
 mkrepo; reset_logs; echo "key: staged" > "$W/repo/charts/other/values.yaml"; G add charts/other/values.yaml
 run routerChartRelease demo auto 21.3.2 "staged" > "$W/out6" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]] && grep -q 'WARN.*staged outside' '$W/out6' && [[ \"\$(files_of_head)\" == 'charts/demo/Chart.yaml charts/demo/README.md docs/charts/demo.md ' ]]" "a file staged outside the chart is warned about and not committed"
+check "[[ $rc -eq 0 ]] && grep -q 'WARN.*staged outside' '$W/out6' && [[ \"\$(files_of_head)\" == '.tools/repo-release charts/demo/Chart.yaml charts/demo/README.md docs/charts/demo.md ' ]]" "a file staged outside the chart is warned about and not committed"
 
 # 7. a release never switches branches
 mkrepo; reset_logs; G checkout -q -b feature

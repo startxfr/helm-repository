@@ -70,10 +70,12 @@ mkrepo() {
   # a new repository is a new bucket: a release uploads packages that a published object of an earlier test (other bytes, same name) would refuse
   if [[ -n "${FAKE_S3_DIR:-}" ]]; then rm -rf "$FAKE_S3_DIR"; mkdir -p "$FAKE_S3_DIR/sx-helm-repository-prod"; fi
   rm -rf "$W/repo"; mkdir -p "$W/repo/.tools" "$W/repo/charts/demo/templates" "$W/repo/charts/other" "$W/repo/docs/charts" "$W/repo/docs/repos/stable" "$W/repo/.reposync/stable" "$W/repo/.reposync/21"
-  for f in cli cli-s3 config bump-pins.py history-prune.py index-guard.py; do cp "$ROOT/.tools/$f" "$W/repo/.tools/$f"; done
+  for f in cli cli-s3 config bump-pins.py history-prune.py index-guard.py release-status.py; do cp "$ROOT/.tools/$f" "$W/repo/.tools/$f"; done
   # the tests build their own keys: no package signing and no pinned key unless a test asks for them
   sed -i 's/^SXHELM_SIGN=.*/SXHELM_SIGN="disabled"/; s/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY=""/' "$W/repo/.tools/config"
   echo 21.3.1 > "$W/repo/.tools/repo-release"
+  # FIXTURE_INDEX=yes: the committed index of the main release that the release gates read (nothing is published yet)
+  [[ -n "${FIXTURE_INDEX:-}" ]] && { mkdir -p "$W/repo/docs/repos/21"; printf "apiVersion: v1\nentries: {}\n" > "$W/repo/docs/repos/21/index.yaml"; }
   printf 'charts/*/charts\ncharts/*/Chart.lock\n.reposync/*\ncharts/demo/ignored.env\n' > "$W/repo/.gitignore"
   for c in demo other; do
     printf 'apiVersion: v2\nname: %s\ndescription: test\ntype: application\nversion: 21.3.1\nappVersion: "1"\n' "$c" > "$W/repo/charts/$c/Chart.yaml"
@@ -86,6 +88,9 @@ mkrepo() {
   [[ -n "${FIXTURE_PGP_KEYS:-}" ]] && cp "$FIXTURE_PGP_KEYS" "$W/repo/docs/pgp_keys.asc"
   G init -q -b devel && G config user.name test && G config user.email test@example.com && G config commit.gpgsign false && G config tag.gpgsign false
   G add -A && G commit -q -m "base" && G branch master && G branch stable
+  # FIXTURE_REMOTES=yes: two empty bare remotes, readable: a release checks that its version is not a tag there (a tag is never reused)
+  [[ -n "${FIXTURE_REMOTES:-}" ]] && for r in origin gitlab; do rm -rf "$W/remote-$r.git"; "$REALGIT" init -q --bare "$W/remote-$r.git"; G remote remove "$r" 2>/dev/null; G remote add "$r" "$W/remote-$r.git"; done
+  return 0
 }
 # run <function> [args] inside the fixture, with the real cli sourced
 run() (

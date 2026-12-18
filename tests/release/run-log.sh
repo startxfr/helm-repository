@@ -5,6 +5,8 @@
 set -uo pipefail
 export LC_ALL=C
 export FIXTURE_S3=yes
+export FIXTURE_REMOTES=yes
+export FIXTURE_INDEX=yes
 source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
 trap 'rm -rf "$W"' EXIT
 export FAKE_CURL_LOG="$W/curl.log"; : > "$FAKE_CURL_LOG"
@@ -46,7 +48,9 @@ check "[[ $rc -eq 0 ]] && ! find '$W/repo' -name 'sx-release-*' | grepq -q . && 
 
 # 5. a multi-chart release has one run log and one summary for the whole run
 mkrepo; reset_logs; rm -f "$W/tmp"/sx-release-*.log
-RELEASE_ALL=true TMPDIR="$W/tmp" run releaseAllCharts 21.3.2 "all" > "$W/o5" 2>&1; rc=$?
+# the run of several charts, as release-charts makes it: no single-chart close (the cli clears RELEASE_BATCH_RUN when it is loaded)
+batch_all() { local RELEASE_BATCH_RUN=1; releaseAllCharts "$@"; }
+RELEASE_ALL=true TMPDIR="$W/tmp" run batch_all 21.3.2 "all" > "$W/o5" 2>&1; rc=$?
 L=$(logs | head -1)
 check "[[ $rc -eq 0 && \$(logs | wc -l) -eq 1 && \$(grep -c 'time per step' '$W/o5') -eq 1 ]]" "a multi-chart release writes one run log and one summary (rc=$rc)"
 check "awk -F'\t' '\$3 == \"commit\"' '$L' | cut -f2 | sort -u | tr '\n' ' ' | grepq -qx 'demo other '" "the run log names the chart of each step"

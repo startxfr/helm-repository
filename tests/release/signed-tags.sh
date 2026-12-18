@@ -7,6 +7,7 @@
 set -uo pipefail
 export LC_ALL=C
 export FIXTURE_REAL_GPG=yes FIXTURE_S3=yes
+export FIXTURE_REMOTES=yes
 source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
 # never stop an agent that is not the temporary one: the keyring of the owner must stay untouched
 cleanup() { [[ "${GNUPGHOME:-}" == "$W"/* ]] && gpgconf --kill all >/dev/null 2>&1; rm -rf "$W"; }
@@ -61,7 +62,24 @@ S
 chmod +x "$W/bin/gpg"
 release > "$W/out3" 2>&1; rc=$?
 rm -f "$W/bin/gpg"
-check "[[ $rc -ne 0 ]] && grep -q 'signed by $OTHER, not by $OWNER' '$W/out3' && [[ -z \"\$(G tag -l 21.3.2)\" ]] && [[ \$(calls '$W/push.log') -eq 0 ]]" "a tag signed by another key of the keyring is refused, deleted and not pushed"
+check "[[ $rc -ne 0 ]] && grep -q 'signed by $OTHER, not by $OWNER' '$W/out3' && [[ -z \"\$(G tag -l 21.3.2)\" ]] && grep -q 'the local tag 21.3.2 was removed' '$W/out3' && [[ \$(calls '$W/push.log') -eq 0 ]]" "3a. readable remotes without that tag: a tag signed by another key of the keyring is refused, deleted and not pushed"
+
+# 3b. the same wrong signature while a remote cannot be read at that moment (the wrapper breaks the gitlab remote when it signs, after the checks
+# of the start): the tag is refused and never pushed, but it is LEFT IN PLACE with the printed message, nothing is decided from a doubt
+# (owner decision of 2026-12-18: releaseTagDropOwn removes only a tag that every remote could be read and none has)
+mkrepo; reset_logs; pin "$OWNER"
+cat > "$W/bin/gpg" <<S
+#!/usr/bin/env bash
+args=()
+[[ " \$* " == *" -bsau "* ]] && swap=yes || swap=no
+[[ "\$swap" == yes ]] && "$REALGIT" -C "$W/repo" remote set-url gitlab "$W/no-such-remote.git"
+for a in "\$@"; do [[ "\$swap" == yes && "\$a" == "$OWNER" ]] && a="$OTHER"; args+=("\$a"); done
+exec "$REALGPG" "\${args[@]}"
+S
+chmod +x "$W/bin/gpg"
+release > "$W/out3b" 2>&1; rc=$?
+rm -f "$W/bin/gpg"
+check "[[ $rc -ne 0 ]] && grep -q 'signed by $OTHER, not by $OWNER' '$W/out3b' && grep -q 'cannot read the tags of gitlab: the local tag 21.3.2 is left in place' '$W/out3b' && [[ -n \"\$(G tag -l 21.3.2)\" ]] && [[ \$(calls '$W/push.log') -eq 0 ]]" "3b. a remote that cannot be read: the same tag is refused, LEFT IN PLACE with the message, and not pushed"
 
 # 4. stops before anything is bumped: unknown key, no key at all, a pin that is not a fingerprint
 mkrepo; reset_logs; G config user.signingkey "0123456789ABCDEF0123456789ABCDEF01234567"
