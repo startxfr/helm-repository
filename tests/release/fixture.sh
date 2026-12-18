@@ -20,7 +20,9 @@ grepq() { local in; in=$(cat); grep "$@" <<<"$in"; }
 
 for v in $(compgen -e | grep '^AWS_' || true); do unset "$v"; done
 export HOME=$W/home GNUPGHOME=$W/gnupg AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true
-mkdir -p "$HOME" "$GNUPGHOME" "$W/bin"; chmod 700 "$GNUPGHOME"
+mkdir -p "$HOME" "$GNUPGHOME" "$W/bin" "$W/tmp"; chmod 700 "$GNUPGHOME"
+# the run log of a release (sx-release-*.log) is created in TMPDIR: keep it in the directory the trap of the test removes
+export TMPDIR=$W/tmp
 : > "$W/aws.log"; : > "$W/helm.log"; : > "$W/gpg.log"; : > "$W/push.log"
 cat > "$W/bin/aws" <<S
 #!/usr/bin/env bash
@@ -65,6 +67,8 @@ chmod +x "$W/bin/"*
 G() { "$REALGIT" -C "$W/repo" "$@"; }
 
 mkrepo() {
+  # a new repository is a new bucket: a release uploads packages that a published object of an earlier test (other bytes, same name) would refuse
+  if [[ -n "${FAKE_S3_DIR:-}" ]]; then rm -rf "$FAKE_S3_DIR"; mkdir -p "$FAKE_S3_DIR/sx-helm-repository-prod"; fi
   rm -rf "$W/repo"; mkdir -p "$W/repo/.tools" "$W/repo/charts/demo/templates" "$W/repo/charts/other" "$W/repo/docs/charts" "$W/repo/docs/repos/stable" "$W/repo/.reposync/stable" "$W/repo/.reposync/21"
   for f in cli cli-s3 config bump-pins.py history-prune.py index-guard.py; do cp "$ROOT/.tools/$f" "$W/repo/.tools/$f"; done
   # the tests build their own keys: no package signing and no pinned key unless a test asks for them

@@ -61,7 +61,7 @@ check "[[ $rc -eq 0 ]] && G show --name-status --format= HEAD | grepq -q '^D.cha
 # 4c. a failing commit stops the release (a pre-commit hook refuses everything)
 mkrepo; reset_logs; printf '#!/bin/sh\necho refused >&2\nexit 1\n' > "$W/repo/.git/hooks/pre-commit"; chmod +x "$W/repo/.git/hooks/pre-commit"
 run routerChartRelease demo auto 21.3.2 "hook" > "$W/out4f" 2>&1; rc=$?
-check "[[ $rc -ne 0 ]] && grep -q 'git commit failed' '$W/out4f' && [[ \$(calls '$W/aws.log') -eq 0 && \$(calls '$W/helm.log') -eq 0 ]]" "a refused commit stops the chart release: nothing packaged, nothing uploaded"
+check "[[ $rc -ne 0 ]] && grep -q 'git commit failed' '$W/out4f' && ! grep -qE 'put-object|head-object|s3 cp' '$W/aws.log' && [[ \$(calls '$W/helm.log') -eq 0 ]]" "a refused commit stops the chart release: nothing packaged, nothing uploaded (the AWS access check before the bump is the only call)"
 RELEASE_UNSIGNED_TAG=yes RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto > "$W/out4g" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && [[ -z \"\$(G tag -l 21.3.2)\" ]] && [[ \$(calls '$W/push.log') -eq 0 ]]" "a refused commit stops the repository release: no tag, no push"
 

@@ -750,7 +750,7 @@ function releaseAllChartsRun {
     for chart in $names; do
         # Resumable : a package of this version already built and uploaded in a previous run is kept
         pkg="$HELM_REPO_LOCALSYNC/$STABLE_MAINRELEASE/$chart-$1.tgz"
-        if [[ -f "$pkg" ]]; then
+        if [[ -f "$pkg" && ( "$SXHELM_SIGN" != "enabled" || -f "$pkg.prov" ) ]]; then
             echo -e "\e[36mRelease\e[0m $chart already released as $1 : skipped"
             continue
         fi
@@ -1299,6 +1299,8 @@ function routerChartRelease {
         releaseLogInit "$chart_name-$next_release"
         RELEASE_LOG_CHART=$chart_name
         IGNORED=yes releaseTimed guard releaseGuard "$chart_name" "$chart_rel $docs_copy" "$chart_rel/Chart.lock" "$chart_rel/charts" || return 1
+        # AWS access is checked before anything is bumped or committed (each upload checks it again and returns, it never exits in the middle of a release)
+        awsAccessCheck || { echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m no AWS access: nothing bumped" >&2; return 1; }
         # Pins on the charts of this repository : the latest version already published, strictly below this release (ADR-0006).
         # Nothing is written when one of them cannot be resolved or when the index is unreachable.
         if ! releaseTimed bump-pins python3 -I "$PROJECT_LIBPATH/bump-pins.py" --apply --only "$chart_name" --below "$next_release"; then
@@ -1334,25 +1336,139 @@ function routerChartRelease {
             return 1
         }
         releaseLogStep package-total "$package_start" 0
-        echo -e "\e[35mRelease\e[0m move \e[1m$packagename\e[0m → $pkgdestpath"
-        mv "${PROJECT_CHARTPATH}/${packagename}" "${pkgdestpath}/${packagename}"
-        awsS3FileUpload "${pkgdestpath}/${packagename}" "${subrepo}" $HELM_REPO_AWSBUCKET
-        if [[ "$SXHELM_SIGN" == "enabled" ]]; then
-            mv "${PROJECT_CHARTPATH}/${packagename}.prov" "${pkgdestpath}/${packagename}.prov"
-            awsS3FileUpload "${pkgdestpath}/${packagename}.prov" "${subrepo}" $HELM_REPO_AWSBUCKET
-        fi
+        # The local copies of the mirror are made first, then uploaded in a fixed order: stable package, stable provenance file, line package,
+        # line provenance file. The first failure stops the chart (a package refused means its provenance file is never sent) and the mirror
+        # is put back equal to the bucket: see releaseUploadReport.
         local majorpath="$HELM_REPO_LOCALSYNC/$STABLE_MAINRELEASE"
-        echo -e "\e[35mRelease\e[0m copy \e[1m$packagename\e[0m → $majorpath"
-        cp "${pkgdestpath}/${packagename}" "${majorpath}/${packagename}"
-        awsS3FileUpload "${majorpath}/${packagename}" "$STABLE_MAINRELEASE" $HELM_REPO_AWSBUCKET
-        if [[ "$SXHELM_SIGN" == "enabled" ]]; then
-            cp "${pkgdestpath}/${packagename}.prov" "${majorpath}/${packagename}.prov"
-            awsS3FileUpload "${majorpath}/${packagename}.prov" "$STABLE_MAINRELEASE" $HELM_REPO_AWSBUCKET
+        local -a up_file=() up_prefix=() up_made=() up_state=()
+        local up_ok=yes
+        # a SIGINT or SIGTERM during the copies and the uploads leaves the mirror as a failure does: the same report and the same cleanup, then the shell stops
+        trap 'releaseUploadAbort "'"$chart_name"'" "'"$(chartNextVersion "$next_release")"'" "'"$packagename"'" INT' INT
+        trap 'releaseUploadAbort "'"$chart_name"'" "'"$(chartNextVersion "$next_release")"'" "'"$packagename"'" TERM' TERM
+        echo -e "\e[35mRelease\e[0m move \e[1m$packagename\e[0m → $pkgdestpath"
+        releaseStageCopy mv "${PROJECT_CHARTPATH}/${packagename}" "${pkgdestpath}/${packagename}" "$subrepo" || up_ok=no
+        if [[ "$up_ok" == yes && "$SXHELM_SIGN" == "enabled" ]]; then
+            releaseStageCopy mv "${PROJECT_CHARTPATH}/${packagename}.prov" "${pkgdestpath}/${packagename}.prov" "$subrepo" || up_ok=no
+        fi
+        if [[ "$up_ok" == yes ]]; then
+            echo -e "\e[35mRelease\e[0m copy \e[1m$packagename\e[0m → $majorpath"
+            releaseStageCopy cp "${pkgdestpath}/${packagename}" "${majorpath}/${packagename}" "$STABLE_MAINRELEASE" || up_ok=no
+        fi
+        if [[ "$up_ok" == yes && "$SXHELM_SIGN" == "enabled" ]]; then
+            releaseStageCopy cp "${pkgdestpath}/${packagename}.prov" "${majorpath}/${packagename}.prov" "$STABLE_MAINRELEASE" || up_ok=no
+        fi
+        [[ "$up_ok" == yes ]] && { releaseUploadAll || up_ok=no; }
+        trap - INT TERM
+        if [[ "$up_ok" != yes ]]; then
+            releaseUploadReport "$chart_name" "$(chartNextVersion "$next_release")" "$packagename"
+            return 1
         fi
         if [[ -n "$own_log" ]]; then releaseLogSummary; fi
     else
         echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m chart \e[1m$chart_name\e[0m not found in $chart_dir"
         routerList
+        return 1
+    fi
+}
+
+# The local copies of one release, in the order of their upload. They live in arrays of the calling function (up_file, up_prefix, up_made,
+# up_state), so that one place knows what the run made and what reached the bucket.
+# $1 mv|cp, $2 source, $3 destination (a file of the mirror), $4 remote prefix of the destination. A destination that is already in the mirror
+# is never replaced by other bytes (it may be the copy of a published object) and is never removed afterwards: up_made says what this run created.
+function releaseStageCopy {
+    local op=$1 src=$2 dst=$3 prefix=$4 made=no
+    [[ -e "$dst" ]] || made=yes
+    up_file+=("$dst"); up_prefix+=("$prefix"); up_made+=("$made"); up_state+=(pending)
+    if [[ "$made" == no ]]; then
+        if ! cmp -s -- "$src" "$dst"; then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m $dst already exists in the mirror with other bytes: it is not replaced" >&2
+            return 1
+        fi
+        [[ "$op" == mv ]] && rm -f -- "$src"
+        return 0
+    fi
+    # -n: a file that appears between the test above and the copy is never overwritten; the result is checked, since an old coreutils answers 0 when it skips
+    if ! "$op" -n -- "$src" "$dst" || { [[ "$op" == cp ]] && ! cmp -s -- "$src" "$dst"; } || { [[ "$op" == mv ]] && [[ -e "$src" ]]; }; then
+        echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m $op $src → $dst failed or found another file in the way" >&2
+        return 1
+    fi
+}
+
+# Upload the staged copies in order, the first failure stops. An identical object already in the bucket is a success (awsS3FileUpload skips it).
+function releaseUploadAll {
+    local i
+    for i in "${!up_file[@]}"; do
+        # inflight BEFORE the call: a signal that arrives while the put runs (the trap fires when aws returns, the object may have landed) is reported like a refusal, with the bucket lookup
+        up_state[$i]=inflight
+        if releaseUploadObject "${up_file[$i]}" "${up_prefix[$i]}"; then
+            up_state[$i]=uploaded
+        else
+            up_state[$i]=refused
+            return 1
+        fi
+    done
+}
+
+# After a failed release: remove from the mirror, by their exact path, the copies this run made and that are not in the bucket (the upload
+# failed or was never attempted), so that the mirror stays equal to the bucket and a later publish cannot index a package S3 does not have.
+# A copy that was uploaded stays (it is in the bucket), and so does a file that was in the mirror before the run. The copy of the upload that
+# failed is looked up in the bucket first: a put that failed after the object landed (a timeout) must not cost the mirror a key the bucket has
+# (identical bytes: kept as uploaded; other bytes or absent: removed; cannot tell: kept, a later publish creates it or stops on it). The
+# package and its .prov left in the chart directory by this run are removed too (exact names). Then say, for each key, where it is, and which
+# command releases the chart again ($1 chart, $2 the next version: the version of this run is committed and may be half published, a package
+# already in the bucket is never replaced, $3 the package name).
+function releaseUploadReport {
+    local i key where
+    echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$1\e[0m not fully uploaded, state of its ${#up_file[@]} object(s):" >&2
+    for i in "${!up_file[@]}"; do
+        key="${up_prefix[$i]}/$(basename -- "${up_file[$i]}")"
+        case "${up_state[$i]}" in
+            uploaded) echo "  $key: in the bucket and in the mirror" >&2;;
+            *)
+                local what=refused status=1
+                [[ "${up_state[$i]}" == pending ]] && what="not attempted"
+                [[ "${up_state[$i]}" == inflight ]] && what="interrupted during its upload"
+                if [[ "${up_state[$i]}" != pending && -e "${up_file[$i]}" ]]; then
+                    awsS3ObjectIdentical "${up_file[$i]}" "$HELM_REPO_AWSBUCKET" "$key" >/dev/null 2>&1
+                    status=$?
+                fi
+                if [[ "$status" -eq 0 ]]; then
+                    echo "  $key: $what, but the bucket holds these very bytes: kept in the mirror" >&2
+                elif [[ "$status" -eq 2 ]]; then
+                    echo "  $key: $what, the bucket could not be read to tell: kept in the mirror (make publish creates it or stops on it)" >&2
+                elif [[ "${up_made[$i]}" == yes ]]; then
+                    rm -f -- "${up_file[$i]}"
+                    echo "  $key: $what, removed from the mirror" >&2
+                else
+                    echo "  $key: $what, kept in the mirror (it was there before this run)" >&2
+                fi;;
+        esac
+    done
+    if [[ -n "${3:-}" ]]; then
+        for where in "${PROJECT_CHARTPATH}/$3" "${PROJECT_CHARTPATH}/$3.prov"; do
+            [[ -e "$where" ]] && { rm -f -- "$where"; echo "  removed from the chart directory: $(basename -- "$where")" >&2; }
+        done
+    fi
+    local n_up=0 n_all=${#up_file[@]}
+    for i in "${!up_file[@]}"; do [[ "${up_state[$i]}" == uploaded ]] && n_up=$((n_up + 1)); done
+    [[ $n_up -gt 0 ]] && echo -e "  \e[31mHALF PUBLISHED\e[0m: $n_up of $n_all object(s) of $1 are in the bucket, a version that is never released in full: release the chart again at a new version, and do not tag it" >&2
+    echo "  do not run make publish before the chart is released again: a key in the bucket and not in every index would be served half" >&2
+    echo -e "  release the chart again at a new version: \e[1mmake release CHART=$1 VERSION=$2\e[0m" >&2
+}
+
+# SIGINT or SIGTERM while the copies are staged or uploaded (routerChartRelease): report and clean as for a failed upload, then stop with 128 + the signal ($4: INT or TERM)
+function releaseUploadAbort {
+    trap - INT TERM
+    echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m interrupted by SIG$4 while \e[1m$1\e[0m was being uploaded" >&2
+    releaseUploadReport "$1" "$2" "$3"
+    [[ "$4" == INT ]] && exit 130
+    exit 143
+}
+
+# Upload one object of a release ($1 file, $2 remote prefix) and say which one stopped the release when it fails
+function releaseUploadObject {
+    if ! awsS3FileUpload "$1" "$2" "$HELM_REPO_AWSBUCKET"; then
+        echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m upload of \e[1m$(basename -- "$1")\e[0m to $2 failed: the release stops here, nothing after it is uploaded (the bump commit stays in git)" >&2
         return 1
     fi
 }

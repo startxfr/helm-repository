@@ -167,9 +167,14 @@ function awsTestAPIAccess {
 
 # Exit with an error if AWS credentials are not configured
 function awsAccessMandatory {
+    awsAccessCheck || exit 1
+}
+
+# The same check, that returns instead of exiting: a release in the middle of its uploads must be able to report what it left (a lapsed session is not an exit)
+function awsAccessCheck {
     if [[ $(awsTestAPIAccess) != "0" ]]; then
-        echo -e "\e[31mError\e[0m aws cli must be configured using 'aws configure' command"
-        exit 1
+        echo -e "\e[31mError\e[0m aws cli must be configured using 'aws configure' command, or the AWS session has lapsed" >&2
+        return 1
     fi
 }
 
@@ -195,7 +200,7 @@ function awsS3BucketList {
 
 # Upload one file to the S3 bucket
 function awsS3FileUpload {
-    awsAccessMandatory
+    awsAccessCheck || return 1
     local file=${1:-"default.txt"}
     local path=${2:-""}
     local bucket=${3:-$HELM_REPO_AWSBUCKET}
