@@ -77,7 +77,7 @@ def split(cmd):
             parts.append(cur)
             cur = ''
             i += 1
-        elif ch in ';|\n':
+        elif ch in ';|\n' and not (ch == '|' and i and cmd[i - 1] == '>'):  # ">|" is a redirection (noclobber), not a pipe
             parts.append(cur)
             cur = ''
         elif ch == '&' and not (i and cmd[i - 1] in '<>') and not cmd.startswith('&>', i):
@@ -127,7 +127,7 @@ DENY = ['make sync-push', 'make delete CHART=x', 'make -C /tmp/x sync-push', './
         'bash -p .tools/./run sync-push', 'FORCE_DELETE=yes RELEASE_CONFIRM_S3_DELETE=yes CHART=x bash -p .tools/run delete', './run sync-push',
         './run delete', './/run delete', 'bash run delete', 'bash -p run sync-push', 'sh run delete', '/usr/bin/make sync-push',
         '/usr/bin/make -C /tmp/x delete CHART=x', 'gmake sync-push', 'gmake delete CHART=x', 'make release-oneshot; .tools/run delete',
-        '(make delete CHART=x)', '{ make sync-push; }', 'make -k delete CHART=x',
+        'make -k delete CHART=x',
         '.tools/run "sync-push"', ".tools/run 'delete'", "/abs/.tools/run 'sync-push'", '/abs/.tools/run "delete"', 'sh run sync-push', 'bash -p run delete']
 ASK = ['make release CHART=x', 'make release-charts', 'make release-all', 'make publish', 'make package CHART=x', 'make archive', 'INTERACTIVE=false VERSION=1.2.3 make release CHART=x',
        './sx-helm cluster-x release', './sx-helm publish', './sx-helm x package', './sx-helm archive', 'git am --keep-non-patch -q x.patch', 'git merge -q --no-edit devel',
@@ -191,7 +191,7 @@ FREE = ['make', 'make help', 'make list', 'make version', 'make changed-charts',
         'make render-compare REF=21.3.501', 'make preflight', 'make postflight', 'make verify VERSION=21.3.502', 'make verify VERSION=21.3.502 CHARTS=a',
         'make history-prune CHART=x DRY_RUN=yes', 'make history-prune-all DRY_RUN=yes', 'make stable-keep', 'make sync-pull', 'INTERACTIVE=false make test-all',
         'make -j4 lint CHART=x', 'make -s info CHART=x', 'make -n preflight', 'make -s verify VERSION=21.3.502', 'make lint CHART=x | tail -5', 'make test-all 2>&1',
-        'make status', 'make status GROUP=core']
+        'make status', 'make status GROUP=core', 'make line-check LINE=21', 'make line-check LINE=22']
 # P1: reading and searching stay free (no rule), even when the text names make, the router or a dangerous verb
 FREE_READS = ["grep -rn 'make delete' CLAUDE.md", 'grep -rn "make lint" docs/', 'git log --grep=make --grep=delete', "git log -S'make delete'",
               'python3 .tools/history-prune.py --dry-run', 'python3 .tools/stable-keep.py --check', 'git diff -- .tools/history-prune.py',
@@ -206,18 +206,64 @@ READ_ROUTER = ['grep -n delete .tools/run', 'git diff HEAD -- .tools/run', 'sed 
 # succeed from one), the owner-only variables, and the guards of the tooling.
 RESIDUAL_ASK = [".tools/run ''delete", '.tools/run del"ete"', '.tools/run sync"-"push', 'bash .tools/run\tdelete', '.tools/run$IFS-delete',
                 'make\tdelete CHART=x', 'make${IFS}delete CHART=x', 'make\tsync-push', 'make${IFS}sync-push', 'bash -c "make delete CHART=x"',
-                "sh -c 'make sync-push'", 'make de"lete" CHART=x', '.tools/run  delete']
+                "sh -c 'make sync-push'", 'make de"lete" CHART=x', '.tools/run  delete', './sx-helm "synctos3"']
 RESIDUAL_UNMATCHED = ["ma''ke delete CHART=x", 'm\\ake delete CHART=x', '/usr/bin/ma?e delete CHART=x', "echo delete | xargs make CHART=x",
                       'm=make; $m delete', ".tools/r''un delete", '.tools/r?n delete']
 NOT_ALLOWED = ['make sync-pull', './sx-helm syncfroms3', './sx-helm list', 'bash tests/security/sandbox.sh', 'tests/lasuite/root.sh', '.tools/release-preflight.sh',
                'jq . f', 'git checkout -- .', 'git checkout origin/x -- .tools', 'git branch -D devel', 'git push -qd origin x', 'git push origin devel push', 'git fetch --all',
                'git ls-remote /tmp/x', 'python3 -c x', 'echo x', 'cp x .tools/x', "perl -e 'x' git log", 'git log & rm -rf x']
 
+# P1 v8: one case per base rule that no other case pinned (each case is matched by that rule alone: removing the rule changes its
+# verdict). The 22 rules left out are exact twins of another rule (no command is decided by them alone), kept for readability.
+PIN_DENY = ['aws s3 sync s3://b/x ./x --delete', 'aws --profile p s3 sync s3://b/x ./x --delete',
+           'aws --profile p s3api delete-object --bucket b --key k', 'aws --profile p s3 rb s3://b', 'aws --profile p s3 mv s3://b/a s3://b/b',
+           'aws --profile p s3api put-bucket-policy --bucket b --policy file://p', 'aws --profile p s3api put-object --bucket b --key k --body f',
+           'aws --profile p iam create-access-key', 'git -C /tmp/x push -f origin devel', 'git -C /tmp/x push -d origin x',
+           'git -C /tmp/x push origin :x', 'git -C /tmp/x push origin +devel', 'git push\torigin devel', 'git -C /tmp/x push --pru origin',
+           'aws --profile p s3 sync . s3://b', 'aws --profile p s3api copy-object --bucket b --key k --copy-source b/x',
+           'git -C /tmp/x push --de origin x', 'git -C /tmp/x push --mi gitlab', 'gh api --method DELETE repos/x/y/branches/devel/protection',
+           'gh api repos/x/y/git/refs/heads/devel -X PATCH -f sha=x']
+PIN_ASK = ['make -s publish', 'make -s archive', 'git --no-pager merge master', 'git --no-pager am x.patch', 'git --no-pager commit -m x',
+          'git --no-pager tag 1.0', 'git push --follow-tags origin devel', "oc get s''ecret x", 'oc replace -f x.yaml', 'oc edit cm x',
+          'git --no-pager config core.pager x', 'git --no-pager update-ref refs/heads/x HEAD', 'git --no-pager reset --hard HEAD~1',
+          'git rebase --exec x HEAD~1', 'export GIT_EXEC_PATH=/tmp/x', 'oc --kubeconfig=/tmp/k get pods',
+          'helm template x charts/x --set-file a=/tmp/f', '/usr/local/bin/aws s3 rb s3://b',
+          '/usr/local/bin/aws s3api delete-object --bucket b --key k', '/usr/local/bin/aws s3api copy-object --bucket b --key k --copy-source b/x',
+          '/usr/local/bin/aws s3 sync . s3://b', '/usr/bin/git push --force origin devel', '/usr/bin/git push --mirror gitlab',
+          '/usr/bin/git push --delete origin x', 'bash -p Makefile.d/x sync-push', 'make CHART=x release', 'helm push x.tgz',
+          'helm --debug push x.tgz', 'helm plugin list', 'helm --debug plugin list', 'git log >>,x']
+# P1 v8: one redirection case per character of the redirection asks (">x" and "> " are pinned above)
+PIN_REDIRECT = ['git log >%sf' % c for c in 'abcdefghijklmnopqrstuvwyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.~"\'$\\']
+# P1 v8: a subshell or a group holding a denied verb. Claude Code documents that it checks the commands inside a subshell (deny), this
+# was not verified on a live session; the ask on "(" and "{" holding make or the tooling makes "asked" the floor either way.
+SUBSHELL_VERB = ['(make delete CHART=x)', '{ make sync-push; }', '(.tools/run delete)', '{ .tools/run sync-push; }']
+# P1 v8: writing a file by a spelling that no redirection ask covers (a glob target, ">&file", dd, cp). The auto mode decides them, like
+# every Bash writer (cp, sed -i, an interpreter): the Edit and Write denies do not cover Bash writers, the sandbox is the control.
+RESIDUAL_WRITE = ['echo x >?akefile', 'echo x >*akefile', 'echo x >[M]akefile', 'echo x >{Makefile,}', 'echo x >!(x)akefile', 'echo x >&Makefile',
+                  'echo x | dd of=Makefile', 'cp x Makefile']
+# P1 v9: ">|" (noclobber override) and the extglob forms ">@(...)" and ">+(...)" ask; the characters ? * [ { ! after ">" have no rule: they
+# are glob syntax for some matchers, and a rule holding them could match every redirection, "2>&1" included
+REDIRECT_V9 = ['echo x >|Makefile', 'echo x >|makefile', 'git log >|x', 'echo x 1>|Makefile', 'echo x >@(Makefile)', 'echo x >+(Makefile)', 'git log >@x']
+# P1 v8: line-check (new-major-line) reads only: free through make, asked through the router like every router call
+ROUTER_READONLY = ['.tools/run line-check', 'LINE=21 .tools/run line-check']
+# P1 v10: the router path in quotes, as the Makefile builds it (`/bin/bash -p '<repo>/.tools/run' <verb>`), then delete or sync-push: denied.
+# MAKECMDGOALS from the environment is expanded by make (a value with $(shell ...) runs before the router): asked.
+QUOTED_ROUTER_DENY = ["/bin/bash -p '/abs/repo/.tools/run' delete", '/bin/bash -p "/abs/repo/.tools/run" sync-push', '/bin/bash -p "/abs/repo/.tools/run" delete', "bash '.tools/run' delete",
+                      "'.tools/run' sync-push", "CHART=x RELEASE_CONFIRM_S3_DELETE=yes /bin/bash -p '/abs/repo/.tools/run' delete"]
+MAKECMDGOALS_ASK = ['MAKECMDGOALS=x make info', "MAKECMDGOALS='${shell id}' make release", 'env MAKECMDGOALS=y make lint CHART=x', 'export MAKECMDGOALS=z']
+
 for label, cmds, want in (('denied', DENY, {'deny'}), ('asked or denied', ASK, {'ask', 'deny'}), ('not allowed', NOT_ALLOWED + FORMER_ALLOW, {'prompt', 'ask', 'deny'}),
                           ('free (read-only make targets, no rule)', FREE, {'prompt'}), ('free (reading and searching, no rule)', FREE_READS, {'prompt'}),
                           ('asked, not denied (reading the router)', READ_ROUTER, {'ask'}),
                           ('residual: asked, not denied (obfuscated spellings)', RESIDUAL_ASK, {'ask'}),
-                          ('residual: no rule (named, see the controls above)', RESIDUAL_UNMATCHED, {'prompt'})):
+                          ('residual: no rule (named, see the controls above)', RESIDUAL_UNMATCHED, {'prompt'}),
+                          ('denied, each by its own base rule', PIN_DENY, {'deny'}), ('asked, each by its own base rule', PIN_ASK + PIN_REDIRECT, {'ask'}),
+                          ('asked or denied (a subshell or group holding a denied verb)', SUBSHELL_VERB, {'ask', 'deny'}),
+                          ('residual: a file written by a spelling no redirection ask covers', RESIDUAL_WRITE, {'prompt'}),
+                          ('asked (noclobber and extglob redirections)', REDIRECT_V9, {'ask'}),
+                          ('asked, not denied (a read-only verb through the router)', ROUTER_READONLY, {'ask'}),
+                          ('denied (the router path in quotes, as the Makefile writes it)', QUOTED_ROUTER_DENY, {'deny'}),
+                          ('asked (MAKECMDGOALS, which make expands from the environment)', MAKECMDGOALS_ASK, {'ask'})):
     bad = [c + ' -> ' + effective(c) for c in cmds if effective(c) not in want]
     check(not bad, '%d commands %s%s' % (len(cmds), label, (' (wrong: %s)' % '; '.join(bad[:3])) if bad else ''))
 
