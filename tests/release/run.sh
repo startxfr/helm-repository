@@ -57,7 +57,7 @@ b' 'a{b}' 'a[b]' '-a' ' a' 'a<b>c' 'a & b' '<b>x</b>'; do refuse DESC "$v"; done
 refuse REF '--output=/tmp/x'; refuse REF 'a..b'; refuse REF 'a b'
 refuse CHARTS 'demo;touch '"$PWN"; refuse CHARTS 'demo nochart'; refuse CHARTS 'demo $(x)'
 refuse RELEASE_ALLOW_PATHS 'a;b'; refuse RELEASE_ALLOW_PATHS 'a$(x)'; refuse INDEX_ALLOW_REMOVE 'a;b'; refuse INDEX_ALLOW_REMOVE 'a$(x)'
-refuse RELEASE_ALL 'yes'; refuse RELEASE_ALL '1'; refuse FORCE_DELETE 'true'; refuse FORCE_DELETE 'maybe'; refuse RELEASE_UNSIGNED_TAG 'please'; refuse RELEASE_CONFIRM_S3_DELETE '1'; refuse DRY_RUN 'x'
+refuse RELEASE_ALL 'yes'; refuse RELEASE_ALL '1'; refuse FORCE_DELETE 'true'; refuse FORCE_DELETE 'maybe'; refuse RELEASE_UNSIGNED_TAG 'please'; refuse RELEASE_CONFIRM_S3_DELETE '1'; refuse RELEASE_CONFIRM_S3_PUSH 'true'; refuse DRY_RUN 'x'
 refuse INTERACTIVE 'maybe'; refuse INTERACTIVE 'true'
 refuse TMPDIR 'relative/dir'; refuse TMPDIR '/nonexistent/dir'; refuse TMPDIR "$R/charts"
 mkdir -m 777 "$W/open-tmp"; chmod 777 "$W/open-tmp"; refuse TMPDIR "$W/open-tmp"
@@ -102,7 +102,7 @@ check "grep -q '^AWS_PROFILE=testprofile' '$W/helm.env' && grep -q '^PATH=' '$W/
 check "! grep -q '^AWS_CONFIG_FILE=\|^AWS_SHARED_CREDENTIALS_FILE=' '$W/helm.env'" "the caller cannot choose the AWS config or credentials file"
 check "grep -q '^RELEASE_ALLOW_PATHS=charts/demo/values.yaml' '$W/helm.env'" "an owner-only variable given for the run is kept, once its form is checked"
 # nothing but the expected names is left
-allowed=' PATH LANG LANGUAGE TERM TMPDIR TZ SSH_AUTH_SOCK GNUPGHOME GPG_TTY AWS_PROFILE AWS_REGION AWS_DEFAULT_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_EC2_METADATA_DISABLED HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy INTERACTIVE CHART VERSION DESC REF CHARTS DRY_RUN RELEASE_ALL RELEASE_ALLOW_PATHS RELEASE_UNSIGNED_TAG RELEASE_CONFIRM_S3_DELETE INDEX_ALLOW_REMOVE FORCE_DELETE HOME USER LOGNAME KUBECONFIG PYTHONNOUSERSITE PYTHONSAFEPATH PYTHONDONTWRITEBYTECODE PWD OLDPWD SHLVL _ LC_ALL PROJECT_CHARTPATH SHARED_SAMPLE_RESOURCE SX_RUN_REEXEC '
+allowed=' PATH LANG LANGUAGE TERM TMPDIR TZ SSH_AUTH_SOCK GNUPGHOME GPG_TTY AWS_PROFILE AWS_REGION AWS_DEFAULT_REGION AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_EC2_METADATA_DISABLED HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy INTERACTIVE CHART VERSION DESC REF CHARTS DRY_RUN RELEASE_ALL RELEASE_ALLOW_PATHS RELEASE_UNSIGNED_TAG RELEASE_CONFIRM_S3_DELETE RELEASE_CONFIRM_S3_PUSH INDEX_ALLOW_REMOVE FORCE_DELETE HOME USER LOGNAME KUBECONFIG PYTHONNOUSERSITE PYTHONSAFEPATH PYTHONDONTWRITEBYTECODE PWD OLDPWD SHLVL _ LC_ALL PROJECT_CHARTPATH SHARED_SAMPLE_RESOURCE SX_RUN_REEXEC '
 extra=""
 while IFS= read -r line; do n=${line%%=*}; case "$allowed" in *" $n "*) ;; *) extra+=" $n";; esac; done < "$W/helm.env"
 check "[[ -z '$extra' ]]" "every variable that reaches the tools is on the whitelist or set by .tools/run (extra:${extra:- none})"
@@ -130,6 +130,9 @@ rc=$(rc_of run_verb lint CHART=demo); check "[[ $rc -eq 2 ]] && grep -q 'did not
 cp "$W/config.bak" "$R/.tools/config"
 : > "$W/helm.log"
 rc=$(rc_of run_verb package CHART=demo); check "[[ $rc -eq 2 ]] && grep -q 'signing is not enabled' '$W/out' && [[ ! -s '$W/helm.log' ]]" "a verb that signs refuses a configuration where signing is not enabled, before anything runs (rc=$rc)"
+for verb in publish publish-devel archive archive-legacy sync-push; do
+  rc=$(rc_of run_verb $verb); check "[[ $rc -eq 2 ]] && grep -q 'signing is not enabled' '$W/out'" "the verb $verb, which creates packages on the bucket, refuses a configuration where signing is not enabled (rc=$rc)"
+done
 sed -i 's/^SXHELM_SIGN=.*/SXHELM_SIGN="enabled"/' "$R/.tools/config"
 rc=$(rc_of run_verb package CHART=demo); check "[[ $rc -eq 2 ]] && grep -q 'RELEASE_TAG_SIGNKEY is not a full fingerprint' '$W/out' && [[ ! -s '$W/helm.log' ]]" "a verb that signs refuses an empty pinned key: it would fall back to the key of the keyring or of git (rc=$rc)"
 sed -i 's/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY="ABC"/' "$R/.tools/config"
@@ -212,7 +215,7 @@ cp "$W/helm.keep" "$W/bin/helm"
 # 10. publish and archive stop at the first refused repository (the router has no set -e), and publish runs on the work branch only
 refresh_log="$W/refresh.log"
 # the refresh of an index is replaced after the cli is sourced: it logs the repository and refuses the one named in the first argument
-pub() { local refuse=$1 fn=$2; ( cd "$R" && REFUSE="$refuse" LOG="$refresh_log" PATH="$W/bin:$PATH" bash -c 'set +u; export PROJECT_PATH="$PWD" PROJECT_LIBPATH="$PWD/.tools" PROJECT_CHARTPATH="$PWD/charts" INTERACTIVE=false; source .tools/cli; source .tools/cli-s3; doHelmrepositoryRefresh() { echo "$1" >> "$LOG"; [[ "$1" == "$REFUSE" ]] && return 1; return 0; }; "$0"' "$fn" ); }
+pub() { local refuse=$1 fn=$2; ( cd "$R" && REFUSE="$refuse" LOG="$refresh_log" PATH="$W/bin:$PATH" bash -c 'set +u; export PROJECT_PATH="$PWD" PROJECT_LIBPATH="$PWD/.tools" PROJECT_CHARTPATH="$PWD/charts" INTERACTIVE=false; source .tools/cli; source .tools/cli-s3; releaseSigningRequired() { return 0; }; awsAccessCheck() { return 0; }; awsS3UploadNewPackages() { return 0; }; doHelmrepositoryRefresh() { echo "$1" >> "$LOG"; [[ "$1" == "$REFUSE" ]] && return 1; return 0; }; "$0"' "$fn" ); }
 stable_name=$(sed -n 's/^HELM_REPO_SUBDEFAULT="\(.*\)"/\1/p' "$R/.tools/config")
 main_rel=$(sed -n 's/^STABLE_MAINRELEASE="\(.*\)"/\1/p' "$R/.tools/config")
 : > "$refresh_log"; rc=$(rc_of pub "$stable_name" routerPublish)

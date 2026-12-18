@@ -8,7 +8,7 @@
 #     even a name that is not a shell identifier (an exported function BASH_FUNC_x%%, which `bash -p` does not import but passes on to every
 #     child bash). The result is asserted before anything else runs;
 #   - every parameter is checked against an allow-list pattern before any other code runs, and a bad one stops the run. The owner-only
-#     variables are kept (RELEASE_ALLOW_PATHS, RELEASE_UNSIGNED_TAG, RELEASE_CONFIRM_S3_DELETE, INDEX_ALLOW_REMOVE, FORCE_DELETE) with their form checked;
+#     variables are kept (RELEASE_ALLOW_PATHS, RELEASE_UNSIGNED_TAG, RELEASE_CONFIRM_S3_DELETE, RELEASE_CONFIRM_S3_PUSH, INDEX_ALLOW_REMOVE, FORCE_DELETE) with their form checked;
 #   - INTERACTIVE=true is refused: a prompt would read an answer that no pattern checked.
 # This is hygiene, not a boundary: the caller still chooses PATH, TMPDIR, the AWS credentials and the files of the account's HOME. The controls
 # that hold are elsewhere: the credentials and keys that the sandbox hides from a session, the owner-only variables and the key and passphrase file
@@ -43,7 +43,7 @@ conventions schema-check preflight postflight verify verify-tag render-compare l
 KEEP=" PATH LANG LANGUAGE TERM TMPDIR TZ SSH_AUTH_SOCK GNUPGHOME GPG_TTY AWS_PROFILE AWS_REGION AWS_DEFAULT_REGION AWS_ACCESS_KEY_ID \
 AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_EC2_METADATA_DISABLED HTTP_PROXY HTTPS_PROXY NO_PROXY http_proxy https_proxy no_proxy \
 INTERACTIVE CHART VERSION DESC REF CHARTS LINE DRY_RUN RELEASE_ALL RELEASE_ALLOW_PATHS RELEASE_UNSIGNED_TAG RELEASE_CONFIRM_S3_DELETE \
-INDEX_ALLOW_REMOVE FORCE_DELETE "
+RELEASE_CONFIRM_S3_PUSH INDEX_ALLOW_REMOVE FORCE_DELETE "
 SELF_VARS=" HOME USER LOGNAME KUBECONFIG PYTHONNOUSERSITE PYTHONSAFEPATH PYTHONDONTWRITEBYTECODE SX_RUN_REEXEC "
 BASH_VARS=" PWD OLDPWD SHLVL _ "
 
@@ -124,7 +124,7 @@ validate() {
     for c in ${CHARTS:-}; do [[ "$c" =~ $RE_CHARTS_ITEM ]] || fail "CHARTS holds an item that is not a chart name: $c"; done
     check RELEASE_ALLOW_PATHS "$RE_PATHS"
     check INDEX_ALLOW_REMOVE "$RE_REMOVE"
-    for v in RELEASE_UNSIGNED_TAG RELEASE_CONFIRM_S3_DELETE FORCE_DELETE DRY_RUN; do
+    for v in RELEASE_UNSIGNED_TAG RELEASE_CONFIRM_S3_DELETE RELEASE_CONFIRM_S3_PUSH FORCE_DELETE DRY_RUN; do
         [[ -z "${!v:-}" || "${!v}" == yes ]] || fail "$v takes yes only"
     done
     [[ -z "${RELEASE_ALL:-}" || "${RELEASE_ALL}" == true ]] || fail "RELEASE_ALL takes true only: the tool ignores any other value"
@@ -191,7 +191,7 @@ main() {
     # A verb that signs needs signing enabled and the pinned key: a partial load would leave the key empty and the check would fall back to the
     # key of the keyring or of the git config, and docs/pgp_keys.asc holds more than one key.
     case "$VERB" in
-        release|release-charts|release-oneshot|publish-chart|package|package-all)
+        release|release-charts|release-oneshot|publish-chart|package|package-all|publish|publish-devel|archive|archive-legacy|sync-push)
             [[ "$SXHELM_SIGN" == enabled ]] || fail "signing is not enabled in .tools/config (SXHELM_SIGN is '$SXHELM_SIGN'): the verb $VERB signs"
             [[ "${RELEASE_TAG_SIGNKEY:-}" =~ ^[0-9A-Fa-f]{40}$ ]] || fail "RELEASE_TAG_SIGNKEY is not a full fingerprint in .tools/config: the verb $VERB signs"
             ;;

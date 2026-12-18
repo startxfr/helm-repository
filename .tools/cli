@@ -279,7 +279,8 @@ function releasePackageVerifySigner {
     local prov=$1 expected=${2^^} ring status rc
     [[ -s "$prov" ]] || { echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m no provenance file $prov" >&2; return 1; }
     ring=$(releasePinnedKeyring "$expected") || return 1
-    status=$(releaseGpgv --homedir "$(dirname "$ring")" --keyring "$ring" --status-fd 1 "$prov" 2>/dev/null); rc=$?
+    # $3 (optional): where gpgv writes the SIGNED text, the only text that may be read from the file (what is outside the signature is not signed)
+    status=$(releaseGpgv --homedir "$(dirname "$ring")" --keyring "$ring" --status-fd 1 ${3:+--output "$3"} "$prov" 2>/dev/null); rc=$?
     rm -rf "$(dirname "$ring")"
     if ! releaseVerifyStatus "$status" "$rc" "$expected" 01; then
         echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m $(basename "$prov") has no good signature of the pinned key $expected${VERIFY_GOT:+ (signed by $VERIFY_GOT)} ($VERIFY_WHY)" >&2
@@ -627,9 +628,16 @@ function routerList {
 
 # Publish stable + noschema + current release repos to S3 and push to git
 function routerPublish {
+    releaseSigningRequired || return 1
     # A publish merges devel into master and pushes both: only from the work branch. And each repository is refreshed only if the one before was accepted
     # (a refused stable index must not be followed by the upload, the commit, the merge and the push of release-N): the router has no `set -e`.
     releaseOnWorkBranch || return 1
+    # The packages of every repository are checked (pairs, signer, other bytes) BEFORE the first index goes out: no commit, merge or push of the stable index when release-N holds a half pair
+    local sub
+    awsAccessCheck || return 1
+    for sub in "$HELM_REPO_SUBDEFAULT" "$STABLE_MAINRELEASE"; do
+        awsS3UploadNewPackages "$HELM_REPO_LOCALSYNC/$sub" "$sub" "$HELM_REPO_AWSBUCKET" check || { echo -e "\e[36mPublish\e[0m a package of $sub is refused: no index was generated, nothing is published" >&2; return 1; }
+    done
     doHelmrepositoryRefresh "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_BASEURL" Publish 36 || return 1
     # noschema is a frozen legacy repository (18.11.71): it is only regenerated when explicitly asked for
     if [[ "${HELM_REPO_REPUBLISH_NOSCHEMA:-false}" == "true" ]]; then
@@ -641,6 +649,7 @@ function routerPublish {
 # Archive recent (non-current) OCP release repos.
 # The list of release numbers is driven by HELM_REPO_ARCHIVE_RELEASES in .tools/config.
 function routerArchive {
+    releaseSigningRequired || return 1
     for release in $HELM_REPO_ARCHIVE_RELEASES; do
         doHelmrepositoryRefresh "release-${release}" "${release}" "$HELM_REPO_BASEURL" Archive 37 || return 1
     done
@@ -649,6 +658,7 @@ function routerArchive {
 # Archive legacy (OCP <4.14) release repos.
 # The list of release numbers is driven by HELM_REPO_LEGACY_RELEASES in .tools/config.
 function routerArchiveLegacy {
+    releaseSigningRequired || return 1
     for release in $HELM_REPO_LEGACY_RELEASES; do
         doHelmrepositoryRefresh "release-${release}" "${release}" "$HELM_REPO_BASEURL" Archive 37 || return 1
     done
@@ -657,6 +667,7 @@ function routerArchiveLegacy {
 # Publish the devel sub-repo only (S3 devel path + docs/repos/devel/index.yaml).
 # Called from devel branch; does not touch stable/noschema/release-XX repos.
 function routerPublishDevel {
+    releaseSigningRequired || return 1
     doHelmrepositoryRefresh "$HELM_REPO_SUBDEV" "$HELM_REPO_SUBDEV" "$HELM_REPO_BASEURL" Publish 36 no
 }
 
@@ -1595,7 +1606,7 @@ Global actions:
   history-prune-all    Prune the History table of all chart README files  [--dry-run]
   stable-keep          Regenerate .tools/stable-keep.txt, the versions the stable index serves (review and commit the diff)
   syncfroms3           Download full S3 repo to local .reposync/
-  synctos3             Upload local .reposync/ to S3 (creates the missing keys only, never replaces or deletes)
+  synctos3             Push the package pairs of .reposync/ that the bucket lacks, after checks (plan only without RELEASE_CONFIRM_S3_PUSH=yes; owner)
   version              Print tool, oc and helm versions
 
 Chart actions:

@@ -212,11 +212,11 @@ printf '%s' 'BBBB' > "$W/repo/.reposync/stable/mp-1.tgz"
 FAKE_S3_MULTIPART=1 FAKE_S3_NO_CHECKSUM=1 run awsS3SyncUpload "$W/repo/.reposync/stable" stable > "$W/o8d" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && [[ -e $B/stable/index.yaml ]] && ! grep -q 'put-object.*mp-1' '$W/aws.log'" "a multipart object proved identical by download is kept and the publish goes on"
 
-# 4. make sync-push: only the keys that do not exist, nothing replaced, nothing deleted
+# 4. make sync-push: no free-for-all any more (the allowlist, the pairs and the checks are tested in tests/release/sync-push.sh); a file that is not a package key is left out
 newrepo; mkdir -p "$W/repo/.reposync/stable"; printf '%s' 'local version' > "$W/repo/.reposync/stable/index.yaml"; printf '%s' 'local new' > "$W/repo/.reposync/stable/fresh.txt"
 put stable/index.yaml "served version"; put stable/only-remote.tgz "remote only"
-run routerSyncToS3 > "$W/o10" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]] && [[ \"\$(cat $B/stable/index.yaml)\" == 'served version' ]] && [[ \"\$(cat $B/stable/fresh.txt)\" == 'local new' ]] && [[ -e $B/stable/only-remote.tgz ]] && ! grep -q 's3 sync' '$W/aws.log' && ! grep -q -e '--delete' '$W/aws.log' && ! grep -q 's3 rm' '$W/aws.log'" "sync-push creates the missing keys only: the served index is not replaced, the remote-only package is not deleted, no sync, no rm"
+RELEASE_CONFIRM_S3_PUSH=yes INTERACTIVE=false run eval 'releaseSigningFingerprint() { echo AAAA; }; routerSyncToS3' > "$W/o10" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && [[ \"\$(cat $B/stable/index.yaml)\" == 'served version' ]] && [[ ! -e $B/stable/fresh.txt ]] && [[ -e $B/stable/only-remote.tgz ]] && ! grep -q 's3 sync' '$W/aws.log' && ! grep -q -e '--delete' '$W/aws.log' && ! grep -q 's3 rm' '$W/aws.log' && ! grep -q 'put-object' '$W/aws.log'" "sync-push never pushes an index or another file (left out, rc!=0), never replaces, deletes or syncs"
 
 # 5. the index that goes out keeps every served version, digest and url (on release-21: the stable index follows its keep-list,
 #    tests/release/stable-keep.sh)

@@ -210,13 +210,19 @@ function awsS3FileUpload {
 
 # Create on S3 the packages and provenance files of a local directory that are not there yet, never replace one (ADR-0009).
 # $1 = local directory, $2 = remote prefix, $3 = bucket, $4 = "packages" (only *.tgz and *.prov, an existing object with other bytes FAILS:
-# publish) or "new" (every file, an existing object that differs is reported and left alone: sync-push).
+# publish) or "check" (the same decisions, nothing is created: the packages of every repository are checked before the first index goes out).
 # Existing objects are compared by size, then by MD5 when the ETag is one (a single part upload) or by SHA-256 when it is not (a multipart
-# upload: S3 checksum, else download); the list is one request per prefix.
+# upload: S3 checksum, else download); the list is one request per prefix. sync-push (routerSyncToS3) has its own plan and checks.
 function awsS3UploadNewPackages {
     local localpath=${1:-".reposync"} remotepath=${2:-""} bucket=${3:-$HELM_REPO_AWSBUCKET} mode=${4:-packages}
-    local prefix="${remotepath:+${remotepath%/}/}" listing file rel key rsize retag size md5 created=0 kept=0 differ=0
+    [[ "$mode" == "packages" || "$mode" == "check" ]] || { echo -e "\e[31mUpload\e[0m mode '$mode' does not exist: packages or check" >&2; return 1; }
+    local prefix="${remotepath:+${remotepath%/}/}" listing file rel key rsize retag size md5 created=0 kept=0 differ=0 other pkg_file prov_file why pinned="" priv="" put_file
     declare -A remote_size remote_etag
+    # signing on: every new package goes out only with its provenance file, signed by the pinned key and naming its sha256 (a key that is not pinned stops the publish)
+    if [[ "${SXHELM_SIGN:-}" == "enabled" ]]; then
+        releaseConfigCommitted || return 1
+        pinned=$(releaseSigningFingerprint) || { echo -e "\e[31mUpload\e[0m no pinned signing key: the provenance files cannot be checked, nothing is uploaded" >&2; return 1; }
+    fi
     listing=$(mktemp) || return 1
     if ! awsCmd s3api list-objects-v2 --bucket "$bucket" ${prefix:+--prefix "$prefix"} --query 'Contents[].[Key,Size,ETag]' --output text > "$listing"; then
         rm -f "$listing"
@@ -257,10 +263,49 @@ function awsS3UploadNewPackages {
             fi
             continue
         fi
-        awsS3PutImmutable "$file" "$bucket" "$key" && created=$((created + 1)) || differ=$((differ + 1))
-    done < <(if [[ "$mode" == "packages" ]]; then find "$localpath" -type f \( -name '*.tgz' -o -name '*.prov' \) -print0; else find "$localpath" -type f -print0; fi)
+        # The pair rule (signing on): a package is created only with its provenance file, a provenance file only with its package (both here),
+        # so that no version is served half. An object that is not created is counted as refused, and the index never goes out.
+        put_file=$file
+        if [[ "${SXHELM_SIGN:-}" == "enabled" ]]; then
+            case "$file" in
+                *.tgz) other="${file}.prov"; pkg_file=$file; prov_file=$other;;
+                *) other="${file%.prov}"; pkg_file=$other; prov_file=$file;;
+            esac
+            if [[ ! -f "$other" ]]; then
+                differ=$((differ + 1))
+                echo -e "\e[31mUpload\e[0m s3://$bucket/$key has no pair ($(basename -- "$other")) here: not created (a version is never published half)" >&2
+                continue
+            fi
+            # the pair is copied to a private directory, checked there and uploaded from there: a file that changes after the check is not the one that goes out
+            priv=$(mktemp -d) || return 1
+            if ! cp -- "$pkg_file" "$priv/" || ! cp -- "$prov_file" "$priv/"; then
+                rm -rf -- "$priv"; differ=$((differ + 1)); continue
+            fi
+            why=$(releasePairCheck "$priv/$(basename -- "$pkg_file")" "$priv/$(basename -- "$prov_file")" "$pinned")
+            if [[ -n "$why" ]]; then
+                rm -rf -- "$priv"
+                differ=$((differ + 1))
+                echo -e "\e[31mUpload\e[0m s3://$bucket/$key not created: $why" >&2
+                continue
+            fi
+            if [[ "$remotepath" == stable || "$remotepath" =~ ^[0-9]+x?$ ]]; then
+                why=$(releasePartnerCheck "$remotepath" "$(basename -- "$pkg_file" .tgz)" "$priv/$(basename -- "$pkg_file")" "$priv/$(basename -- "$prov_file")" "$HELM_REPO_LOCALSYNC")
+                if [[ -n "$why" ]]; then
+                    rm -rf -- "$priv"
+                    differ=$((differ + 1))
+                    echo -e "\e[31mUpload\e[0m s3://$bucket/$key not created: $why" >&2
+                    continue
+                fi
+            fi
+            put_file="$priv/$(basename -- "$file")"
+        fi
+        if [[ "$mode" == "check" ]]; then created=$((created + 1)); [[ -n "$priv" ]] && rm -rf -- "$priv"; priv=""; continue; fi   # check: everything above is decided, nothing is created
+        awsS3PutImmutable "$put_file" "$bucket" "$key" && created=$((created + 1)) || differ=$((differ + 1))
+        [[ -n "$priv" ]] && rm -rf -- "$priv"
+        priv=""
+    done < <(find "$localpath" -type f \( -name '*.tgz' -o -name '*.prov' \) -print0)
     echo -e "\e[33mUpload\e[0m s3://$bucket/$prefix: $created created, $kept already there, $differ refused or different"
-    [[ "$mode" == "packages" && $differ -gt 0 ]] && return 1
+    [[ $differ -gt 0 ]] && return 1
     return 0
 }
 
@@ -352,8 +397,263 @@ function routerSyncFromS3 {
     awsS3SyncDownload "${HELM_REPO_LOCALSYNC}" ""
 }
 
-# Upload the local .reposync to S3: only the keys that do not exist yet, nothing is replaced and nothing is deleted
+# A provenance file is exactly ONE clearsigned message: it starts with its header line, ends with the END line of its signature, and holds one of each: gpgv verifies the signed part
+# only, so any byte before the header or after the end (a forged `files:` block) would be read and never verified.
+function releaseProvStructureOk {
+    awk 'NR == 1 && $0 != "-----BEGIN PGP SIGNED MESSAGE-----" {bad = 1}
+         /^-----BEGIN PGP SIGNED MESSAGE-----$/ {b++}
+         /^-----BEGIN PGP SIGNATURE-----$/ {s++}
+         /^-----END PGP SIGNATURE-----$/ {e++; last = NR}
+         END {exit (bad || b != 1 || s != 1 || e != 1 || last != NR) ? 1 : 0}' "$1"
+}
+
+# The sha256 that the SIGNED text of a provenance file names for the package $3 (a file name), for the callers that must trust it: prints `sha <hex>`, or `why <reason>` when
+# the file is not trustworthy. The file is exactly one clearsigned message, signed by the pinned key ($2, a fingerprint); only the text gpgv writes (the signed part) is read; it
+# holds exactly one `files:` entry, the package, with a sha256; and its signed chart name and version are the name of the package.
+function releaseProvSignedSha {
+    local prov=$1 expected=$2 tgzname=$3 plain cnt want pname pver
+    releaseProvStructureOk "$prov" || { echo "why the provenance file is not exactly one clearsigned message (a byte before its header or after its end)"; return; }
+    plain=$(mktemp) || { echo "why no temporary file"; return; }
+    if ! releasePackageVerifySigner "$prov" "$expected" "$plain" >/dev/null 2>&1; then
+        rm -f "$plain"; echo "why the provenance file has no good signature of the pinned key"; return
+    fi
+    cnt=$(awk '/^files:[[:space:]]*$/ {f = 1; next} f && /^[^[:space:]]/ {f = 0} f && NF {c++} END {print c + 0}' "$plain")
+    want=$(awk -v n="$tgzname" '/^files:[[:space:]]*$/ {f = 1; next} f && /^[^[:space:]]/ {f = 0} f && $1 == n ":" && $2 ~ /^sha256:[0-9a-f]{64}$/ {sub("sha256:", "", $2); print $2}' "$plain")
+    pname=$(awk '/^name:[[:space:]]/ {c++; v = $2} END {if (c == 1) print v}' "$plain" | tr -d "\"'")
+    pver=$(awk '/^version:[[:space:]]/ {c++; v = $2} END {if (c == 1) print v}' "$plain" | tr -d "\"'")
+    rm -f "$plain"
+    if [[ "$cnt" != 1 || ! "$want" =~ ^[0-9a-f]{64}$ ]]; then
+        echo "why the signed text must hold exactly one files: entry, the package, with its sha256"; return
+    fi
+    if [[ -z "$pname" || -z "$pver" || "$tgzname" != "$pname-$pver.tgz" ]]; then
+        echo "why the signed chart name and version (${pname:-?}-${pver:-?}) are not the name of the package"; return
+    fi
+    echo "sha $want"
+}
+
+# Why a package and its provenance file cannot be published (printed on stdout), nothing when they can: releaseProvSignedSha trusts the file and the sha256 of its signed text is
+# the one of the package. Used by make publish for every new package and by sync-push.
+function releasePairCheck {
+    local tgz=$1 prov=$2 expected=$3 r sum
+    r=$(releaseProvSignedSha "$prov" "$expected" "$(basename -- "$tgz")")
+    case "$r" in why\ *) echo "${r#why }"; return;; esac
+    sum=$(sha256sum "$tgz" | cut -d' ' -f1)
+    [[ "${r#sha }" == "$sum" ]] || echo "the sha256 of the package is not the one its signed provenance text names"
+}
+
+# publish and sync-push read the pin and the public keys from the working tree: they must be the committed ones (as verify-tag)
+function releaseConfigCommitted {
+    { gitBlobEqualsHead .tools/config && gitBlobEqualsHead docs/pgp_keys.asc; } \
+        || { echo -e "\e[31mUpload\e[0m .tools/config or docs/pgp_keys.asc differs from HEAD (or is hidden from git by an index flag, missing or untracked): the pin and the keys must be the committed ones" >&2; return 1; }
+}
+
+# Signing must be on, whatever the router that was called: ./sx-helm publish skips .tools/run, and the pair rule of the packages only runs with signing on. The pin must be a full fingerprint.
+function releaseSigningRequired {
+    [[ "${SXHELM_SIGN:-}" == "enabled" ]] || { echo -e "\e[31mUpload\e[0m signing is not enabled in .tools/config: a verb that creates packages on the bucket refuses it" >&2; return 1; }
+    releaseSigningFingerprint >/dev/null 2>&1 || { echo -e "\e[31mUpload\e[0m no pinned signing key (RELEASE_TAG_SIGNKEY of .tools/config): a verb that creates packages on the bucket refuses it" >&2; return 1; }
+}
+
+# The copy of a version in the OTHER repository of its pair (stable <-> the line of its MAJOR) must have the same bytes as this one, and the pair of that repository must not be half
+# published: why not (printed on stdout), nothing when it can go. $1 repository of this object (stable, devel or a line), $2 <chart>-<X.Y.Z>, $3 and $4 the files of this object (package, provenance
+# file) as they will be uploaded, $5 the directory of the local copies of the other repository. The copy that is on the bucket is compared by SHA-256 (awsS3ObjectIdentical, unknown is a
+# refusal); one that is not there must be local with the same bytes. A version belongs to the line of its major only. Used by make publish and make sync-push.
+function releasePartnerCheck {
+    local pfx=$1 rest=$2 files=("$3" "$4") dir=${5%/} ver major partner k i rc present=0
+    local keys=(tgz tgz.prov)
+    [[ "$pfx" == devel ]] && return 0
+    ver=${rest##*-}; major=${ver%%.*}
+    if [[ "$pfx" == stable ]]; then partner=$major
+    elif [[ "$pfx" == "$major" ]]; then partner=stable
+    else echo "the version $ver cannot be in the repository $pfx (a line holds the versions of its major)"; return; fi
+    for i in 0 1; do
+        k=${keys[$i]}
+        awsS3ObjectIdentical "${files[$i]}" "$HELM_REPO_AWSBUCKET" "$partner/$rest.$k" >/dev/null 2>&1; rc=$?
+        case $rc in
+            0) present=$((present + 1));;
+            3) if ! cmp -s -- "${files[$i]}" "$dir/$partner/$rest.$k" 2>/dev/null; then
+                   echo "the copy in $partner is missing or has other bytes (a release makes the two identical)"; return
+               fi;;
+            *) echo "the copy of $partner that is already on the bucket has other bytes, or cannot be compared (a release makes the two identical)"; return;;
+        esac
+    done
+    [[ $present -eq 1 ]] && echo "the pair in $partner is half published (one of its two objects is on the bucket): that version is dead, release the chart again at a new version"
+    return 0
+}
+
+# sync-push (the owner, after a failed or interrupted release or publish): it may create ONLY package keys that the bucket lacks, as pairs, after checks, from a private copy of the
+# files. The allowlist: <repo>/<chart>-<X.Y.Z>.tgz and .tgz.prov (X.Y.Z without leading zeros) for the repositories stable, devel and the lines of .tools/config (STABLE_MAINRELEASE and
+# HELM_REPO_ARCHIVE_RELEASES, as N: the mirror and the bucket use 21, not release-21). An index.yaml, any other file, another repository, a symbolic link: never pushed, listed as left out
+# and counted, except the exact files that the mirror holds on purpose and that are never uploaded (.dummy, <repository>/artifacthub-repo.yml): printed as ignored, not counted.
+function syncPushKeyRegex {
+    local line repos="stable|devel"
+    for line in $STABLE_MAINRELEASE $HELM_REPO_ARCHIVE_RELEASES; do
+        [[ "$line" =~ ^[0-9]+x?$ ]] && repos+="|$line"
+    done
+    echo "^($repos)/([a-z0-9][a-z0-9-]*)-((0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*))\\.tgz(\\.prov)?\$"
+}
+
+# Why a version (<repo>/<chart>-<version>) cannot be pushed, printed on stdout; nothing when it can. Reads inbucket and cand of syncPushPlan, $expected (the pinned fingerprint) and
+# the private copy $SYNC_STAGE.
+function syncPushCheckGroup {
+    local grp=$1 root=$SYNC_STAGE tgz prov sum pfx rest idx reason name repodir
+    tgz="$grp.tgz"; prov="$grp.tgz.prov"; pfx=${grp%%/*}; rest=${grp#*/}
+    if [[ -z "${cand[$tgz]:-}" || -z "${cand[$prov]:-}" ]]; then
+        echo "a package and its provenance file go together or not at all (one of them is missing here or is already on the bucket)"; return
+    fi
+    reason=$(releasePairCheck "$root/$tgz" "$root/$prov" "$expected")
+    if [[ -n "$reason" ]]; then echo "$reason"; return; fi
+    sum=$(sha256sum "$root/$tgz" | cut -d' ' -f1)
+    reason=$(releasePartnerCheck "$pfx" "$rest" "$root/$tgz" "$root/$prov" "$root")
+    if [[ -n "$reason" ]]; then echo "$reason"; return; fi
+    # the digest of an INDEXED version is the one of the COMMITTED index of that repository (docs/repos/<stable|devel|release-N>/index.yaml at HEAD, the index as of the last publish);
+    # a version that is not in it yet (the usual case of a push after a failed release) has no digest to compare and is checked by its signed provenance file only
+    name=${rest%-*}; repodir=$pfx
+    [[ "$pfx" =~ ^[0-9]+x?$ ]] && repodir="release-$pfx"
+    idx=""
+    if git -C "$PROJECT_PATH" cat-file -e "HEAD:docs/repos/$repodir/index.yaml" 2>/dev/null; then
+        # an index that is committed and cannot be read is a refusal (an absent one has no digest to compare)
+        idx=$(git -C "$PROJECT_PATH" show "HEAD:docs/repos/$repodir/index.yaml" 2>/dev/null) || { echo "the committed index of $repodir cannot be read"; return; }
+    fi
+    if [[ -n "$idx" ]]; then
+        python3 -I -c '
+import sys, yaml
+chart, version, digest = sys.argv[1:4]
+try:
+    entries = (yaml.safe_load(sys.stdin.read()) or {}).get("entries") or {}
+except Exception:
+    sys.exit(1)
+for e in entries.get(chart) or []:
+    if str(e.get("version")) == version and str(e.get("digest")) != digest:
+        sys.exit(1)
+' "$name" "${rest##*-}" "$sum" <<<"$idx" || { echo "the digest of the package is not the one of its entry in the committed index of $repodir"; return; }
+    fi
+}
+
+# The plan of a push: SYNC_CREATE = the keys to create, in the order of their upload (stable before the others, a package before its provenance file), SYNC_LEFT = what is left
+# out and why, SYNC_STAGE = the private copy that is checked and uploaded (the caller removes it). Read-only for the bucket and the mirror. Fails closed when the config is not the
+# committed one, the bucket cannot be listed or no key is pinned.
+function syncPushPlan {
+    local root=${HELM_REPO_LOCALSYNC%/} bucket=$HELM_REPO_AWSBUCKET listing f key grp reason expected re kind
+    local -A inbucket=() cand=() seen=()
+    SYNC_CREATE=(); SYNC_LEFT=(); SYNC_IGNORED=(); SYNC_STAGE=""
+    releaseSigningRequired || return 1
+    releaseConfigCommitted || return 1
+    expected=$(releaseSigningFingerprint) || { echo -e "\e[31mPush\e[0m no pinned signing key: nothing can be checked, nothing is pushed" >&2; return 1; }
+    re=$(syncPushKeyRegex)
+    listing=$(mktemp) || return 1
+    if ! awsCmd s3api list-objects-v2 --bucket "$bucket" --query 'Contents[].Key' --output text > "$listing"; then
+        rm -f "$listing"; echo -e "\e[31mPush\e[0m cannot list s3://$bucket: nothing is pushed" >&2; return 1
+    fi
+    while IFS= read -r key; do [[ -n "$key" && "$key" != None ]] && inbucket["$key"]=1; done < <(tr '\t' '\n' < "$listing")
+    rm -f "$listing"
+    SYNC_STAGE=$(mktemp -d) || return 1
+    while IFS= read -r -d '' f; do
+        key=${f#"$root"/}
+        [[ -n "${inbucket[$key]:-}" ]] && continue
+        if [[ "$key" == .dummy || "$key" =~ ^[^/]+/artifacthub-repo\.yml$ ]]; then
+            SYNC_IGNORED+=("$key")
+        elif [[ -L "$f" ]]; then
+            SYNC_LEFT+=("$key: a symbolic link is never pushed")
+        elif [[ "$key" =~ $re ]]; then
+            cand["$key"]=1
+            seen["${BASH_REMATCH[1]}/${BASH_REMATCH[2]}-${BASH_REMATCH[3]}"]=1
+            mkdir -p -- "$SYNC_STAGE/$(dirname -- "$key")" && cp -- "$f" "$SYNC_STAGE/$key" || { rm -rf -- "$SYNC_STAGE"; return 1; }
+        else
+            SYNC_LEFT+=("$key: not an allowed package key (only <repo>/<chart>-<X.Y.Z>.tgz and .tgz.prov of stable, devel and the configured lines are ever pushed)")
+        fi
+    done < <(find "$root" \( -type f -o -type l \) -print0 | sort -z)
+    local -A refused=()
+    local ok=()
+    for grp in $(printf '%s\n' "${!seen[@]}" | awk '{print ($0 ~ /^stable\//) ? "0 " $0 : "1 " $0}' | sort | cut -d' ' -f2); do
+        reason=$(syncPushCheckGroup "$grp")
+        if [[ -n "$reason" ]]; then SYNC_LEFT+=("$grp.tgz and .tgz.prov: $reason"); refused["${grp#*/}"]=1; else ok+=("$grp"); fi
+    done
+    # a version goes out in both repositories of its pair or in none: the pair of the same version that is refused in the other repository takes this one with it (no half version)
+    for grp in "${ok[@]}"; do
+        if [[ -n "${refused[${grp#*/}]:-}" ]]; then
+            SYNC_LEFT+=("$grp.tgz and .tgz.prov: the same version is refused in the other repository of its pair (a version is created in both or in none)")
+        else
+            SYNC_CREATE+=("$grp.tgz" "$grp.tgz.prov")
+        fi
+    done
+}
+
+# Push to S3 the package pairs that the bucket lacks, after the checks of syncPushPlan. Without the confirmation of the owner (RELEASE_CONFIRM_S3_PUSH=yes, and the number of keys typed
+# when interactive, which only ./sx-helm can be: through make INTERACTIVE is false) it only PRINTS the plan, creates nothing and exits non-zero when keys remain to create. A key is created
+# with the conditional write of a release, from the private copy; the first failure stops, and a pair of which only the package went out is named HALF PUBLISHED. The exit status is 1 when
+# anything is left out or fails, 0 when every file of the mirror that the bucket lacks was pushed (or there was nothing to push).
 function routerSyncToS3 {
-    awsAccessMandatory
-    awsS3UploadNewPackages "${HELM_REPO_LOCALSYNC}" "" "$HELM_REPO_AWSBUCKET" new
+    local key answer rc=0
+    SYNC_CREATED=(); SYNC_INFLIGHT=""
+    awsAccessCheck || return 1
+    syncPushPlan || { [[ -n "${SYNC_STAGE:-}" ]] && rm -rf -- "$SYNC_STAGE"; return 1; }
+    echo -e "\e[33mPush\e[0m ${#SYNC_CREATE[@]} key(s) would be created on s3://$HELM_REPO_AWSBUCKET, ${#SYNC_LEFT[@]} left out:"
+    for key in "${SYNC_CREATE[@]}"; do echo "    create $key"; done
+    for key in "${SYNC_LEFT[@]}"; do echo "    left   $key"; done
+    for key in "${SYNC_IGNORED[@]}"; do echo "    ignored, never uploaded: $key"; done
+    [[ ${#SYNC_LEFT[@]} -gt 0 ]] && rc=1
+    if [[ ${#SYNC_CREATE[@]} -eq 0 ]]; then rm -rf -- "$SYNC_STAGE"; return $rc; fi
+    if [[ "${RELEASE_CONFIRM_S3_PUSH:-}" != "yes" ]]; then
+        echo -e "\e[33mPush\e[0m nothing was created: set RELEASE_CONFIRM_S3_PUSH=yes to create these keys (release owner only)" >&2
+        rm -rf -- "$SYNC_STAGE"; return 1
+    fi
+    if [[ "${INTERACTIVE:-true}" == "true" ]]; then
+        echo -en "\e[33mPush\e[0m type the number of keys to create (${#SYNC_CREATE[@]}) to confirm : "
+        read -r answer
+        [[ "$answer" == "${#SYNC_CREATE[@]}" ]] || { echo -e "\e[31mPush\e[0m not confirmed: nothing created" >&2; rm -rf -- "$SYNC_STAGE"; return 1; }
+    fi
+    # a signal during the puts: the private copies go, and a pair of which only the package went out is named, as for a failed put
+    trap 'syncPushAbort INT' INT
+    trap 'syncPushAbort TERM' TERM
+    for key in "${SYNC_CREATE[@]}"; do
+        SYNC_INFLIGHT=$key
+        if awsS3PutImmutable "$SYNC_STAGE/$key" "$HELM_REPO_AWSBUCKET" "$key"; then
+            SYNC_CREATED+=("$key"); SYNC_INFLIGHT=""
+        else
+            trap - INT TERM
+            echo -e "\e[31mPush\e[0m stopped at $key" >&2
+            syncPushSettle
+            syncPushHalf
+            rm -rf -- "$SYNC_STAGE"
+            return 1
+        fi
+    done
+    trap - INT TERM
+    rm -rf -- "$SYNC_STAGE"
+    return $rc
+}
+
+# The put that was in flight when it failed or when a signal arrived may have landed (the answer, or the trap, comes after aws returned): look the key up in the bucket and count it as
+# created when the bucket holds these very bytes. Unknown is said, never guessed.
+function syncPushSettle {
+    local key=${SYNC_INFLIGHT:-} rc
+    [[ -n "$key" ]] || return 0
+    awsS3ObjectIdentical "$SYNC_STAGE/$key" "$HELM_REPO_AWSBUCKET" "$key" >/dev/null 2>&1; rc=$?
+    case $rc in
+        0) echo -e "\e[33mPush\e[0m $key is on the bucket with these bytes: counted as created" >&2; SYNC_CREATED+=("$key");;
+        3) ;;
+        *) echo -e "\e[33mPush\e[0m the bucket could not be read to tell whether $key landed: check it before anything is released again" >&2;;
+    esac
+    SYNC_INFLIGHT=""
+}
+
+# A pair of which only the package went out can never be completed by a push (the provenance file alone is refused): name it, the version is released again.
+function syncPushHalf {
+    local g
+    for g in "${SYNC_CREATED[@]}"; do
+        [[ "$g" == *.tgz && " ${SYNC_CREATED[*]} " != *" $g.prov "* ]] \
+            && echo -e "\e[31mPush\e[0m \e[31mHALF PUBLISHED\e[0m: $g is on the bucket without its provenance file: never tag that version, release the chart again at a new version (make release CHART=<chart> VERSION=<next>)" >&2
+    done
+    return 0
+}
+
+function syncPushAbort {
+    trap - INT TERM
+    echo -e "\e[31mPush\e[0m interrupted by SIG$1" >&2
+    syncPushSettle
+    echo -e "\e[31mPush\e[0m ${#SYNC_CREATED[@]} key(s) are on the bucket from this push" >&2
+    syncPushHalf
+    [[ -n "${SYNC_STAGE:-}" ]] && rm -rf -- "$SYNC_STAGE"
+    [[ "$1" == INT ]] && exit 130
+    exit 143
 }

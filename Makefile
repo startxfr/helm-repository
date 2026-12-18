@@ -30,7 +30,7 @@ $(error MAKEFILE_LIST was not set by make: refused)
 endif
 override THIS := $(abspath $(lastword $(MAKEFILE_LIST)))
 override PARAMETERS := CHART VERSION DESC REF CHARTS LINE DRY_RUN INTERACTIVE RELEASE_ALL RELEASE_ALLOW_PATHS RELEASE_UNSIGNED_TAG \
-                       RELEASE_CONFIRM_S3_DELETE INDEX_ALLOW_REMOVE FORCE_DELETE
+                       RELEASE_CONFIRM_S3_DELETE RELEASE_CONFIRM_S3_PUSH INDEX_ALLOW_REMOVE FORCE_DELETE
 ifneq ($(strip $(MAKEFILES)),)
 $(error MAKEFILES is set: refused)
 endif
@@ -53,7 +53,7 @@ $(foreach v,$(PARAMETERS),$(eval override $(v) := $$(value $(v))))
 
 # Exported by name and by value to the recipes. A recipe line never contains $(CHART), $(DESC)... : a value with a quote, a semicolon or
 # $( ) must never become shell text. The owner-only variables (RELEASE_ALLOW_PATHS, RELEASE_UNSIGNED_TAG, RELEASE_CONFIRM_S3_DELETE,
-# INDEX_ALLOW_REMOVE, FORCE_DELETE) reach the recipes only when the owner sets them for a run, and .tools/run checks their form.
+# RELEASE_CONFIRM_S3_PUSH, INDEX_ALLOW_REMOVE, FORCE_DELETE) reach the recipes only when the owner sets them for a run, and .tools/run checks their form.
 export $(PARAMETERS)
 
 override RUN := /bin/bash -p '$(dir $(THIS)).tools/run'
@@ -126,7 +126,7 @@ help:
 	@echo "    make archive                        Push active archive repos  (HELM_REPO_ARCHIVE_RELEASES in .tools/config)"
 	@echo "    make archive-legacy                 Push legacy archive repos  (HELM_REPO_LEGACY_RELEASES in .tools/config)"
 	@echo "    make sync-pull                      S3 -> local .reposync (download)"
-	@echo "    make sync-push                      local .reposync -> S3 (creates the missing keys only, no replace, no delete)"
+	@echo "    make sync-push                      local .reposync -> S3: prints the plan, creates package pairs only after checks (owner: RELEASE_CONFIRM_S3_PUSH=yes)"
 	@echo ""
 	@echo "  Danger"
 	@echo "    make delete      CHART=<name>       Release owner only: needs RELEASE_CONFIRM_S3_DELETE=yes; deletes the chart and commits, with FORCE_DELETE=yes also its S3 packages"
