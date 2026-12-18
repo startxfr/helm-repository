@@ -177,7 +177,8 @@ ASK = ['make release CHART=x', 'make release-charts', 'make release-all', 'make 
        '(make lint CHART=x)', '(cat .tools/x)', '{ make lint CHART=x; }', '{ cat .tools/x; }',
        # P1: the owner-only variables, by name: set, appended, declared or printed into
        'INDEX_ALLOW_REMOVE=x-1.0.0 make list', 'make publish INDEX_ALLOW_REMOVE=x-1.0.0', 'RELEASE_ALLOW_PATHS=a make list', 'export RELEASE_UNSIGNED_TAG=yes',
-       'env RELEASE_CONFIRM_S3_DELETE=yes make list', 'FORCE_DELETE=yes make list', 'RELEASE_CONFIRM_S3_DELETE+=yes make list', 'declare -x FORCE_DELETE=yes',
+       'env RELEASE_CONFIRM_S3_DELETE=yes make list', 'FORCE_DELETE=yes make list', 'RELEASE_CONFIRM_S3_DELETE+=yes make list', 'declare -x FORCE_DELETE=yes', 'export RELEASE_CONFIRM_S3_PUSH=yes', 'RELEASE_CONFIRM_S3_PUSH=yes make list',
+       'env RELEASE_CONFIRM_S3_PUSH=yes make publish', 'RELEASE_CONFIRM_S3_PUSH+=yes make list', 'printf -v RELEASE_CONFIRM_S3_PUSH yes',
        'printf -v INDEX_ALLOW_REMOVE x']
 ALLOW = []
 FORMER_ALLOW = ['git status', 'git status --short', 'git log --oneline -3', 'git log 2>&1', 'git diff --stat', 'git show HEAD', 'git rev-parse --short HEAD', 'git cat-file -t x',
@@ -249,7 +250,8 @@ ROUTER_READONLY = ['.tools/run line-check', 'LINE=21 .tools/run line-check']
 # P1 v10: the router path in quotes, as the Makefile builds it (`/bin/bash -p '<repo>/.tools/run' <verb>`), then delete or sync-push: denied.
 # MAKECMDGOALS from the environment is expanded by make (a value with $(shell ...) runs before the router): asked.
 QUOTED_ROUTER_DENY = ["/bin/bash -p '/abs/repo/.tools/run' delete", '/bin/bash -p "/abs/repo/.tools/run" sync-push', '/bin/bash -p "/abs/repo/.tools/run" delete', "bash '.tools/run' delete",
-                      "'.tools/run' sync-push", "CHART=x RELEASE_CONFIRM_S3_DELETE=yes /bin/bash -p '/abs/repo/.tools/run' delete"]
+                      "'.tools/run' sync-push", "CHART=x RELEASE_CONFIRM_S3_DELETE=yes /bin/bash -p '/abs/repo/.tools/run' delete",
+                      'RELEASE_CONFIRM_S3_PUSH=yes make sync-push', 'make sync-push RELEASE_CONFIRM_S3_PUSH=yes']
 MAKECMDGOALS_ASK = ['MAKECMDGOALS=x make info', "MAKECMDGOALS='${shell id}' make release", 'env MAKECMDGOALS=y make lint CHART=x', 'export MAKECMDGOALS=z']
 
 for label, cmds, want in (('denied', DENY, {'deny'}), ('asked or denied', ASK, {'ask', 'deny'}), ('not allowed', NOT_ALLOWED + FORMER_ALLOW, {'prompt', 'ask', 'deny'}),
