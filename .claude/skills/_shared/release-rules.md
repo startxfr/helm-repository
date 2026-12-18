@@ -40,7 +40,7 @@ Read this file first. Every skill that signs, publishes, merges, tags or pushes 
   that must travel with the release is named by the owner in `RELEASE_ALLOW_PATHS`; never set it.
 - Every command goes through `make`, except the read-only helpers that a skill names (`python3 .tools/bump-pins.py`, `python3 .tools/stable-keep.py --check`) and the plain git
   commands that the owner types. A make target runs `.tools/run` with one fixed verb: a session never calls `.tools/run`, `.tools/cli`, `.tools/cli-s3`
-  or `./sx-helm` itself (a direct call of the router asks whatever the verb, and `delete` and `sync-push` are denied right after it). The parameters are `CHART=`, `VERSION=x.y.z`, `DESC="..."`, `REF=`, `CHARTS="a b"`, `DRY_RUN=yes`. A value is checked
+  or `./sx-helm` itself (a direct call of the router asks whatever the verb, and `delete` and `sync-push` are denied right after it). The parameters are `CHART=`, `VERSION=x.y.z`, `DESC="..."`, `GROUP=all|core|cluster|example|chaos`, `LINE=`, `REF=`, `CHARTS="a b"`, `DRY_RUN=yes`. A value is checked
   before anything runs (a description is printable ASCII, at most 300 characters, without `<`, `>`, `&`, backtick, dollar, backslash, pipe,
   brace or bracket); a refusal names the parameter.
 - `helm` 3.19 (the version the tests run with; helm 3.12 fails on `tpl` and on the `kubeVersion` of the charts), `yq`, `aws` and `python3` with PyYAML must be in
@@ -53,8 +53,15 @@ Read this file first. Every skill that signs, publishes, merges, tags or pushes 
 - A chart version is `MAJOR.MINOR.PATCH` (ADR-0014). The suggested next version of a chart is `max(its version, .tools/repo-release) + 1` on the patch,
   so that no chart takes a version that a repository release already used. If `make changed-charts` says that a dependency of the chart is behind
   its published version, the release must be above that version: say it.
+- A single-chart release (`/release-chart`) closes itself: it writes `.tools/repo-release` to its own version in its own release commit, so that `/release-stable` can tag that version as it is. If it fails after that commit the
+  value stays and the version is never tagged (`released-not-published` in `make status`); the chart is released again at the next version. It refuses to run while a batch by waves is open.
+- A batch released by waves (`/release-type`): each chart is released one version above its highest dependency of the same batch, and at V (the base, the `next-free-version` of `make status`) when it
+  has none, because a pin is strictly below the version of its chart (ADR-0006) and resolves on the published index; a `make publish` between two waves. A run never writes `.tools/repo-release`;
+  `make release-close VERSION=<the highest version of the batch>` accepts exactly the computed set, writes it and removes the batch file `.tools/release-batch` in the same commit, once.
+  The batch is open while that committed file exists: every release path checks it against a fresh computation and refuses (exit 2) on an inconsistency. A commit on a released chart of the batch locks every path;
+  the way out is the owner's alone (CLAUDE.md, Abandoning a batch): never edit `.tools/release-batch` or `.tools/repo-release` by hand.
 - A version that is already a tag is never reused. Check it with `git rev-parse -q --verify refs/tags/<version>` (it prints nothing and fails when there is no such tag; `git tag`
-  asks; it reads the local tags, so `git fetch --multiple origin gitlab --tags` first when the version may have been tagged elsewhere) and, for a release, on both remotes (`git ls-remote --tags origin refs/tags/<version>`, then `gitlab`).
+  asks; it reads the tags of THIS clone only, the next free version of `make status` too, so `git fetch --multiple origin gitlab --tags` first when the version may have been tagged elsewhere) and, for a release, on both remotes (`git ls-remote --tags origin refs/tags/<version>`, then `gitlab`).
 - An internal dependency pin is never edited by hand: the release resolves it on the published versions below the new version (ADR-0006).
 
 ## Descriptions

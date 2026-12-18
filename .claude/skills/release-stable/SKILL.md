@@ -32,7 +32,7 @@ At every stop after a `git checkout`, say it and return to the starting branch (
    steps of `/publish` (mirror, keep-list review, `make publish`, then the verification). `make publish` merges `devel` into `master`, pushes both
    to `origin` and `gitlab`, and leaves the tree on `devel`: say it. Nothing below runs before it has ended, so that the tag never lands on a commit
    that the publish moves. Run step 1 again after it: `master` must again equal `origin/master` and `gitlab/master`.
-3. **Version and tag check, AFTER the publish.** `git show devel:.tools/repo-release` and `git show master:.tools/repo-release` must print the same value: it is the version of the batch being
+3. **Version and tag check, AFTER the publish.** After a batch by waves `.tools/repo-release` is written by `make release-close`: `make status` must print `open-batch: none`, otherwise stop and name `make release-close VERSION=<the highest version>`. `git show devel:.tools/repo-release` and `git show master:.tools/repo-release` must print the same value: it is the version of the batch being
    promoted, and the publish has just brought master to devel (before it, master holds the previous value). If they differ, stop. Then
    `git rev-parse -q --verify refs/tags/<version>`, `git ls-remote --tags origin refs/tags/<version>` and `git ls-remote --tags gitlab refs/tags/<version>`: all three
    must print nothing. If the version is already tagged anywhere, stop and tell the owner to release the charts again at a new version first.
@@ -50,6 +50,7 @@ At every stop after a `git checkout`, say it and return to the starting branch (
 6. **The key, and the tag absent once more.** The publish can take hours: right before the tag, run again the three commands of the tag check of step 3 (all three print nothing) and
    `git fetch --multiple origin gitlab` then `git rev-list --left-right --count origin/stable...stable` and the same for `gitlab/stable` (`0	0`, or `0	N` for the merge just made, never a count on the left).
    Read `RELEASE_TAG_SIGNKEY` in `.tools/config` (`grep '^RELEASE_TAG_SIGNKEY=' .tools/config`): it must be 40 hexadecimal characters, otherwise stop, and it is the only key used.
+   Then, right before the tag: `make status` must print `released-not-published: none`, and `make verify VERSION=<v> CHARTS="<the charts released at v>"` must pass for the version of `.tools/repo-release` and, for a batch, for each version of the batch (the close printed the lines; `make status` lists the waves). Without `CHARTS` the verification checks every chart at that version, which a version of a single chart or of a wave does not have. Any failure stops here: nothing is tagged, the owner decides.
 7. **Tag.** The tag is signed with the release owner's key (ADR-0010; fingerprint `RELEASE_TAG_SIGNKEY` in `.tools/config`, public key
    `docs/pgp_keys.asc`). gpg asks the owner for the passphrase or the token; a session never types, reads or stores it and never uses another key. The tag
    names the commit of `stable` explicitly, never the current `HEAD` by default:

@@ -22,7 +22,7 @@ Today `make publish` (see `/publish`) already merges `devel` into `master` and p
    `git fetch --multiple origin gitlab` then `git rev-list --left-right --count origin/devel...devel` and the same with `gitlab/devel` show no unpushed commit. If there are unpushed
    commits, list them (`git log origin/devel..devel --oneline`) and ask before `git push origin devel` and `git push gitlab devel`. Never force. The same two commands for
    `master`: `master` must equal `origin/master` and `gitlab/master` before anything is merged into it; a difference stops the skill and the owner decides.
-2. **Version.** Read `.tools/repo-release`.
+2. **Version.** Read `.tools/repo-release`. After a batch by waves it is written by `make release-close` (the last step of `/release-type`): `make status` must print `open-batch: none` and `released-not-published: none`, otherwise stop and name the command that is missing (`make release-close VERSION=<the highest version>`, or `/publish`).
 3. **Is master behind?** `git rev-list --count master..devel`.
    - `0`: master already holds devel. Say so, and go to step 6. Nothing to merge.
    - more than `0`: continue.

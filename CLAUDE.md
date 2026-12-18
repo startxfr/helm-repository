@@ -183,6 +183,7 @@ Each skill runs `make` targets, never `./sx-helm`. The skills that commit, merge
 /chart-check [chart]           (lint, template, conventions, schema, static checks, render comparison with the last tag)
 devel → /release-chart [chart] (single chart: bump + package + sign + upload)
       → /release-all           (every changed chart, one repository version; was /release-devel)
+      → /release-type [group]  (a batch by dependency waves: each chart above its highest dependency of the batch, a publish between waves; make release-close at the end)
       → /publish               (mirror, stable keep-list review, indexes, verification)
            → /release-master   (master holds devel: a check, `make publish` already merged it)
                 → /release-stable (merge master→stable + publish + signed tag)
@@ -202,6 +203,7 @@ From `./sx-helm` (removed once the permission rules for the router have been use
 | `<chart> package`, `package-all`             | `package`, `package-all`          | `/package`                                                              |
 | `<chart> release`                            | `release`                         | `/release-chart`                                                        |
 | `release-charts`                             | `release-charts`                  | `/release-all`                                                          |
+| `release-charts` for one group               | `release-charts GROUP=`, `release-close`, `status` | `/release-type`                                          |
 | `release auto`                               | `release-oneshot`                 | none: not the normal path                                               |
 | `publish`, `syncfroms3`                      | `publish`, `sync-pull`            | `/publish`                                                              |
 | `<chart> publish`                            | `publish-chart`                   | none: `/release-chart` then `/publish`                                  |

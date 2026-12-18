@@ -20,9 +20,11 @@ merges, tags and pushes in one go and is not the normal path.
 ## Steps
 
 1. **Starting point.** `git branch --show-current` must print `devel` (otherwise stop, never switch branches silently) and `git status --short`
-   must print nothing.
+   must print nothing. While a batch by waves is open (`make status`: `open-batch:`) the target refuses to run: continue that batch with `/release-type`. A chart that is released and not published (`make status`: `released-not-published:`) is not left out of this run: a plain run releases it again at the new version, like every chart changed since the last tag (the failed version is never reused). `make release-close` and the tag refuse while a chart is still listed, so publish (`/publish`) before either.
 2. **What it takes.** Run `make changed-charts` and group the names by family (core: `project`, `operator`, `sxapi`, `unifai`; cluster; example;
-   chaos). Say how many charts it is and whether a core chart changed. Ask with `AskUserQuestion`:
+   chaos). Say how many charts it is and whether a core chart changed. **Stale pins:** this run releases every chart at ONE version, so a pin resolves on the version of its dependency that was PUBLISHED before the run: a dependency
+   changed in this batch does not reach its dependents (ADR-0006). When the list holds a dependency (`project`, `operator`, `sxapi`, `cluster-rbac`, ...) together with charts that depend on it, say so and recommend `/release-type`, which releases the batch by
+   waves; `make changed-charts` also prints the dependents whose pin lags. Ask with `AskUserQuestion`:
    - "only the changed charts (Recommended)", the default of `make release-charts`;
    - "every chart" (`RELEASE_ALL=true`), for a new OpenShift release or a change of the shared tooling.
 3. **Version.** The repository version is `.tools/repo-release`. Suggest the patch above the higher of it and the last tag, after checking with
