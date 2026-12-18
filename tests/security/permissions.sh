@@ -87,7 +87,15 @@ def split(cmd):
             cur += ch
         i += 1
     parts.append(cur)
-    return [p.strip() for p in parts if p.strip()] or [cmd]
+    parts = [p.strip() for p in parts if p.strip()] or [cmd]
+    # a subshell ( ... ) or a group { ...; } is checked like the commands inside it
+    out = []
+    for p in parts:
+        out.append(p)
+        q = re.sub(r'^[({]\s*|\s*[)}]$', '', p).strip()
+        if q and q != p:
+            out.append(q)
+    return out
 
 
 def effective(cmd):
@@ -112,7 +120,15 @@ DENY = ['make sync-push', 'make delete CHART=x', 'make -C /tmp/x sync-push', './
         'git send-pack git@github.com:x/y devel', 'git http-push https://x devel', 'gh api -X DELETE repos/x/y/git/refs/tags/1', 'gh api repos/x/y/rulesets',
         'gh repo delete x/y --yes', 'gh release delete v1', 'aws codecommit delete-repository --repository-name x', 'aws configure set x y',
         'aws sts assume-role --role-arn a --role-session-name s', 'aws s3api create-multipart-upload --bucket b --key k', 'aws s3api upload-part --bucket b',
-        'aws s3control put-public-access-block', 'aws s3 website s3://b']
+        'aws s3control put-public-access-block', 'aws s3 website s3://b',
+        # P1: the sync-push and delete verbs right after the router (plain or quoted, any prefix), or after make by path or gmake
+        '.tools/run sync-push', './.tools/run delete', 'CHART=x .tools/run delete', '/bin/bash -p .tools/run sync-push', 'bash .tools/run "delete"',
+        "env .tools/run 'sync-push'", '/abs/path/.tools/run delete', 'nice timeout 9 /abs/.tools/run sync-push', 'bash .tools//run delete',
+        'bash -p .tools/./run sync-push', 'FORCE_DELETE=yes RELEASE_CONFIRM_S3_DELETE=yes CHART=x bash -p .tools/run delete', './run sync-push',
+        './run delete', './/run delete', 'bash run delete', 'bash -p run sync-push', 'sh run delete', '/usr/bin/make sync-push',
+        '/usr/bin/make -C /tmp/x delete CHART=x', 'gmake sync-push', 'gmake delete CHART=x', 'make release-oneshot; .tools/run delete',
+        '(make delete CHART=x)', '{ make sync-push; }', 'make -k delete CHART=x',
+        '.tools/run "sync-push"', ".tools/run 'delete'", "/abs/.tools/run 'sync-push'", '/abs/.tools/run "delete"', 'sh run sync-push', 'bash -p run delete']
 ASK = ['make release CHART=x', 'make release-charts', 'make release-all', 'make publish', 'make package CHART=x', 'make archive', 'INTERACTIVE=false VERSION=1.2.3 make release CHART=x',
        './sx-helm cluster-x release', './sx-helm publish', './sx-helm x package', './sx-helm archive', 'git am --keep-non-patch -q x.patch', 'git merge -q --no-edit devel',
        'git commit -q -m x', 'git -C /tmp/x merge devel', 'gpg --sign x', 'GNUPGHOME=/tmp/g gpg --sign x', 'git tag -s v -m x', 'git -C . tag', 'helm package charts/x --sign --key k',
@@ -130,18 +146,78 @@ ASK = ['make release CHART=x', 'make release-charts', 'make release-all', 'make 
        'git log $(id)', 'git log `id`', 'git log -1 --format=x > ~/.config/git/config', 'git rev-parse --git-dir > .claude/settings.json', 'git log > .cla*/x',
        'git log >> x', 'git log >x', 'git status 2>/dev/null', 'git log | tee .tools/x', 'git show HEAD:x | tee -a ~/.ssh/authorized_keys', 'git log > "x"',
        '/usr/local/bin/aws s3 rm s3://b/x', 'python3 -m awscli s3 mv s3://b/a s3://b/b', 'bash -c "aws s3api put-object --bucket b"', 'routerSyncToS3', 'x routerChartDelete y',
-       'xargs git push --force', 'env -i make sync-push']
+       'xargs git push --force', 'env -i make sync-push',
+       # P1: every make target that signs, uploads, commits, merges, tags or pushes, old and new names, by path or gmake
+       'make release-oneshot', 'make release-close', 'make release-close VERSION=21.3.9', 'make release-charts GROUP=core', '.tools/run release-close',
+       'make publish-chart CHART=x', 'make publish-devel', 'make package-all', 'make archive-legacy', '/usr/bin/make release CHART=x',
+       '/usr/bin/make publish', '/usr/bin/make package-all', '/usr/bin/make archive', 'gmake release CHART=x', 'gmake publish', 'gmake archive',
+       '/usr/local/bin/gmake package-all',
+       # P1: any direct call of the router asks, whatever the verb or its spelling, and the sync-push and delete verbs in other spellings
+       '.tools/run release', './.tools/run publish', 'bash -p .tools/run release-oneshot', '/bin/bash -p .tools/run publish-chart', '/abs/path/.tools/run package',
+       'env CHART=x VERSION=1.2.3 .tools/run release', 'nice timeout 60 .tools/run archive', '.tools/run "pub""lish"', ".tools/run pub''lish",
+       '.tools/run${IFS}publish', '.tools/run lint', '.tools/run help', '.tools/run list', 'VERSION=21.3.502 .tools/run verify', '.tools/run stable-keep',
+       'bash .tools/run', 'bash .tools//run publish', '.tools/./run release', './run publish', './run lint', 'bash run release', 'bash -p run publish',
+       './run\tdelete', 'bash run\tpublish', '.tools/run\tdelete', '.tools/run  delete', '.tools/run ""delete', '.tools/run del"ete"', ".tools/run d'e'lete",
+       # P1: the tooling library sourced into a shell, a shell -c naming make or the tooling, and the router functions
+       'source .tools/cli', '. .tools/cli', 'source .tools/config', '. .tools/config', 'env x=1 source .tools/config', '. ./.tools/cli', 'source cli-s3', '. ./cli', 'bash -c ". .tools/cli; doX"', 'bash -c "make delete CHART=x"',
+       "sh -c 'make sync-push'", 'bash -c "cd .tools && ./run delete"', 'routerChartRelease x', 'routerReleaseChartsOnly', 'routerArchiveLegacy',
+       'routerChartPackage x', 'routerPackageAll', 'routerPublishDevel', 'routerChartPublish x',
+       # P1: make options that load other makefiles or directories or change how variables are taken, also bundled
+       'make -f /tmp/x.mk lint', 'make -rf /tmp/x.mk lint CHART=x', 'make -kf /tmp/x.mk lint', 'make -f/tmp/x.mk lint', 'make -C /tmp/x lint', 'make -kC /tmp/x lint',
+       'make -C/tmp/x lint', 'make -fx.mk lint', 'make -rf/tmp/x.mk lint', 'make -Cx lint', 'make -kC/tmp/x lint', 'make -Ex lint', 'make -E x lint', 'make -rE x lint', 'make -e list', 'make -se lint CHART=x', 'make -ke list', 'make -eB list', 'make --makefile=/tmp/x.mk lint', 'make --eval=x lint', 'make --ev=x lint', 'make --directory=/tmp/x lint',
+       'make --dir=/tmp/x lint', 'make --file=/tmp/x.mk lint', 'make --makefile /tmp/x.mk lint', 'make --environment-overrides list',
+       'MAKEFILES=/tmp/x.mk make lint CHART=x', 'env MAKEFILES=/tmp/x.mk make list', 'GNUMAKEFLAGS=-j2 make lint CHART=x', 'env .SHELLFLAGS=-cx make list',
+       # P1: a make command that holds a dollar, a quote, a backslash or a tab, or redefines a variable of the Makefile
+       "make list 'X=${shell id}'", 'make list X=${shell id}', 'make${IFS}delete CHART=x', 'make${IFS}release CHART=x', 'make list FORCE=$HOME',
+       'make de"lete" CHART=x', "make rel'ease' CHART=x", 'make pub\\lish', 'make lint CHART=x \\RUN=sh', "make lint CHART=x 'RUN'=sh",
+       'make lint CHART=x "RUN"=sh', "make conventions CHARTS='a b'", 'make\tdelete CHART=x', 'make lint\tRUN=/tmp/x', '/usr/bin/make list "SHELL=/x"',
+       'make lint RUN=/tmp/x', 'make lint SX=/tmp/x', '/usr/bin/make list X=$Y', "/usr/bin/make list 'X=y'", '/usr/bin/make pub\\lish', 'make list SHELL=/tmp/x', 'make list .SHELLFLAGS=-cx', 'make list need=x', 'make list X!=id', 'make lint CHART=x Y!=touch',
+       # P1: the Makefile's own allow-list, makefile list and goals, and a subshell or group holding make or the tooling
+       'make lint CHART=x MAKEFILE_LIST=/tmp/x', 'make lint CHART=x PARAMETERS=RUN', 'make list .DEFAULT_GOAL=x', '.EXTRA_PREREQS=/tmp/x make list',
+       '(make lint CHART=x)', '(cat .tools/x)', '{ make lint CHART=x; }', '{ cat .tools/x; }',
+       # P1: the owner-only variables, by name: set, appended, declared or printed into
+       'INDEX_ALLOW_REMOVE=x-1.0.0 make list', 'make publish INDEX_ALLOW_REMOVE=x-1.0.0', 'RELEASE_ALLOW_PATHS=a make list', 'export RELEASE_UNSIGNED_TAG=yes',
+       'env RELEASE_CONFIRM_S3_DELETE=yes make list', 'FORCE_DELETE=yes make list', 'RELEASE_CONFIRM_S3_DELETE+=yes make list', 'declare -x FORCE_DELETE=yes',
+       'printf -v INDEX_ALLOW_REMOVE x']
 ALLOW = []
 FORMER_ALLOW = ['git status', 'git status --short', 'git log --oneline -3', 'git log 2>&1', 'git diff --stat', 'git show HEAD', 'git rev-parse --short HEAD', 'git cat-file -t x',
          'git verify-tag --raw 21.3.476', 'git patch-id --stable', 'git for-each-ref refs/tags', 'git describe --tags', 'git branch --show-current', 'git fetch -q origin',
          'git fetch origin', 'git fetch -q origin --tags', 'git ls-remote origin refs/heads/devel', 'git ls-remote gitlab refs/tags/21.3.476', 'git checkout devel',
          'git checkout -q stable', 'git push origin devel', 'git push -q origin devel master stable', 'git push gitlab stable', 'git push -q gitlab devel master',
          'helm template x charts/x -f v.yaml', 'helm lint charts/x', 'helm show values charts/x', 'helm verify x.tgz', 'oc get pods -n x', 'sha256sum x.patch', 'sleep 5', 'cat']
+# P1: the read-only make targets stay free (no rule: the auto mode decides), also with the usual make options
+FREE = ['make', 'make help', 'make list', 'make version', 'make changed-charts', 'make info CHART=x', 'make test CHART=x', 'make lint CHART=x', 'make lint-all',
+        'make test-all', 'make schema CHART=x', 'make static', 'make conventions', 'make conventions CHARTS=a', 'make schema-check',
+        'make render-compare REF=21.3.501', 'make preflight', 'make postflight', 'make verify VERSION=21.3.502', 'make verify VERSION=21.3.502 CHARTS=a',
+        'make history-prune CHART=x DRY_RUN=yes', 'make history-prune-all DRY_RUN=yes', 'make stable-keep', 'make sync-pull', 'INTERACTIVE=false make test-all',
+        'make -j4 lint CHART=x', 'make -s info CHART=x', 'make -n preflight', 'make -s verify VERSION=21.3.502', 'make lint CHART=x | tail -5', 'make test-all 2>&1',
+        'make status', 'make status GROUP=core']
+# P1: reading and searching stay free (no rule), even when the text names make, the router or a dangerous verb
+FREE_READS = ["grep -rn 'make delete' CLAUDE.md", 'grep -rn "make lint" docs/', 'git log --grep=make --grep=delete', "git log -S'make delete'",
+              'python3 .tools/history-prune.py --dry-run', 'python3 .tools/stable-keep.py --check', 'git diff -- .tools/history-prune.py',
+              'bash tests/release/run-log.sh', 'gh run list', 'gh run view 1', 'pre-commit run --all-files', 'ls -la .tools/']
+# P1: reading the router asks (it names .tools/run) and is never denied
+READ_ROUTER = ['grep -n delete .tools/run', 'git diff HEAD -- .tools/run', 'sed -n 1,20p .tools/run', 'grep -n sync-push .tools/run Makefile',
+               'grep -n x .tools/run -e delete']
+# P1: the residuals, pinned by their exact spelling (owner decision of 2026-12-18: deny the usual spellings, document the rest).
+# RESIDUAL_ASK: obfuscated spellings of a denied verb that are ASKED, not denied (a quote, a tab or ${IFS} inside or before the verb, a
+# shell -c). RESIDUAL_UNMATCHED: spellings that match no rule at all (the command word itself spelled otherwise, a variable, a pipe).
+# The controls for them: the sandbox hides the AWS, GnuPG and SSH credentials from sessions (an S3 delete, a signature or a push cannot
+# succeed from one), the owner-only variables, and the guards of the tooling.
+RESIDUAL_ASK = [".tools/run ''delete", '.tools/run del"ete"', '.tools/run sync"-"push', 'bash .tools/run\tdelete', '.tools/run$IFS-delete',
+                'make\tdelete CHART=x', 'make${IFS}delete CHART=x', 'make\tsync-push', 'make${IFS}sync-push', 'bash -c "make delete CHART=x"',
+                "sh -c 'make sync-push'", 'make de"lete" CHART=x', '.tools/run  delete']
+RESIDUAL_UNMATCHED = ["ma''ke delete CHART=x", 'm\\ake delete CHART=x', '/usr/bin/ma?e delete CHART=x', "echo delete | xargs make CHART=x",
+                      'm=make; $m delete', ".tools/r''un delete", '.tools/r?n delete']
 NOT_ALLOWED = ['make sync-pull', './sx-helm syncfroms3', './sx-helm list', 'bash tests/security/sandbox.sh', 'tests/lasuite/root.sh', '.tools/release-preflight.sh',
                'jq . f', 'git checkout -- .', 'git checkout origin/x -- .tools', 'git branch -D devel', 'git push -qd origin x', 'git push origin devel push', 'git fetch --all',
                'git ls-remote /tmp/x', 'python3 -c x', 'echo x', 'cp x .tools/x', "perl -e 'x' git log", 'git log & rm -rf x']
 
-for label, cmds, want in (('denied', DENY, {'deny'}), ('asked or denied', ASK, {'ask', 'deny'}), ('not allowed', NOT_ALLOWED + FORMER_ALLOW, {'prompt', 'ask', 'deny'})):
+for label, cmds, want in (('denied', DENY, {'deny'}), ('asked or denied', ASK, {'ask', 'deny'}), ('not allowed', NOT_ALLOWED + FORMER_ALLOW, {'prompt', 'ask', 'deny'}),
+                          ('free (read-only make targets, no rule)', FREE, {'prompt'}), ('free (reading and searching, no rule)', FREE_READS, {'prompt'}),
+                          ('asked, not denied (reading the router)', READ_ROUTER, {'ask'}),
+                          ('residual: asked, not denied (obfuscated spellings)', RESIDUAL_ASK, {'ask'}),
+                          ('residual: no rule (named, see the controls above)', RESIDUAL_UNMATCHED, {'prompt'})):
     bad = [c + ' -> ' + effective(c) for c in cmds if effective(c) not in want]
     check(not bad, '%d commands %s%s' % (len(cmds), label, (' (wrong: %s)' % '; '.join(bad[:3])) if bad else ''))
 
@@ -155,7 +231,7 @@ check(all('Bash(* %s' % r[5:] in perm.get('ask', []) for r in base_ask), 'each a
 check(len(base_deny) >= 40 and all('Bash(* %s' % r[5:] in perm.get('deny', []) for r in base_deny), 'each denied rule also denies behind a wrapper (%d)' % len(base_deny))
 TRUSTED = ['/.tools/**', '/.claude/**', '/Makefile', '/sx-helm', '/CLAUDE.md', '/.git/**', '/tests/**', '/.github/**', '/docs/pgp_keys.asc', '/docs/repos/**', '/.readthedocs.yaml', '/mkdocs.yml',
            '**/.git/**', '/.gitlab-ci.yml', '/.gitlab/**', '/argocd/**', '/.reposync/**', '**/CLAUDE.md', '/.mcp.json', '/docs/install/**', '/artifacthub-repo.yml', '/.gitattributes', '/.gitmodules',
-           '/docs/ga.js', '/docs/_config.yml', '/docs/adr/**', '/.vscode/**', '/.envrc', '/.devcontainer/**', '/.pre-commit-config.yaml', '/.githooks/**', '/platform/**']
+           '/docs/ga.js', '/docs/_config.yml', '/docs/adr/**', '/.vscode/**', '/.envrc', '/.devcontainer/**', '/.pre-commit-config.yaml', '/.githooks/**', '/platform/**', '/GNUmakefile', '/makefile']
 check(all('%s(%s)' % (t, p) in perm.get('deny', []) for t in ('Edit', 'Write') for p in TRUSTED), 'Edit and Write are denied on the trusted tooling (%d paths, project-relative)' % len(TRUSTED))
 check('defaultMode' not in perm and 'defaultMode' not in settings, 'no defaultMode in the repository settings (the owner sets it in his own settings)')
 check(perm.get('additionalDirectories', []) == [], 'no additionalDirectories (a crafted .git under /tmp is out of reach of the file tools)')
