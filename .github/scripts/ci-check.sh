@@ -3,7 +3,8 @@
 # a laptop, in GitHub Actions (.github/workflows/ci.yml) and later in GitLab CI.
 #
 # Usage:
-#   .github/scripts/ci-check.sh static                   JSON schemas, docs/charts copies, misspellings, internal pins < chart version
+#   .github/scripts/ci-check.sh static                   JSON schemas, docs/charts copies, misspellings, internal pins < chart version,
+#                                                        no http:// repository in the dependencies of a chart
 #   .github/scripts/ci-check.sh charts ["pattern ..."]   helm lint + helm template of the matching charts (default: all)
 #   .github/scripts/ci-check.sh argocd                   render and lint the values-app files and check the ArgoCD examples
 #   .github/scripts/ci-check.sh schema                   values.yaml keys missing from values.schema.json (blocking;
@@ -101,12 +102,20 @@ check_spelling() {
     log "ok   no misspelling in the lines added since $base"
 }
 
+# Offline: no dependency of a chart is fetched over plain http:// (charts/*/Chart.yaml dependencies[], .github/scripts/dependency-repos.py)
+check_dependency_repos() {
+    local out
+    if out=$(python3 -I .github/scripts/dependency-repos.py charts 2>&1); then log "ok   no http:// repository in the dependencies of the charts"; return 0; fi
+    log "FAIL dependencies of the charts fetched over plain http:"; head -40 <<<"$out"; return 1
+}
+
 static() {
     local rc=0
     check_schemas || rc=1
     check_docs || rc=1
     check_spelling || rc=1
     check_pins || rc=1
+    check_dependency_repos || rc=1
     return $rc
 }
 
