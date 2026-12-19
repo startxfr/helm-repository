@@ -251,6 +251,11 @@ ROUTER_READONLY = ['.tools/run line-check', 'LINE=21 .tools/run line-check']
 # checks that the pin and docs/pgp_keys.asc are the committed ones: asked, in every form (a wrapper, git -C, an option before the verb).
 UPDATE_INDEX_ASK = ['git update-index --assume-unchanged .tools/config', 'git update-index --skip-worktree docs/pgp_keys.asc',
                     'git --no-pager update-index --no-assume-unchanged x', 'env GIT_DIR=.git git update-index --refresh', 'nice git update-index --really-refresh']
+# P1d: make reads MAKEFLAGS and GNUMAKEFLAGS from the environment, and a variable carried there has the origin "command line" (the
+# Makefile cannot tell GROUP= in it from the command line): every spelling that sets, appends, exports, declares or reads it is asked.
+MAKEFLAGS_ASK = ['MAKEFLAGS+=GROUP=all make status', 'export MAKEFLAGS; make list', 'printf -v MAKEFLAGS %s GROUP=all',
+                 'read -r MAKEFLAGS', 'declare -x MAKEFLAGS', 'typeset -x GNUMAKEFLAGS', 'export GNUMAKEFLAGS+=x; make status',
+                 'env GNUMAKEFLAGS+=x make list']
 # P1 v10: the router path in quotes, as the Makefile builds it (`/bin/bash -p '<repo>/.tools/run' <verb>`), then delete or sync-push: denied.
 # MAKECMDGOALS from the environment is expanded by make (a value with $(shell ...) runs before the router): asked.
 QUOTED_ROUTER_DENY = ["/bin/bash -p '/abs/repo/.tools/run' delete", '/bin/bash -p "/abs/repo/.tools/run" sync-push', '/bin/bash -p "/abs/repo/.tools/run" delete', "bash '.tools/run' delete",
@@ -270,7 +275,8 @@ for label, cmds, want in (('denied', DENY, {'deny'}), ('asked or denied', ASK, {
                           ('asked, not denied (a read-only verb through the router)', ROUTER_READONLY, {'ask'}),
                           ('denied (the router path in quotes, as the Makefile writes it)', QUOTED_ROUTER_DENY, {'deny'}),
                           ('asked (MAKECMDGOALS, which make expands from the environment)', MAKECMDGOALS_ASK, {'ask'}),
-                          ('asked (git update-index, which can hide an edit from git diff)', UPDATE_INDEX_ASK, {'ask', 'deny'})):
+                          ('asked (git update-index, which can hide an edit from git diff)', UPDATE_INDEX_ASK, {'ask', 'deny'}),
+                          ('asked (every spelling of MAKEFLAGS and GNUMAKEFLAGS, which make reads from the environment)', MAKEFLAGS_ASK, {'ask'})):
     bad = [c + ' -> ' + effective(c) for c in cmds if effective(c) not in want]
     check(not bad, '%d commands %s%s' % (len(cmds), label, (' (wrong: %s)' % '; '.join(bad[:3])) if bad else ''))
 
