@@ -98,8 +98,9 @@ argocd_project:
         # The operator namespace: a fixed exact name, created by an administrator before the first sync (README). It is not a variable
         - namespace: lasuite-operator
           server: https://kubernetes.default.svc
-        # platformNamespace and suiteNamespace are NOT listed here: the chart adds each one as an exact destination on the cluster of the instance, from the
-        # values that the guard validated (templates/_lasuite.tpl). No pattern: a name that is not in application.vars is not reachable
+        # Except the six fixed destinations above, nothing is listed here: platformNamespace and suiteNamespace are added by the chart, each as one exact
+        # destination on the cluster of the instance, from the values that the guard validated (templates/_lasuite.tpl). No pattern: a name that is not in
+        # application.vars is not reachable
       # The cluster scoped kinds the charts below render, and nothing else: Namespace (the -project Applications), SCC, ClusterRole,
       # ClusterRoleBinding, CustomResourceDefinition and ValidatingWebhookConfiguration (OpenSearch operator), SuitePlatform
       clusterResourceWhitelist:

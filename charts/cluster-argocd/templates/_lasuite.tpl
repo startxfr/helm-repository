@@ -8,7 +8,7 @@ that it also runs when no Application is rendered. It prints nothing but the two
 - a required variable is empty or is not a valid name, or an optional one is set and is not valid. The values of s3Endpoint, s3SecretName, s3Region and
   bucketPrefix are never printed in an error (an endpoint can carry credentials);
 - the platform and the Suite namespaces are not two different, ordinary namespaces (not a namespace of the cluster or of the root, not the operator
-  namespace), or one of them is outside the namespaces that the AppProject lasuite allows. An empty namespace in the subject of a RoleBinding means the
+  namespace), or one of them does not start with lasuite- (the two namespaces of the variables are the only destinations added to the six). An empty namespace in the subject of a RoleBinding means the
   namespace of the binding itself: a ServiceAccount of that name created by a tenant would get the role. The operator namespace is not a variable: it is the
   fixed literal lasuite-operator below, created by an administrator before the first sync (README);
 - argocdNamespace is not the namespace of every Application and of the AppProject of the root: the label argocd.argoproj.io/managed-by that it
@@ -93,12 +93,16 @@ lasuite-suite-app: fab7dd28296b5aa0dd386815cb9b7ca7aa9cef391ee45657380898e2a8576
 {{/*
 The destinations of the AppProject lasuite, as YAML (templates/appproject.yaml): the six frozen ones of cluster-argocd.lasuiteProject, then the two namespaces
 that the guard returned (platformNamespace, suiteNamespace), each as an exact destination on the cluster of the instance. The argument is the mapping that the
-guard returns, never application.vars. toYaml renders every value, so no namespace is spliced into text.
+guard returns, never application.vars. It fails on an error map (fromYaml) and on a value that is not a lasuite- namespace name, so a direct call cannot
+render a null destination. toYaml renders every value, so no namespace is spliced into text.
 */}}
 {{- define "cluster-argocd.lasuiteDestinations" -}}
+{{- if hasKey . "Error" -}}{{- fail "cluster-argocd.lasuiteDestinations: the input is an error map (fromYaml), refused" -}}{{- end -}}
 {{- $dests := (fromYaml (include "cluster-argocd.lasuiteProject" .)).destinations -}}
 {{- range $k := list "platformNamespace" "suiteNamespace" -}}
-{{- $dests = append $dests (dict "namespace" (index $ $k) "server" "https://kubernetes.default.svc") -}}
+{{- $v := toString (index $ $k | default "") -}}
+{{- if not (regexMatch "^lasuite-[a-z0-9]([-a-z0-9]{0,53}[a-z0-9])?$" $v) -}}{{- fail (printf "cluster-argocd.lasuiteDestinations: %s is not a lasuite- namespace name" $k) -}}{{- end -}}
+{{- $dests = append $dests (dict "namespace" $v "server" "https://kubernetes.default.svc") -}}
 {{- end -}}
 {{- toYaml $dests -}}
 {{- end -}}

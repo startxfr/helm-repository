@@ -769,10 +769,23 @@ sn = sn[:sn.index('```')]
 snip = os.path.join(os.path.dirname(vars_file), 'snippet.yaml')
 open(snip, 'w').write(sn)
 r = subprocess.run(['helm', 'template', 'lasuite', ARGOCD_CHART, '-f', aoa, '-f', vars_file, '-f', snip], capture_output=True, text=True)
-check(r.returncode == 0 and 'namespace: lasuite-prod-suite' in r.stdout, 'the snippet of the README upgrade paragraph renders as a values overlay (rc=%d %s)' % (r.returncode, r.stderr[:120].replace(chr(10), ' ')))
+SIX_OF_CHART = ['rhcertmanager-operator', 'default-cloudnativedb', 'opensearch-operator', 'openshift-cluster-node-tuning-operator', 'openshift-marketplace', 'lasuite-operator']
+
+
+def rendered_destinations(res):
+    """the namespaces of the destinations of the rendered AppProject, or None when the render failed"""
+    if res.returncode != 0:
+        return None
+    prjs = [d for d in yaml.safe_load_all(res.stdout) if d and d.get('kind') == 'AppProject']
+    return [x['namespace'] for x in prjs[0]['spec']['destinations']] if prjs else None
+
+
+# E1d v2: the snippet renders the exact destinations (the six of the chart, then the two namespaces of its variables), and a snippet with
+# another suiteNamespace renders nothing
+check(rendered_destinations(r) == SIX_OF_CHART + ['lasuite-prod', 'lasuite-prod-suite'], 'the snippet of the README upgrade paragraph renders the six destinations of the chart and its two namespaces (rc=%d %s)' % (r.returncode, r.stderr[:120].replace(chr(10), ' ')))
 open(snip, 'w').write(sn.replace('lasuite-prod-suite', 'team-suite'))
 r = subprocess.run(['helm', 'template', 'lasuite', ARGOCD_CHART, '-f', aoa, '-f', vars_file, '-f', snip], capture_output=True, text=True)
-check(r.returncode != 0 and 'must start with lasuite-' in r.stderr, 'the same snippet with a destination outside lasuite- is refused (the test of the snippet can fail)')
+check(r.returncode != 0 and 'must start with lasuite-' in r.stderr and rendered_destinations(r) is None, 'the same snippet with a suiteNamespace outside lasuite- is refused, and renders nothing')
 # T3 boundaries: the longest accepted values render (the 55, 31 and 254 character cases are in the table above)
 for k, v in (('bucketPrefix', 'a' * 54), ('s3Region', 'a' * 30), ('s3SecretName', '.'.join(['a' * 63, 'b' * 63, 'c' * 63, 'd' * 61]))):
     check(len(v) in (54, 30, 253) and render_with({k: v}).returncode == 0, 'guard: %s of %d characters renders (the longest accepted)' % (k, len(v)))
@@ -1513,6 +1526,31 @@ check(r.returncode != 0 and 'application.vars' in r.stderr and 'lasuite-x1' not 
 # point 4, documented: the residual of the variables is under "What the guard does not check"
 readme_text = open(os.path.join(root, 'charts/cluster-argocd/README.md'), encoding='utf-8').read()
 check(readme_text.index('A variable may still name an existing `lasuite-*` namespace that someone else owns') > readme_text.index('**What the guard does not check**'), 'E1d: the residual (a variable may name an existing lasuite-* namespace that someone else owns) is documented under What the guard does not check')
+# E1d v2 (D1): cluster-argocd.lasuiteDestinations refuses an error map and any value that is not a lasuite- name. A direct call goes
+# through a copy of the chart with one template that calls the define (the chart is not changed for the test).
+def direct_call(arg):
+    d = tempfile.mkdtemp(dir=os.path.dirname(vars_file))
+    copy = os.path.join(d, 'cluster-argocd')
+    shutil.copytree(ARGOCD_CHART, copy)
+    with open(os.path.join(copy, 'templates', 'zz-direct.yaml'), 'w') as f:
+        f.write('{{- $x := include "cluster-argocd.lasuiteDestinations" (%s) }}\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: direct\ndata:\n  out: {{ $x | quote }}\n' % arg)
+    return subprocess.run(['helm', 'template', 'x', copy, '-f', aoa, '-f', vars_file], capture_output=True, text=True)
+
+
+r = direct_call('dict "Error" "boom"')
+check(r.returncode != 0 and 'is an error map' in r.stderr, 'E1d D1: a direct call with an error map fails, no destination is rendered (rc %d)' % r.returncode)
+r = direct_call('dict')
+check(r.returncode != 0 and 'is not a lasuite- namespace name' in r.stderr, 'E1d D1: a direct call with an empty map fails, no null destination (rc %d)' % r.returncode)
+r = direct_call('dict "platformNamespace" "lasuite-a" "suiteNamespace" "lasuite-b"')
+check(r.returncode == 0 and 'lasuite-a' in r.stdout and 'lasuite-b' in r.stdout and 'null' not in r.stdout, 'E1d D1: a direct call with two lasuite- names renders them (rc %d)' % r.returncode)
+r = direct_call('dict "platformNamespace" "lasuite-*" "suiteNamespace" "lasuite-b"')
+check(r.returncode != 0 and 'is not a lasuite- namespace name' in r.stderr, 'E1d D1: a direct call with a pattern fails (rc %d)' % r.returncode)
+r = direct_call('dict "platformNamespace" "lasuite-a" "suiteNamespace" "team-b"')
+check(r.returncode != 0 and 'is not a lasuite- namespace name' in r.stderr, 'E1d D1: a direct call with a name outside lasuite- fails (rc %d)' % r.returncode)
+r = direct_call('dict "platformNamespace" "lasuite-' + 'a' * 55 + '" "suiteNamespace" "lasuite-b"')
+check(r.returncode == 0, 'E1d D1: a name of 63 characters (the DNS label limit) is accepted (rc %d)' % r.returncode)
+r = direct_call('dict "platformNamespace" "lasuite-' + 'a' * 56 + '" "suiteNamespace" "lasuite-b"')
+check(r.returncode != 0 and 'is not a lasuite- namespace name' in r.stderr, 'E1d D1: a name of 64 characters is refused (rc %d)' % r.returncode)
 print('summary: %d passed, %d failed' % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
 PY
