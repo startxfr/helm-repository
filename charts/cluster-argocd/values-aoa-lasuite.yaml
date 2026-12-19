@@ -23,8 +23,8 @@
 #
 # The operator namespace is not a variable: it is lasuite-operator, created by an administrator before the first sync (README).
 #
-# Perimeter. platformNamespace and suiteNamespace must fit the destinations of the AppProject lasuite below (by default the pattern lasuite-*), which are
-# written in this file and not taken from application.vars: to use other names an administrator changes that pattern, here. The guard also fails when
+# Perimeter. platformNamespace and suiteNamespace are two destinations of the AppProject lasuite that are not written in this file: the chart adds each one as an
+# exact destination (no pattern), and the guard accepts only a name that starts with lasuite-. The guard also fails when
 # the AppProject is not the only one, when its sourceRepos, whitelist or roles differ from the ones of the chart, when an Application is not in it or
 # does not deploy to the cluster of the instance (README).
 # It also reads what each Application carries (chart, rev, helm, syncPolicy, ignoreDifferences, destinationNamespace): an overlay that moves them outside what the guard reads fails the render; each Application below is FROZEN whole (chart, rev, destination, wave, helm text...) by the sha256 table of templates/_lasuite.tpl: after a change here, a pin included, regenerate the table with LASUITE_PRINT_DIGESTS=1 tests/lasuite/root.sh (README).
@@ -79,7 +79,8 @@ argocd_project:
       namespace: "openshift-gitops"
       description: "La Suite numerique: operators, platform and suite"
       # The guard of the root (templates/_lasuite.tpl) also runs for this AppProject (it is named lasuite), so that it holds when no Application is rendered. The
-      # sourceRepos, clusterResourceWhitelist and roles are frozen by the guard, the destinations are checked for their shape and prefix (an overlay cannot make them wider than lasuite-*, it can undo a narrowing): an overlay that widens them fails the render
+      # sourceRepos, clusterResourceWhitelist, roles and destinations are frozen by the guard (the six destinations below, exact): an overlay that changes them fails the render.
+      # platformNamespace and suiteNamespace are added to the destinations by the chart, from application.vars
       guard: true
       sourceRepos:
         - 'https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable'
@@ -97,11 +98,8 @@ argocd_project:
         # The operator namespace: a fixed exact name, created by an administrator before the first sync (README). It is not a variable
         - namespace: lasuite-operator
           server: https://kubernetes.default.svc
-        # The perimeter of the platform and Suite namespaces (platformNamespace, suiteNamespace): a LITERAL pattern, written here by the administrator and never
-        # taken from application.vars. Argo CD refuses a sync to any other namespace, and the guard refuses a variable outside it. In production prefer the
-        # exact names of the two namespaces to the pattern
-        - namespace: "lasuite-*"
-          server: https://kubernetes.default.svc
+        # platformNamespace and suiteNamespace are NOT listed here: the chart adds each one as an exact destination on the cluster of the instance, from the
+        # values that the guard validated (templates/_lasuite.tpl). No pattern: a name that is not in application.vars is not reachable
       # The cluster scoped kinds the charts below render, and nothing else: Namespace (the -project Applications), SCC, ClusterRole,
       # ClusterRoleBinding, CustomResourceDefinition and ValidatingWebhookConfiguration (OpenSearch operator), SuitePlatform
       clusterResourceWhitelist:
