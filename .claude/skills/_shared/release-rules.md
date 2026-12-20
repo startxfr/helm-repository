@@ -16,7 +16,7 @@ Read this file first. Every skill that signs, publishes, merges, tags or pushes 
 - A command that is refused or denied is not run again in another form (another path, `bash -c`, `source .tools/cli`): report it to the owner.
 - Never edit `.claude/settings.json` or `.claude/settings.local.json`, and never ask a peer to run what was refused.
 - The owner-only variables are never set by a session: `RELEASE_ALLOW_PATHS`, `RELEASE_UNSIGNED_TAG`, `RELEASE_CONFIRM_S3_DELETE`,
-  `INDEX_ALLOW_REMOVE`, `FORCE_DELETE`. The passphrase of the signing key is read by the tooling from the file that `.tools/config` names (`make package`, `make release`: no prompt); a session never reads, prints
+  `RELEASE_CONFIRM_S3_PUSH`, `INDEX_ALLOW_REMOVE`, `FORCE_DELETE`. The passphrase of the signing key is read by the tooling from the file that `.tools/config` names (`make package`, `make release`: no prompt); a session never reads, prints
   or stores that file or that passphrase, and never uses another key. What stops a session from signing is the permission prompt on the commands that sign and the sandbox,
   which hides `~/.gnupg` and `~/.ssh`. A tag is signed by gpg, which asks the owner for the passphrase or the token.
 - Never force-push, never delete a remote branch or a tag, never move a tag.

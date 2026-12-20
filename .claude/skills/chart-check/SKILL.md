@@ -16,8 +16,10 @@ Read `.claude/skills/_shared/release-rules.md` first.
 1. **Chart.** If `$ARGUMENTS` names a chart, check that `charts/<name>` exists. Otherwise list the charts changed most recently:
    `git log -n 60 --name-only --format= -- charts | cut -d/ -f2 | awk '!seen[$0]++' | head -8`, and ask with `AskUserQuestion` (the
    most recent first, "(Recommended)"). Also offer "every changed chart" (`make changed-charts`).
+   Then `make info CHART=<name>` prints its name, version, description and appVersion (read-only).
 2. **Lint and render:** `make test CHART=<name>` (helm lint and helm template with the default values). A chart that renders nothing by default
-   is normal for `cluster-*` charts; say so instead of reporting a failure.
+   is normal for `cluster-*` charts; say so instead of reporting a failure. On the whole tree, `make lint-all` runs `helm lint` on every chart and
+   `make test-all` runs the template and the lint of `make test` for each one: neither runs a dependency update, so neither changes a file.
 3. **README conventions:** `make conventions CHARTS=<name>`.
 4. **Schema:** `make schema-check` (values keys missing from the schemas; it checks every chart, report the lines of this one).
 5. **Repository checks:** `make static` (JSON schemas, `docs/charts` copies, spelling, internal pins lower than the chart version).

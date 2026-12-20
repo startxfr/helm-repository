@@ -36,7 +36,7 @@ check(os.path.isfile(shared), 'the shared rules file exists')
 check(not os.path.exists(os.path.join(root, '.claude/skills/_shared/SKILL.md')), 'the shared rules file is not itself a skill')
 
 FILE_WRITERS = {'check-versions', 'chart-tools'}   # rewrite files of the working tree only: not started by the model, read the shared rules
-WRITERS = {'release-chart', 'release-all', 'release-type', 'publish', 'release-master', 'release-stable', 'update-chart-deps', 'new-major-line', 'package'}
+WRITERS = {'release-chart', 'release-all', 'release-type', 'publish', 'release-master', 'release-stable', 'update-chart-deps', 'new-major-line', 'package', 'sync-push'}
 names = set()
 for f in skills:
     d = os.path.basename(os.path.dirname(f))
@@ -58,6 +58,9 @@ for f in skills:
         check(meta.get('disable-model-invocation') is True, '%s: only the user can start it (it signs, publishes, merges, tags or pushes)' % d)
         check('.claude/skills/_shared/release-rules.md' in text, '%s: reads the shared rules' % d)
         check('**Who runs it:** the release owner' in text, '%s: says who runs it (the release owner, in his own terminal session)' % d)
+    if d == 'sync-push':
+        check('never works around the refusal' in text and '**Who runs it:** the release owner, in a plain shell' in text and 'ask on any command that names `RELEASE_CONFIRM_S3_PUSH`' in text and 'the forms that set' not in text,
+              'sync-push: says that a session never works around the refusal, that the owner runs it in a plain shell, and that the variable is asked on, not denied')
     if d in FILE_WRITERS:
         check(meta.get('disable-model-invocation') is True, '%s: only the user can start it (it rewrites files)' % d)
         check('.claude/skills/_shared/release-rules.md' in text, '%s: reads the shared rules' % d)
@@ -66,9 +69,10 @@ for f in skills:
     check(not re.search(r"\b(Quel|Continuer|Fichier créé|Nouvelle release)\b", text), '%s: no French' % d)
     check(not re.search(r'make release-all\b|release-devel|publish-devel', text), '%s: no removed or frozen target' % d)
     check(not re.search(r'git (push|checkout|merge|tag)[^\n]*(--force|-f\b|--delete)', text), '%s: no forced push and no deletion of a ref' % d)
-    check(not re.search(r'RELEASE_ALLOW_PATHS=|RELEASE_UNSIGNED_TAG=|RELEASE_CONFIRM_S3_DELETE=|INDEX_ALLOW_REMOVE=|FORCE_DELETE=', text),
+    check(not re.search(r'RELEASE_ALLOW_PATHS=|RELEASE_UNSIGNED_TAG=|RELEASE_CONFIRM_S3_DELETE=|RELEASE_CONFIRM_S3_PUSH=|INDEX_ALLOW_REMOVE=|FORCE_DELETE=', text),
           '%s: never sets an owner-only variable' % d)
 
+check('sync-push' in names, 'sync-push: the owner-only skill for make sync-push exists (it is checked as a writer)')
 rules = open(shared, encoding='utf-8').read()
 check('ADR-0012' in rules and 'never' in rules and 'owner' in rules, 'the shared rules state the confirmation rule')
 check('When a command is refused, print it exactly' in rules and 'helm` 3.19' in rules, 'the shared rules say who runs the commands and name the helm version that is tested')
