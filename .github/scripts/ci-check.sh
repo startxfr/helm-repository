@@ -5,6 +5,7 @@
 # Usage:
 #   .github/scripts/ci-check.sh static                   JSON schemas, docs/charts copies, misspellings, internal pins < chart version,
 #                                                        no http:// repository in the dependencies of a chart
+#                                                        every GitHub Action of .github/workflows pinned by a full commit SHA, its tag in a comment
 #   .github/scripts/ci-check.sh charts ["pattern ..."]   helm lint + helm template of the matching charts (default: all)
 #   .github/scripts/ci-check.sh argocd                   render and lint the values-app files and check the ArgoCD examples
 #   .github/scripts/ci-check.sh schema                   values.yaml keys missing from values.schema.json (blocking;
@@ -109,6 +110,25 @@ check_dependency_repos() {
     log "FAIL dependencies of the charts fetched over plain http:"; head -40 <<<"$out"; return 1
 }
 
+# Offline: every action of the workflows is pinned by a full commit SHA (40 lowercase hex) with its tag in a trailing comment:
+#   uses: owner/repo[/path]@<sha> # vX.Y.Z. A uses: line of another form (a tag, a branch, a local or docker action) is a failure, and no uses: line at all is a failure.
+check_actions_pinned() {
+    local f line n=0 bad=0
+    for f in .github/workflows/*.yml .github/workflows/*.yaml; do
+        [[ -f "$f" ]] || continue
+        while IFS= read -r line; do
+            n=$((n + 1))
+            if [[ ! "$line" =~ ^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+[A-Za-z0-9._/-]+@[0-9a-f]{40}[[:space:]]+#[[:space:]]v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$ ]]; then
+                log "FAIL $f: an action is not pinned by a full commit SHA with its tag in a comment: $line"
+                bad=1
+            fi
+        done < <(grep -E '^[[:space:]]*(-[[:space:]]+)?uses:' "$f")
+    done
+    [[ $n -gt 0 ]] || { log "FAIL no uses: line in .github/workflows (nothing to check)"; return 1; }
+    [[ $bad -eq 0 ]] || return 1
+    log "ok   $n uses: line(s) of .github/workflows pinned by a full commit SHA, tag in a comment"
+}
+
 static() {
     local rc=0
     check_schemas || rc=1
@@ -116,6 +136,7 @@ static() {
     check_spelling || rc=1
     check_pins || rc=1
     check_dependency_repos || rc=1
+    check_actions_pinned || rc=1
     return $rc
 }
 
