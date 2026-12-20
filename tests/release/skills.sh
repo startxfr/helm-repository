@@ -76,6 +76,8 @@ check('sync-push' in names, 'sync-push: the owner-only skill for make sync-push 
 rules = open(shared, encoding='utf-8').read()
 check('ADR-0012' in rules and 'never' in rules and 'owner' in rules, 'the shared rules state the confirmation rule')
 check('When a command is refused, print it exactly' in rules and 'helm` 3.19' in rules, 'the shared rules say who runs the commands and name the helm version that is tested')
+check('bind EVERY Claude Code session of this repository' in rules and 'in a plain shell, outside any Claude Code session' in rules and '`git commit`, `git merge` and `git reset` are decided by' in rules and 'The other commands of these skills are asked' not in rules,
+      'the shared rules say that the deny rules (make sync-push, make delete) bind every session, the owner included, and that git commit, merge and reset are decided by the auto mode, so the confirmation in the session is their control')
 check(all(v in rules for v in ('RELEASE_ALLOW_PATHS', 'RELEASE_UNSIGNED_TAG', 'RELEASE_CONFIRM_S3_DELETE', 'INDEX_ALLOW_REMOVE', 'FORCE_DELETE')), 'the shared rules name the five owner-only variables')
 referenced = set(re.findall(r'(?<![\w-])/([a-z][a-z-]+)\b', ''.join(open(f, encoding='utf-8').read() for f in skills)))
 check(not (referenced & {'release-devel', 'new-major-line'} - {'new-major-line'}), 'no skill hands over to a skill that does not exist')
@@ -173,6 +175,8 @@ check('`.tools/run`' in rules and '`./sx-helm`' in rules, 'the shared rules name
 allskill = open(os.path.join(root, '.claude/skills/release-all/SKILL.md'), encoding='utf-8').read()
 check('make preflight' in allskill and allskill.index('make preflight') < allskill.index('**Summary and confirmation.**'), 'release-all offers make preflight before the summary')
 claude = open(os.path.join(root, 'CLAUDE.md'), encoding='utf-8').read()
+check('denied to every Claude Code session' in claude and 'denied to every session, the owner runs it in a plain shell' in claude and 'COMMITTED index of that repository at HEAD' in claude and 'is ASKED, not denied' in claude and 'index entry of the mirror' not in claude,
+      'CLAUDE.md says that sync-push and delete are denied to every session, that RELEASE_CONFIRM_S3_PUSH is asked on, and that the digest is compared with the committed index')
 rows = re.findall(r'^\| (.+?) +\| (.+?) +\| (.+?) +\|$', claude, re.M)
 pairs = [('syncfroms3', 'sync-pull'), ('synctos3', 'sync-push'), ('archiveLegacy', 'archive-legacy'), ('release auto', 'release-oneshot'), ('<chart> publish', 'publish-chart'), ('<chart> schemagen', 'schema'), ('<chart> package', 'package'), ('<chart> history-prune', 'history-prune')]
 missing = [a for a, b in pairs if not any('`%s`' % a in r[0] and '`%s`' % b in r[1] for r in rows)]
