@@ -19,13 +19,11 @@ argocd_project:
           kind: '*'
       roles: 
       - name: admin
-        description: All privileges to group admin in project
+        description: All privileges to the group system:cluster-admins in the project
         policies:
-        - p, proj:infra-mongo:admin, *, *, */*, allow
-        - g, system:cluster-admins, role:admin
+        - p, proj:infra-mongo:admin, *, *, infra-mongo/*, allow
         groups:
         - system:cluster-admins
-        - admin
 
 # Applications
 application:

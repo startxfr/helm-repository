@@ -199,6 +199,42 @@ The other fields of the `AppProject` spec are rendered as is when they are set, 
 `destinationServiceAccounts`, `permitOnlyProjectScopedClusters`, `syncWindows`, `orphanedResources`, `signatureKeys` and
 `sourceIntegrity`. Use only the fields known by the ArgoCD release of the cluster.
 
+**The role `admin` of the generated projects.** The `values-app-*.yaml` and `values-aoa-infra-*.yaml` files give the role `admin` of
+their AppProject to the group `system:cluster-admins` only, with one policy: `p, proj:<project>:admin, *, *, <project>/*, allow`
+(every right of Argo CD on the project: applications, logs, exec...; these projects allow every destination and every cluster
+resource, so the role is close to cluster-admin through Argo CD). Earlier versions also gave it to the bare group `admin` (any
+OpenShift user who could create or join a group of that name got it), carried `g, system:cluster-admins, role:admin` in the policies
+of the project, and the four `values-aoa-infra-*.yaml` files wrote the subject `role:startx-admin`: all removed, in every values file of
+this chart except `values-aoa-lasuite.yaml` (the AppProject `lasuite`, frozen by its guard, keeps its roles). **BREAKING:** a member of
+the group `admin` who is not in `system:cluster-admins` loses the Argo CD UI and CLI rights on these projects (applications,
+sync, logs, exec); check the groups of your users (`oc get group admin`) and the global policy of Argo CD (`policy.csv` of
+`argocd-rbac-cm`) before the upgrade, and set `argocd_project.adminGroups` for a group that must keep them. A values file of
+yours that holds a `g` line, another subject or an object of another project in a role now fails the render. To give the role
+`admin` of every AppProject of the list to another group, set `argocd_project.adminGroups` (empty by default) after checking who can
+join that group (`oc get group <name>`):
+
+```yaml
+argocd_project:
+  adminGroups:
+    - gitops-admins
+```
+
+A name of `adminGroups` holds letters, digits and `. _ @ -` only, at most 253 characters: no colon, so never `role:...`,
+`proj:...` or `system:...` (`system:authenticated` would give the role to every user), and never `edit`, the default role of this
+Argo CD (`rbac.defaultPolicy`), which every user holds. `adminGroups` is added to the role named exactly `admin` of each project (a
+project without one is left as it is), and is refused with the AppProject `lasuite` or any AppProject with `guard: true` (their roles
+are frozen).
+
+**Every role is checked.** Argo CD writes the groups and policies of a role into its RBAC policy as CSV, and checks them only when
+an AppProject is created or changed through its API; an AppProject applied by a sync is not checked. The chart checks them instead,
+and the render fails on: a role name that is not letters, digits, `_` and `-`; a group that is not printable ASCII (Argo CD trims
+Unicode spaces when it reads its CSV), holds a comma or a quote, starts or ends with a space, has more than 253 characters, holds a
+wildcard (`* ? [ ]`), names every user or every ServiceAccount (`system:authenticated`, `system:unauthenticated`,
+`system:serviceaccounts...`), or is another subject of the policy (`role:...`, `proj:...`, `edit`); a policy that is not
+`p, proj:<project>:<role>, <resource>, <action>, <project>/<object>, allow|deny` for its own project and role, in printable ASCII
+without a quote (a `g` line, another subject, or an object of another project); the action may carry a path
+(`action/apps/Deployment/restart`, `update/*/Pod/*`). The AppProject `lasuite` is left to the La Suite guard.
+
 Project of an application team, limited to the namespaces of the team and without cluster-scoped resources:
 
 ```yaml
