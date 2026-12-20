@@ -9,7 +9,8 @@ usage: release-status.py ROOT status [--group GROUP] [--version V] [--all]
        release-status.py ROOT batch-file --version V [--all]
        release-status.py ROOT open-batch
        release-status.py ROOT version-used --chart NAME --version V     (prints `used` when a release commit of the chart set exactly V, reverted or not)
-       release-status.py ROOT head-subject-is TEXT     (exit 0 when the subject of HEAD, read as the gates read it, is TEXT; 1 when it is not; 2 when it cannot be read)
+       release-status.py ROOT head-subject-is CHART VERSION TEXT     (exit 0 when the subject of HEAD, read as the gates read it, is TEXT and HEAD is the release commit of CHART at VERSION: Chart.yaml of the commit has
+                                                                    VERSION; 1 when it is not; 2 when it cannot be read)
 
 Everything is read from COMMITTED data: the Chart.yaml of each chart at HEAD, .tools/repo-release at HEAD (unmodified and unstaged, else exit 2), the index of the main release at
 HEAD (docs/repos/<STABLE_MAINRELEASE>/index.yaml, which must be unmodified and unstaged: it is the index as of the last make publish), the commits. The one exception is
@@ -88,8 +89,8 @@ def git(root, *args, raw=False):
 
 
 def subject_of(message):
-    """The subject of a message, as git reads it: the first paragraph (a blank line is a line of white space only, leading blank lines are skipped), its lines stripped and joined by a space, cut to
-    MAX_SUBJECT characters."""
+    """The subject of a message as the gates read it, not git's own rule: the first paragraph (a blank line is a line of white space only, leading blank lines are skipped), its lines stripped and joined by
+    a space, cut to MAX_SUBJECT characters. It only over-matches (two messages that git reads differently can give the same subject here), it never hides a release."""
     para = []
     for line in message.split('\n'):
         if not line.strip():
@@ -161,9 +162,11 @@ def history(root, pathspec):
         # an empty walk of a path that exists at HEAD cannot be a real history (a commit-graph, an index or a git that does not say): never read as "nothing was released"
         if '*' in pathspec:
             rc, tree = git(root, 'ls-tree', '-r', '--name-only', 'HEAD', '--', 'charts/')
+            if rc != 0:
+                fail('cannot list the charts at HEAD to check the history of %s' % pathspec[:80])
             exists = any(re.fullmatch(r'charts/[^/]+/Chart\.yaml', x) for x in tree.splitlines())
         else:
-            exists = git(root, 'cat-file', '-e', 'HEAD:' + pathspec)[0] == 0
+            exists = tree_entry(root, 'HEAD', pathspec, pathspec[:80]) is not None
         if exists:
             fail('the history of %s is empty although the file exists at HEAD: the history cannot be read as it is' % pathspec[:80])
     subjects = commit_subjects(root, shas)
@@ -252,14 +255,38 @@ def scalar(v, what):
     return str(v)
 
 
+def tree_entry(root, commit, path, what):
+    """(mode, type, object name) of ONE path of a commit, read from its tree (a blob that is missing from a partial clone does not matter here); None when the path is not in the commit.
+    Absent is the only answer that reads as absent: a git that fails, or an answer that is not one entry for this path, is exit 2."""
+    rc, out = git(root, '--literal-pathspecs', 'ls-tree', '-z', commit, '--', path, raw=True)
+    if rc != 0:
+        fail('cannot read %s' % what)
+    entries = [e for e in out.decode('utf-8', 'replace').split('\0') if e]
+    if not entries:
+        return None
+    m = re.fullmatch(r'([0-7]{6}) (blob|tree|commit) ([0-9a-f]{40}|[0-9a-f]{64})\t(.*)', entries[0], re.S) if len(entries) == 1 else None
+    if not m or m.group(4) != path:
+        fail('cannot read %s' % what)
+    return m.group(1), m.group(2), m.group(3)
+
+
 def chart_yaml_blob(root, spec, what):
-    """The bytes of a Chart.yaml (spec: <commit or HEAD>:charts/<name>/Chart.yaml), read only when its size, asked first, is at most MAX_CHART_YAML (a pure Python parser reads it)."""
-    rc, size = git(root, 'cat-file', '-s', spec)
+    """The bytes of a Chart.yaml (spec: <commit or HEAD>:charts/<name>/Chart.yaml), read only when its tree entry is a regular file (mode 100644 or 100755: a gitlink, a tree or a symbolic link is not
+    read, `git show` of a commit prints its diff whatever the size of the object says) and its size, asked first, is at most MAX_CHART_YAML (a pure Python parser reads it). The entry is read once and
+    the size and the bytes are read from its object name: HEAD cannot move between the size and the read."""
+    commit, _, path = spec.partition(':')
+    entry = tree_entry(root, commit, path, what)
+    if entry is None:
+        fail('cannot read %s' % what)
+    mode, kind, oid = entry
+    if kind != 'blob' or mode not in ('100644', '100755'):
+        fail('%s is not a file (it is a %s): it is not read, the release state cannot be read' % (what, 'symbolic link' if mode == '120000' else kind if kind != 'blob' else 'file of mode ' + mode))
+    rc, size = git(root, 'cat-file', '-s', oid)
     if rc != 0 or not size.isdigit():
         fail('cannot read %s' % what)
     if int(size) > MAX_CHART_YAML:
         fail('%s is larger than %d bytes: it is not read, the release state cannot be read' % (what, MAX_CHART_YAML))
-    rc, blob = git(root, 'show', spec, raw=True)
+    rc, blob = git(root, 'cat-file', 'blob', oid, raw=True)
     if rc != 0:
         fail('cannot read %s' % what)
     return blob
@@ -287,11 +314,8 @@ def charts(root):
             d = line.split('/', 1)[1] if '/' in line else line
             if d.startswith('_') or d == 'docs' or d in retired:
                 continue
-            crc = git(root, 'cat-file', '-e', 'HEAD:charts/%s/Chart.yaml' % d)[0]
-            if crc not in (0, 1, 128):
-                fail('git cat-file failed on charts/%s/Chart.yaml' % d[:40])
-            if crc != 0:
-                continue    # no Chart.yaml at HEAD: not a chart
+            if tree_entry(root, 'HEAD', 'charts/%s/Chart.yaml' % d, 'charts/%s/Chart.yaml at HEAD' % d[:40]) is None:
+                continue    # no Chart.yaml at HEAD: not a chart (the only answer that reads as absent)
             if not NAME_RE.fullmatch(d):
                 fail('a chart directory has a name that is not a chart name: %r' % d[:40])
             names.append(d)
@@ -508,7 +532,7 @@ def batch_text(base, rows, scope):
 
 def read_batch(root):
     """None when the file is absent at HEAD; else (base, highest, {chart: (version, wave)}, scope). Modified or staged: exit 2. Anything else than the exact format: exit 2."""
-    if git(root, 'cat-file', '-e', 'HEAD:' + BATCH_FILE)[0] != 0:
+    if tree_entry(root, 'HEAD', BATCH_FILE, BATCH_FILE + ' at HEAD') is None:
         if os.path.lexists(os.path.join(root, BATCH_FILE)) or git(root, 'diff', '--cached', '--quiet', '--', BATCH_FILE)[0] != 0:
             fail('%s exists in the work tree or the index but not at HEAD: commit or remove it, the gate reads what is committed' % BATCH_FILE)
         return None
@@ -888,13 +912,20 @@ def cmd_status(root, only=None, version=None, everything=False):
     base = sorted([v for v in {repo_release, tag} if v], key=vtuple)
     nxt = list(base[-1].split('.')) if base else ['0', '0', '0']
     # at most one step per release commit and per tag, plus two: a version that is free is found by then (a bug, or a history that says otherwise, ends in exit 2, never in a loop)
-    steps = sum(len(rows) for rows in release_commits(root).values()) + len(git(root, 'for-each-ref', '--format=%(refname)', 'refs/tags')[1].split()) + 2
+    try:
+        r = subprocess.run(GIT + ['-C', root, 'for-each-ref', '--format=%(refname)', 'refs/tags'], capture_output=True, env=git_env())
+    except OSError as e:
+        fail('git cannot be run: %s' % e)
+    if r.returncode != 0 or r.stderr.strip():
+        fail('cannot list the tags (a broken ref, or a git that fails): %s' % r.stderr.decode('utf-8', 'replace').strip()[:120])
+    tags = set(r.stdout.decode('utf-8', 'replace').split())
+    steps = sum(len(rows) for rows in release_commits(root).values()) + len(tags) + 2
     while True:
         steps -= 1
         if steps < 0:
             fail('no free version found above %s' % '.'.join(nxt))
         nxt[-1] = str(int(nxt[-1]) + 1)
-        if git(root, 'rev-parse', '-q', '--verify', 'refs/tags/' + '.'.join(nxt))[0] != 0 and not version_used(root, '.'.join(nxt)):
+        if 'refs/tags/' + '.'.join(nxt) not in tags and not version_used(root, '.'.join(nxt)):
             break
     nxt = '.'.join(nxt)
     print('next-free-version: %s (the next one that is not a tag HERE and that no release commit of a chart set, even a reverted one: the tag check of a release also reads both remotes)' % nxt)
@@ -937,15 +968,22 @@ def main(argv):
     root, verb, rest = argv[1], argv[2], argv[3:]
     if verb == 'head-subject-is':
         # the read-back of a release commit: a hook, commit.cleanup or a comment character can rewrite the subject, and a commit whose subject is not the one that was written is invisible to the gates
-        if len(rest) != 1:
+        if len(rest) != 3 or not re.fullmatch(r'[a-z0-9][a-z0-9-]*', rest[0]) or not VERSION_RE.fullmatch(rest[1]):
             print(__doc__, file=sys.stderr)
             return 2
+        chart, version = rest[0], rest[1]
+        # the argument is the bytes of the message whatever the locale: a non UTF-8 locale decodes them as other characters (the arrow of the subject), and the bytes are given back here
+        text = os.fsencode(rest[2]).decode('utf-8', 'replace')
         rc, head = git(root, 'rev-parse', 'HEAD')
         if rc != 0 or not re.fullmatch(r'[0-9a-f]{40}', head):
             fail('cannot read HEAD')
-        got, want = commit_subjects(root, [head])[head], subject_of(rest[0])
+        got, want = commit_subjects(root, [head])[head], subject_of(text)
         if got != want:
             print('release-status: the subject of HEAD is %r, the one that was written is %r' % (got[:160], want[:160]), file=sys.stderr)
+            return 1
+        # a hook that rewrites the index (the version of Chart.yaml) leaves the subject alone: the commit must also hold the version that the subject names
+        if release_commit_version(root, chart, head) != version:
+            print('release-status: HEAD is not a release commit of %s at %s: its Chart.yaml does not hold that version (a pre-commit hook that rewrites the files?)' % (chart, version), file=sys.stderr)
             return 1
         return 0
     ver = lambda v: bool(VERSION_RE.fullmatch(v))

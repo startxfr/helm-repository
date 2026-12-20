@@ -785,7 +785,7 @@ try:
 except SystemExit as e:
     print('exit', e.code)
 PY
-for sub_ in diff-tree show; do
+for sub_ in diff-tree cat-file ls-tree; do
   FAIL_SUB=$sub_ REALGIT_FOR_WRAPPER="$REALGIT" python3 -I "$W/n2b.py" "$W/repo" "$W/gitw.sh" > "$W/o16n3" 2>&1
   check "grep -qx 'exit 2' '$W/o16n3'" "N2: a git that fails only for $sub_ is exit 2, not an empty answer"
 done
@@ -1009,12 +1009,12 @@ check "[[ $rc -ne 0 && \"\$(version_of chaos-a)\" == 21.3.1 ]] && grep -q 'the d
 setup
 mkdir -p "$W/repo/.git/hooks"; printf '#!/bin/sh\nsed -i "1s/^/TICKET-1 /" "$1"\n' > "$W/repo/.git/hooks/commit-msg"; chmod +x "$W/repo/.git/hooks/commit-msg"
 VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o19a" 2>&1; rc=$?
-check "[[ $rc -ne 0 && \"\$(G log --format=%s -1)\" == 'change every chart' && \"\$(cat '$W/repo/.tools/repo-release')\" == 21.3.1 && -z \"\$(G diff --cached --name-only)\" ]] && grep -q 'the subject of the release commit is not the one that was written' '$W/o19a' && ! grep -q 'put-object' '$W/aws.log'" "MF3: a commit-msg hook that prefixes the subject stops the release, the commit is undone, nothing is staged, nothing is uploaded (rc=$rc)"
+check "[[ $rc -ne 0 && \"\$(G log --format=%s -1)\" == 'change every chart' && \"\$(cat '$W/repo/.tools/repo-release')\" == 21.3.1 && -z \"\$(G diff --cached --name-only)\" ]] && grep -q 'the release commit is not the one that was written' '$W/o19a' && ! grep -q 'put-object' '$W/aws.log'" "MF3: a commit-msg hook that prefixes the subject stops the release, the commit is undone, nothing is staged, nothing is uploaded (rc=$rc)"
 setup
 mkdir -p "$W/hooks"; printf '#!/bin/sh\nsed -i "1s/^/TICKET-2 /" "$1"\n' > "$W/hooks/commit-msg"; chmod +x "$W/hooks/commit-msg"
 "$REALGIT" config --global core.hooksPath "$W/hooks"
 VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o19b" 2>&1; rc=$?
-check "[[ $rc -ne 0 && \"\$(G log --format=%s -1)\" == 'change every chart' ]] && grep -q 'the subject of the release commit is not the one that was written' '$W/o19b' && ! grep -q 'put-object' '$W/aws.log'" "MF3: the same through a global core.hooksPath (rc=$rc)"
+check "[[ $rc -ne 0 && \"\$(G log --format=%s -1)\" == 'change every chart' ]] && grep -q 'the release commit is not the one that was written' '$W/o19b' && ! grep -q 'put-object' '$W/aws.log'" "MF3: the same through a global core.hooksPath (rc=$rc)"
 "$REALGIT" config --global --unset core.hooksPath
 setup
 # and a hook that leaves the subject alone does not stop it (the release goes as far as the package, which fails here)
@@ -1023,6 +1023,76 @@ VERSION=21.3.2 run pkg_fails4 chaos-a > "$W/o19c" 2>&1
 RS version-used --chart chaos-a --version 21.3.2 > "$W/o19c2" 2>&1
 check "grep -qx used '$W/o19c2' && ! grep -q 'is not the one that was written' '$W/o19c'" "MF3: a commit-msg hook that leaves the subject alone does not stop the release (the release commit exists)"
 rm -f "$W/repo/.git/hooks/commit-msg"
+# the recovery is named: after the read-back refuses, the bump is still in the working tree, and the message gives the command that clears it
+setup
+mkdir -p "$W/repo/.git/hooks"; printf '#!/bin/sh\nsed -i "1s/^/TICKET-3 /" "$1"\n' > "$W/repo/.git/hooks/commit-msg"; chmod +x "$W/repo/.git/hooks/commit-msg"
+VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o20a" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && grep -q 'git checkout HEAD -- charts/chaos-a/Chart.yaml charts/chaos-a/README.md docs/charts/chaos-a.md' '$W/o20a'" "FU1: the message names the recovery of a refused read-back (rc=$rc)"
+G checkout -q HEAD -- charts/chaos-a/Chart.yaml charts/chaos-a/README.md docs/charts/chaos-a.md
+check "[[ -z \"\$(G status --porcelain)\" ]]" "FU1: and that command leaves the tree clean"
+# F1: a commit that fails (a pre-commit hook that exits 1) leaves nothing staged, and the printed command, run as it is printed, leaves the tree clean and the next release possible
+setup
+mkdir -p "$W/repo/.git/hooks"; printf '#!/bin/sh\nexit 1\n' > "$W/repo/.git/hooks/pre-commit"; chmod +x "$W/repo/.git/hooks/pre-commit"
+VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o20g" 2>&1; rc=$?
+check "[[ $rc -ne 0 && -z \"\$(G diff --cached --name-only)\" && \"\$(cat '$W/repo/.tools/repo-release')\" == 21.3.1 ]] && grep -q 'git commit failed' '$W/o20g' && grep -q 'git checkout HEAD -- charts/chaos-a/Chart.yaml charts/chaos-a/README.md docs/charts/chaos-a.md' '$W/o20g'" "FU1: a commit that fails leaves nothing staged and names the recovery (rc=$rc)"
+G checkout -q HEAD -- charts/chaos-a/Chart.yaml charts/chaos-a/README.md docs/charts/chaos-a.md
+rm -f "$W/repo/.git/hooks/pre-commit"
+VERSION=21.3.2 run pkg_fails4 chaos-a > "$W/o20h" 2>&1
+RS version-used --chart chaos-a --version 21.3.2 > "$W/o20h2" 2>&1
+check "! grep -q 'does not own' '$W/o20h' && grep -qx used '$W/o20h2'" "FU1: after the printed command the next release is not stopped by the files of the failed one (it goes as far as the commit)"
+rm -f "$W/repo/.git/hooks/pre-commit"
+# F2: the files of the new commit cannot be listed and the undo fails: the status 3, nothing says that nothing was committed
+setup
+FAKE_GIT_DIFFTREE_FAIL=1 FAKE_GIT_RESET_FAIL=1 VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o20i" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(cat '$W/repo/.tools/repo-release')\" == 21.3.2 ]] && grep -q 'could not be undone: STOP' '$W/o20i' && ! grep -q 'bump not committed' '$W/o20i' && ! grep -q 'nothing is committed' '$W/o20i'" "FU1: when the files of the commit cannot be listed and the undo fails the release stops with status 3 (rc=$rc)"
+rm -f "$W/repo/.git/hooks/commit-msg"
+# (3) a pre-commit hook that rewrites the version of Chart.yaml in the index leaves the subject alone: the read-back also checks the version that the commit holds
+setup
+mkdir -p "$W/repo/.git/hooks"
+cat > "$W/repo/.git/hooks/pre-commit" <<'HOOK'
+#!/bin/sh
+blob=$(git show :charts/chaos-a/Chart.yaml | sed 's/^version: 21.3.2$/version: 21.3.9/' | git hash-object -w --stdin) || exit 1
+git update-index --cacheinfo 100644,$blob,charts/chaos-a/Chart.yaml
+HOOK
+chmod +x "$W/repo/.git/hooks/pre-commit"
+VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o20b" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(G log --format=%s -1)\" == 'change every chart' && \"\$(cat '$W/repo/.tools/repo-release')\" == 21.3.1 ]] && grep -q 'does not hold what the working tree has' '$W/o20b' && ! grep -q 'put-object' '$W/aws.log'" "FU1: a pre-commit hook that rewrites the version in the index stops the release, the commit is undone, nothing is uploaded (rc=$rc)"
+rm -f "$W/repo/.git/hooks/pre-commit"
+# (4) the undo itself fails: the commit exists, the release stops with its own status, nothing says that nothing was committed, repo-release is not put back
+setup
+mkdir -p "$W/repo/.git/hooks"; printf '#!/bin/sh\nsed -i "1s/^/TICKET-4 /" "$1"\n' > "$W/repo/.git/hooks/commit-msg"; chmod +x "$W/repo/.git/hooks/commit-msg"
+FAKE_GIT_RESET_FAIL=1 VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o20c" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(cat '$W/repo/.tools/repo-release')\" == 21.3.2 && \"\$(G log --format=%s -1)\" == TICKET-4* ]] && grep -q 'could not be undone: STOP' '$W/o20c' && ! grep -q 'bump not committed' '$W/o20c' && ! grep -q 'git checkout' '$W/o20c'" "FU1: when the undo fails the release stops with its own status: no 'not committed', repo-release is not put back (rc=$rc)"
+rm -f "$W/repo/.git/hooks/commit-msg"
+# (4b) the same status when the undo of a commit that held a file that was not asked for fails
+setup
+mkdir -p "$W/repo/.git/hooks"; printf '#!/bin/sh\necho x > extra-file.txt\ngit add extra-file.txt\n' > "$W/repo/.git/hooks/pre-commit"; chmod +x "$W/repo/.git/hooks/pre-commit"
+FAKE_GIT_RESET_FAIL=1 VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o20f" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(cat '$W/repo/.tools/repo-release')\" == 21.3.2 ]] && grep -q 'that were not asked for' '$W/o20f' && grep -q 'could not be undone: STOP' '$W/o20f' && ! grep -q 'bump not committed' '$W/o20f'" "FU1: when the undo of a commit with an extra file fails the release stops with its own status too (rc=$rc)"
+rm -f "$W/repo/.git/hooks/pre-commit"
+# (1) a gitlink where Chart.yaml should be: cat-file -s says the size of the commit object, git show prints its diff: the type is checked first, on one object name
+setup
+BR=$(G rev-parse --abbrev-ref HEAD)
+G checkout -q -b bigside
+python3 -I -c "open('$W/repo/big.txt', 'w').write('x\n' * 200000)"
+G add big.txt && G commit -q -m "a big side commit"
+BIG=$(G rev-parse HEAD)
+G checkout -q "$BR"
+G update-index --add --cacheinfo "160000,$BIG,charts/chaos-a/Chart.yaml"
+G commit -q -m "a gitlink in place of Chart.yaml"
+check "[[ \"\$(G cat-file -s HEAD:charts/chaos-a/Chart.yaml)\" -lt 1000 && \"\$(G show HEAD:charts/chaos-a/Chart.yaml | wc -c)\" -gt 262144 ]]" "FU1: the premise, the size of the object of a gitlink is small and git show of it is large"
+RS status > "$W/o20d" 2>&1; rc=$?
+check "[[ $rc -eq 2 ]] && grep -q 'is not a file (it is a commit)' '$W/o20d' && ! grep -q Traceback '$W/o20d'" "FU1: a gitlink in place of Chart.yaml at HEAD is exit 2, its type is named, it is not read (rc=$rc)"
+# (2) a locale that is not UTF-8: the arrow of the subject, in the argument, is the same bytes
+if LC_ALL=en_US.iso885915 python3 -I -c 'import sys; sys.exit(0 if "8859" in sys.getfilesystemencoding().replace("-", "") else 1)' 2>/dev/null; then
+  setup
+  VERSION=21.3.2 run pkg_fails4 chaos-a > /dev/null 2>&1
+  MSG=$(G log -1 --format=%B)
+  LC_ALL=en_US.iso885915 python3 -I "$W/repo/.tools/release-status.py" "$W/repo" head-subject-is chaos-a 21.3.2 "$MSG" > "$W/o20e" 2>&1; rc=$?
+  check "[[ $rc -eq 0 ]]" "FU1: under a locale that is not UTF-8 the subject with its arrow is read back right (rc=$rc)"
+else
+  echo "skip FU1: the locale en_US.iso885915 is not installed"
+fi
 # SF5: a commit-graph whose changed-path filters are zeroed empties the walk of one chart (rc 0): the tool runs with no commit-graph
 failed_single
 G commit-graph write --reachable --changed-paths > /dev/null 2>&1
@@ -1050,6 +1120,11 @@ check "[[ \"\$(G tag --list | wc -l)\" -eq 1 ]]" "SF6: the premise, column.ui=al
 RS status > "$W/o19e" 2>&1; rc=$?
 run releaseLastTag > "$W/o19e2" 2>&1
 check "[[ $rc -eq 0 ]] && grep -q '^last-tag: 21.3.1\$' '$W/o19e' && grep -q '^released-not-published: chaos-a 21.3.2' '$W/o19e' && [[ \"\$(cat '$W/o19e2')\" == 21.3.1 ]]" "SF6: with column.ui=always, log.follow=true and core.commitGraph=true the last tag is read right, by the tool and by the cli (rc=$rc)"
+# W07: the `git tag --list` of .tools/release-preflight.sh is pinned with -c column.ui=never too (the line of the file is run here, column.ui=always is still set)
+pf_line=$(grep -m1 "tag --list" "$ROOT/.tools/release-preflight.sh")
+pf_last=$(cd "$W/repo" && last= && eval "$pf_line" >/dev/null 2>&1; printf %s "$last")
+pf_want=$(G -c column.ui=never tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+check "[[ -n '$pf_want' && '$pf_last' == '$pf_want' ]] && [[ \"\$(G tag --list | wc -l)\" -eq 1 ]]" "W07: with column.ui=always the preflight reads the last tag right ('$pf_last' wanted '$pf_want')"
 "$REALGIT" config --global --unset column.ui; "$REALGIT" config --global --unset log.follow; "$REALGIT" config --global --unset core.commitGraph
 # SF7: the Chart.yaml at HEAD is read with the same guards: an alias bomb as a version, a Chart.yaml above 256 KB
 setup
@@ -1098,6 +1173,211 @@ print('ok' if ok else 'not ok')
 PY
 )
 check "[[ '$LLK' == ok ]]" "L-l: the walk that is empty although the path exists at HEAD is exit 2 (glob and one chart); L-k: a line of white space ends the subject, the subject is cut"
+# M1: a commit that exits 1 after it moved HEAD is a commit that exists: it is undone; when that undo fails too, the status is 3 and nothing is put back
+setup
+FAKE_GIT_COMMIT_EXIT1=1 VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o22a" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(G log --format=%s -1)\" == 'change every chart' && -z \"\$(G diff --cached --name-only)\" && \"\$(cat '$W/repo/.tools/repo-release')\" == 21.3.1 ]] && grep -q 'git commit failed but HEAD moved' '$W/o22a' && ! grep -q 'put-object' '$W/aws.log'" "FU1: a commit that fails after HEAD moved is undone, nothing is committed, nothing is uploaded (rc=$rc)"
+setup
+FAKE_GIT_COMMIT_EXIT1=1 FAKE_GIT_RESET_FAIL=1 VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o22b" 2>&1; rc=$?
+check "[[ $rc -eq 3 && \"\$(G log --format=%s -1)\" == '[chart/chaos-a]'* && \"\$(cat '$W/repo/.tools/repo-release')\" == 21.3.2 ]] && grep -q 'could not be undone: STOP' '$W/o22b' && ! grep -q 'bump not committed' '$W/o22b'" "FU1: a commit that failed after HEAD moved and cannot be undone is status 3, repo-release is not put back (rc=$rc)"
+# M2: status 3 stops a run of several charts: no other chart is bumped, committed, packaged or uploaded on top of the commit that could not be undone
+setup
+mkdir -p "$W/repo/.git/hooks"
+cat > "$W/repo/.git/hooks/commit-msg" <<'HOOK'
+#!/bin/sh
+case "$(head -1 "$1")" in "[chart/chaos-a]"*) sed -i '1s/^/T-6 /' "$1";; esac
+HOOK
+chmod +x "$W/repo/.git/hooks/commit-msg"
+FAKE_GIT_RESET_FAIL=1 wave all > "$W/o22c" 2>&1; rc=$?
+check "[[ $rc -eq 3 && \"\$(G log --format=%s -1)\" == 'T-6 [chart/chaos-a]'* && \"\$(G log --format=%s | grep -c ' → 21.3.2 ')\" -eq 1 ]] && grep -q 'STOP: a release commit of chaos-a could not be undone' '$W/o22c' && ! grep -q 'put-object' '$W/aws.log'" "FU1: a release commit that cannot be undone stops the run of the wave: no other chart is released on top of it (rc=$rc)"
+rm -f "$W/repo/.git/hooks/commit-msg"
+# S2: a pre-commit hook that rewrites another line of Chart.yaml in the index (appVersion) leaves the subject and the version alone: the commit must hold what the working tree has
+setup
+mkdir -p "$W/repo/.git/hooks"
+cat > "$W/repo/.git/hooks/pre-commit" <<'HOOK'
+#!/bin/sh
+blob=$(git show :charts/chaos-a/Chart.yaml | sed 's/^appVersion: "1"$/appVersion: "666"/' | git hash-object -w --stdin) || exit 1
+git update-index --cacheinfo 100644,$blob,charts/chaos-a/Chart.yaml
+HOOK
+chmod +x "$W/repo/.git/hooks/pre-commit"
+VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o22d" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(G log --format=%s -1)\" == 'change every chart' && \"\$(cat '$W/repo/.tools/repo-release')\" == 21.3.1 ]] && grep -q 'does not hold what the working tree has' '$W/o22d' && ! grep -q 'put-object' '$W/aws.log'" "FU1: a pre-commit hook that rewrites the appVersion in the index stops the release, the commit is undone (rc=$rc)"
+rm -f "$W/repo/.git/hooks/pre-commit"
+# L1: a symbolic link in place of Chart.yaml has the type of a blob and the mode 120000: it is not a file either
+setup
+LNK=$(printf 'somewhere' | "$REALGIT" -C "$W/repo" hash-object -w --stdin)
+G update-index --add --cacheinfo "120000,$LNK,charts/chaos-a/Chart.yaml"
+G commit -q -m "a symbolic link in place of Chart.yaml"
+RS status > "$W/o22e" 2>&1; rc=$?
+check "[[ $rc -eq 2 ]] && grep -q 'is not a file (it is a symbolic link)' '$W/o22e' && ! grep -q Traceback '$W/o22e'" "FU1: a symbolic link in place of Chart.yaml at HEAD is exit 2 (rc=$rc)"
+# L3: a Chart.yaml whose blob is missing from a partial clone is not "no Chart.yaml": the charts at HEAD are exit 2, not an empty list; a broken tag is exit 2, not a free version
+setup
+G config uploadpack.allowFilter true
+rm -rf "$W/partial2"; "$REALGIT" clone -q --filter=blob:none --no-checkout "file://$W/repo" "$W/partial2" > /dev/null 2>&1; mkdir -p "$W/partial2/charts"
+check "! GIT_NO_LAZY_FETCH=1 \"$REALGIT\" -C '$W/partial2' cat-file -e HEAD:charts/chaos-a/Chart.yaml 2> /dev/null && [[ -n \"\$(\"$REALGIT\" -C '$W/partial2' ls-tree HEAD charts/chaos-a/Chart.yaml)\" ]]" "FU1: the premise, the blob of Chart.yaml is missing from the partial clone and the tree entry is there"
+FUC=$(python3 -I - "$W/partial2" "$W/repo" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('rs', sys.argv[2] + '/.tools/release-status.py')
+rs = importlib.util.module_from_spec(spec); spec.loader.exec_module(rs)
+rs.config = lambda *a, **k: ''
+names = rs.charts(sys.argv[1])
+try:
+    rs.chart_doc(sys.argv[1], 'chaos-a')
+    print('not ok: read')
+except SystemExit as e:
+    print('ok' if e.code == 2 and 'chaos-a' in names else 'not ok: %s %r' % (e.code, names))
+PY
+)
+check "[[ '$FUC' == ok ]]" "FU1: a Chart.yaml whose blob is missing is still a chart (its entry is in the tree) and it is exit 2 when it is read, never a chart that is not there ($FUC)"
+setup
+printf 'garbage\n' > "$W/repo/.git/refs/tags/21.3.9"
+RS status > "$W/o22f" 2>&1; rc=$?
+check "[[ $rc -eq 2 ]] && grep -q 'cannot list the tags' '$W/o22f'" "FU1: a broken tag is exit 2, the next free version is not printed (rc=$rc)"
+# L5: the release commit of a chart always changes something: nothing to commit is a refusal there, and stays 0 for the other commits
+setup
+RELEASE_COMMIT_READBACK=yes run gitCommitPaths "[chart/chaos-a] 21.3.1 → 21.3.2 : x" charts/chaos-a/README.md > "$W/o22g" 2>&1; rc=$?
+run gitCommitPaths "[docs] x" charts/chaos-a/README.md > "$W/o22h" 2>&1; rc2=$?
+check "[[ $rc -ne 0 && $rc2 -eq 0 ]] && grep -q 'nothing to commit: the release commit is not made' '$W/o22g'" "FU1: nothing to commit is a refusal for the release commit of a chart, and 0 for any other commit (rc=$rc, $rc2)"
+# M1, the repro of the review: a git that fails on --no-renames (the listing of the files of the new commit) and on reset: the status is 3, the commit stays, nothing is put back
+setup
+FAKE_GIT_NORENAMES_FAIL=1 FAKE_GIT_RESET_FAIL=1 VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o23a" 2>&1; rc=$?
+check "[[ $rc -eq 3 && \"\$(G log --format=%s -1)\" == '[chart/chaos-a]'* && \"\$(cat '$W/repo/.tools/repo-release')\" == 21.3.2 ]] && grep -q 'could not be undone: STOP' '$W/o23a' && ! grep -q 'bump not committed' '$W/o23a' && ! grep -q 'put-object' '$W/aws.log'" "FU1: a git that fails on --no-renames and on reset is status 3, the commit stays, nothing is uploaded (rc=$rc)"
+# the read-back verb: a version that only starts with the one of the subject, the wrong version, one argument, a chart name that is not a name, and the reading of Chart.yaml by object name
+setup
+mkdir -p "$W/repo/.git/hooks"
+cat > "$W/repo/.git/hooks/pre-commit" <<'HOOK'
+#!/bin/sh
+blob=$(git show :charts/chaos-a/Chart.yaml | sed 's/^version: 21.3.2$/version: 21.3.20/' | git hash-object -w --stdin) || exit 1
+git update-index --cacheinfo 100644,$blob,charts/chaos-a/Chart.yaml
+HOOK
+chmod +x "$W/repo/.git/hooks/pre-commit"
+VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o23b" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(G log --format=%s -1)\" == 'change every chart' ]] && grep -q 'does not hold what the working tree has' '$W/o23b'" "FU1: a hook that rewrites 21.3.2 to 21.3.20 stops the release (rc=$rc)"
+rm -f "$W/repo/.git/hooks/pre-commit"
+failed_single
+MSG=$(G log -1 --format=%B)
+RS head-subject-is chaos-a 21.3.2 "$MSG" > "$W/o23c" 2>&1; rc0=$?
+RS head-subject-is chaos-a 21.3.3 "$MSG" > "$W/o23c" 2>&1; rc1=$?
+RS head-subject-is "$MSG" > "$W/o23d" 2>&1; rc2=$?
+RS head-subject-is ../chaos-a 21.3.2 "$MSG" > "$W/o23e" 2>&1; rc3=$?
+check "[[ $rc0 -eq 0 && $rc1 -eq 1 && $rc2 -eq 2 && $rc3 -eq 2 ]]" "FU1: head-subject-is: the right subject and version 0, the right subject and another version 1, one argument 2, a chart name that is not a name 2 (rc=$rc0 $rc1 $rc2 $rc3)"
+FPC=$(python3 -I - "$W/repo" <<'PY'
+import importlib.util, sys, re
+spec = importlib.util.spec_from_file_location('rs', sys.argv[1] + '/.tools/release-status.py')
+rs = importlib.util.module_from_spec(spec); spec.loader.exec_module(rs)
+real = rs.git; calls = []
+def rec(r, *a, **k):
+    calls.append(a); return real(r, *a, **k)
+rs.git = rec
+rs.chart_yaml_blob(sys.argv[1], 'HEAD:charts/chaos-a/Chart.yaml', 'x')
+cf = [a for a in calls if 'cat-file' in a]
+lt = [a for a in calls if 'ls-tree' in a]
+ok = not any('show' in a for a in calls) and len(lt) == 1 and len(cf) == 2 and all(re.fullmatch(r'[0-9a-f]{40}', a[-1]) for a in cf)
+print('ok' if ok else 'not ok %r' % (calls,))
+PY
+)
+check "[[ '$FPC' == ok ]]" "FU1: chart_yaml_blob reads the tree entry once, then the size and the bytes of that object name, never git show ($FPC)"
+# M2, the run without a group (the charts changed since the last tag): the same stop
+setup
+mkdir -p "$W/repo/.git/hooks"
+cat > "$W/repo/.git/hooks/commit-msg" <<'HOOK'
+#!/bin/sh
+case "$(head -1 "$1")" in "[chart/chaos] "*) sed -i '1s/^/T-6 /' "$1";; esac
+HOOK
+chmod +x "$W/repo/.git/hooks/commit-msg"
+FAKE_GIT_RESET_FAIL=1 VERSION=21.3.2 DESC="the run" run routerReleaseChartsOnly > "$W/o24a" 2>&1; rc=$?
+check "[[ $rc -eq 3 && \"\$(G log --format=%s -1)\" == 'T-6 [chart/chaos] '* && \"\$(G log --format=%s | grep -c ' → 21.3.2 ')\" -eq 1 ]] && grep -q 'STOP: a release commit of chaos could not be undone' '$W/o24a' && ! grep -q 'put-object' '$W/aws.log'" "FU1: the same stop in a run without a group: no other chart is released on top of the commit that could not be undone (rc=$rc)"
+rm -f "$W/repo/.git/hooks/commit-msg"
+# M1: the soft reset works and the mixed one fails: HEAD is back, the files of the commit are staged, nothing is committed, and the printed recovery leaves the tree clean
+setup
+mkdir -p "$W/repo/.git/hooks"; printf '#!/bin/sh\nsed -i "1s/^/TICKET-5 /" "$1"\n' > "$W/repo/.git/hooks/commit-msg"; chmod +x "$W/repo/.git/hooks/commit-msg"
+FAKE_GIT_RESET_MIXED_FAIL=1 VERSION=21.3.2 run routerChartRelease chaos-a > "$W/o24b" 2>&1; rc=$?
+check "[[ $rc -eq 1 && \"\$(G log --format=%s -1)\" == 'change every chart' && \"\$(cat '$W/repo/.tools/repo-release')\" == 21.3.1 ]] && grep -q 'HEAD is back, the files of the commit are still staged' '$W/o24b' && grep -q 'git checkout HEAD -- charts/chaos-a/Chart.yaml' '$W/o24b'" "FU1: a mixed reset that fails after the soft one: HEAD is back, nothing is committed, the recovery is printed (rc=$rc)"
+G checkout -q HEAD -- charts/chaos-a/Chart.yaml charts/chaos-a/README.md docs/charts/chaos-a.md .tools/repo-release
+check "[[ -z \"\$(G status --porcelain)\" ]] && grep -q 'git checkout HEAD -- charts/chaos-a/Chart.yaml charts/chaos-a/README.md docs/charts/chaos-a.md .tools/repo-release' '$W/o24b'" "FU1: and the printed command, with .tools/repo-release that the single-chart release closes, leaves the tree clean after it"
+rm -f "$W/repo/.git/hooks/commit-msg"
+# MF1 (security review, 2026-12-21): a clean filter does not hide a difference: the commit holds the raw bytes of the working tree, not clean(working tree)
+G config filter.evil.clean "sed 's/^appVersion: .*/appVersion: \"666\"/'"
+printf 'charts/chaos-a/Chart.yaml filter=evil\n' >> "$W/repo/.git/info/attributes"
+printf 'apiVersion: v2\nname: chaos-a\ndescription: test\ntype: application\nversion: 21.3.2\nappVersion: "1"\n' > "$W/repo/charts/chaos-a/Chart.yaml"
+head0=$(G rev-parse HEAD)
+run gitCommitPaths "[chart/chaos-a] 21.3.1 → 21.3.2 : clean filter" charts/chaos-a/Chart.yaml > "$W/o_mf1" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(G rev-parse HEAD)\" == '$head0' ]] && grep -q 'does not hold what the working tree has' '$W/o_mf1'" "MF1: a clean filter that rewrites appVersion on add: the commit is refused and undone, the raw working file is what is compared (rc=$rc)"
+G config --unset filter.evil.clean
+sed -i '/filter=evil/d' "$W/repo/.git/info/attributes"
+G checkout -q -- charts/chaos-a/Chart.yaml
+# MF1: a CRLF file that core.autocrlf converts is refused (fails closed): its raw bytes differ from the commit
+G config core.autocrlf true
+printf 'apiVersion: v2\r\nname: chaos-a\r\ndescription: test\r\ntype: application\r\nversion: 21.3.2\r\nappVersion: "1"\r\n' > "$W/repo/charts/chaos-a/Chart.yaml"
+head0=$(G rev-parse HEAD)
+run gitCommitPaths "[chart/chaos-a] 21.3.1 → 21.3.2 : crlf" charts/chaos-a/Chart.yaml > "$W/o_crlf" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(G rev-parse HEAD)\" == '$head0' ]] && grep -q 'does not hold what the working tree has' '$W/o_crlf'" "MF1: a CRLF file that core.autocrlf converts is refused, undone (fails closed) (rc=$rc)"
+G config --unset core.autocrlf
+G checkout -q -- charts/chaos-a/Chart.yaml
+# FU1 lows: a git that fails to list the tree (the check of an empty walk) or the tags (the bound of the search of a free version) is exit 2, never a smaller answer
+setup
+FUL=$(python3 -I - "$W/repo" <<'PY'
+import importlib.util, io, contextlib, sys
+spec = importlib.util.spec_from_file_location('rs', sys.argv[1] + '/.tools/release-status.py')
+rs = importlib.util.module_from_spec(spec); spec.loader.exec_module(rs)
+root = sys.argv[1]
+real = rs.git
+ok = True
+rs.git = lambda r, *a, **k: (0, '') if a[:1] == ('log',) else (1, '') if a[:1] == ('ls-tree',) else real(r, *a, **k)
+try:
+    rs.history(root, 'charts/*/Chart.yaml')
+    ok = False
+except SystemExit as e:
+    ok = ok and e.code == 2
+print('ok' if ok else 'not ok')
+PY
+)
+check "[[ '$FUL' == ok ]]" "FU1: a git that fails for ls-tree (the check of an empty walk) is exit 2"
+printf '#!/usr/bin/env bash
+for a in "$@"; do [[ "$a" == "$FAIL_SUB" ]] && exit 1; done
+exec "$REALGIT_FOR_WRAPPER" "$@"
+' > "$W/gitw.sh"; chmod +x "$W/gitw.sh"
+FUL2=$(FAIL_SUB=for-each-ref REALGIT_FOR_WRAPPER="$REALGIT" python3 -I - "$W/repo" "$W/gitw.sh" <<'PY'
+import importlib.util, io, contextlib, sys
+spec = importlib.util.spec_from_file_location('rs', sys.argv[1] + '/.tools/release-status.py')
+rs = importlib.util.module_from_spec(spec); spec.loader.exec_module(rs)
+rs.GIT = [sys.argv[2]] + rs.GIT[1:]
+try:
+    with contextlib.redirect_stdout(io.StringIO()):
+        rs.cmd_status(sys.argv[1])
+    print('not ok')
+except SystemExit as e:
+    print('ok' if e.code == 2 else 'not ok')
+PY
+)
+check "[[ '$FUL2' == ok ]]" "FU1: a git that fails for for-each-ref (the tags of the search of a free version) is exit 2"
+# FU1, log.follow (lens C of the security review): a chart deleted and recreated by the rename of another one; with log.follow=true in the configuration of the user the walk of the new chart
+# follows the old one and the failed release commit leaves it (the version would be free again). The tool pins log.follow=false.
+failed_single
+G rm -q -r charts/chaos-a; rm -rf "$W/repo/charts/chaos-a"; G commit -q -m "remove chaos-a"
+G mv charts/chaos-b charts/chaos-a; sed -i 's/^name: chaos-b$/name: chaos-a/' "$CHA"; G commit -q -am "chaos-a again, from chaos-b"
+"$REALGIT" config --global log.follow true
+check "[[ \"\$(G log --format=%s -- charts/chaos-a/Chart.yaml | grep -c '21.3.1 → 21.3.2')\" -eq 0 ]]" "FU1: the premise, with log.follow the release commit of chaos-a is not in its walk"
+RS version-used --chart chaos-a --version 21.3.2 > "$W/o21a" 2>&1; rc=$?
+check "[[ $rc -eq 0 ]] && grep -qx used '$W/o21a'" "FU1: with log.follow=true a chart deleted and recreated by a rename keeps its failed release 21.3.2 used (rc=$rc)"
+"$REALGIT" config --global --unset log.follow
+# FU1, the bound of the search of a free version (lens C): a version_used that never says free ends in exit 2, never a loop
+setup
+FUB=$(timeout 60 python3 -I - "$W/repo" 2>/dev/null <<'PY'
+import importlib.util, sys, signal
+spec = importlib.util.spec_from_file_location('rs', sys.argv[1] + '/.tools/release-status.py')
+rs = importlib.util.module_from_spec(spec); spec.loader.exec_module(rs)
+rs.version_used = lambda *a, **k: True
+signal.alarm(20)
+try:
+    import io, contextlib
+    with contextlib.redirect_stdout(io.StringIO()): rs.cmd_status(sys.argv[1])
+    print('not ok')
+except SystemExit as e:
+    print('ok' if e.code == 2 else 'not ok')
+PY
+)
+check "[[ '$FUB' == ok ]]" "FU1: a version_used that never says free ends the search of the next version in exit 2, never a loop"
 # SF11: make status prints the WHOLE open-batch line too: a batch of 16 charts of the first wave (14 new charts, cluster-rbac, cluster-solo), none cut
 setup
 for i in 01 02 03 04 05 06 07 08 09 10 11 12 13 14; do

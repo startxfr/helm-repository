@@ -53,7 +53,7 @@ S
 fi
 cat > "$W/bin/git" <<S
 #!/usr/bin/env bash
-for a in "\$@"; do [[ "\$a" == "push" ]] && { echo "git \$*" >> "$W/push.log"; [[ -n "\${FAKE_GIT_PUSH_FAIL:-}" ]] && exit 1; exit 0; }; done
+for a in "\$@"; do [[ "\$a" == "push" ]] && { echo "git \$*" >> "$W/push.log"; [[ -n "\${FAKE_GIT_PUSH_FAIL:-}" ]] && exit 1; exit 0; }; [[ "\$a" == "reset" && -n "\${FAKE_GIT_RESET_FAIL:-}" ]] && exit 1; [[ "\$a" == "reset" && -n "\${FAKE_GIT_RESET_MIXED_FAIL:-}" && " \$* " != *" --soft "* ]] && exit 1; [[ "\$a" == "diff-tree" && -n "\${FAKE_GIT_DIFFTREE_FAIL:-}" ]] && exit 1; [[ "\$a" == "--no-renames" && -n "\${FAKE_GIT_NORENAMES_FAIL:-}" ]] && exit 1; [[ "\$a" == "commit" && -n "\${FAKE_GIT_COMMIT_EXIT1:-}" ]] && { "$REALGIT" "\$@"; exit 1; }; done
 exec "$REALGIT" "\$@"
 S
 if [[ "${FIXTURE_S3:-no}" == "yes" ]]; then
@@ -67,6 +67,7 @@ chmod +x "$W/bin/"*
 G() { "$REALGIT" -C "$W/repo" "$@"; }
 
 mkrepo() {
+  local r   # the remote loop below writes r: bash functions share the names of their callers, a caller's r is kept
   # a new repository is a new bucket: a release uploads packages that a published object of an earlier test (other bytes, same name) would refuse
   if [[ -n "${FAKE_S3_DIR:-}" ]]; then rm -rf "$FAKE_S3_DIR"; mkdir -p "$FAKE_S3_DIR/sx-helm-repository-prod"; fi
   rm -rf "$W/repo"; mkdir -p "$W/repo/.tools" "$W/repo/charts/demo/templates" "$W/repo/charts/other" "$W/repo/docs/charts" "$W/repo/docs/repos/stable" "$W/repo/.reposync/stable" "$W/repo/.reposync/21"

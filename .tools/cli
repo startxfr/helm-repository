@@ -184,28 +184,65 @@ function releaseGuard {
     fi
 }
 
+# Unstage the given paths (a failure before or at the commit leaves them staged: the files keep their content, only the index goes back to HEAD).
+function gitUnstagePaths {
+    git -C "$PROJECT_PATH" --literal-pathspecs reset -q -- "$@" &>/dev/null
+}
+
+# Undo the commit that was just made: HEAD goes back to $1, nothing stays staged. $2 says why. Status 1: undone, nothing is committed; status 3: HEAD could not be put back, the commit exists and the
+# owner decides (nothing may restore a file or go on); a mixed reset that fails after the soft one leaves the commit undone with its files staged, which the recovery (git checkout HEAD --) covers.
+function gitUndoCommit {
+    local before=$1 why=$2
+    if ! git -C "$PROJECT_PATH" reset -q --soft "$before" &>/dev/null; then
+        printf '\e[31mRelease\e[0m %s, and the commit could not be undone: STOP, tell the owner (HEAD is still the new commit)\n' "$why" >&2
+        return 3
+    fi
+    if ! git -C "$PROJECT_PATH" reset -q &>/dev/null; then
+        printf '\e[31mRelease\e[0m %s: HEAD is back, the files of the commit are still staged: nothing is committed\n' "$why" >&2
+        return 1
+    fi
+    printf '\e[31mRelease\e[0m %s: it is undone, nothing is committed\n' "$why" >&2
+    return 1
+}
+
 # Commit exactly the given paths (relative to PROJECT_PATH), never anything else that is staged or modified.
-# $1 = commit message, then the paths (literal paths, no pathspec magic). Nothing to commit is not an error, a failed add or commit is.
+# $1 = commit message, then the paths (literal paths, no pathspec magic). Nothing to commit is not an error (except for the release commit of a chart, RELEASE_COMMIT_READBACK), a failed add or commit is.
+# Status 3: a commit was made and could not be undone (see gitUndoCommit).
 function gitCommitPaths {
     local message=$1 out
     shift
     if ! out=$(git -C "$PROJECT_PATH" --literal-pathspecs add -A -- "$@" 2>&1); then
         echo -e "\e[31mRelease\e[0m git add failed: $out" >&2
+        gitUnstagePaths "$@"
         return 1
     fi
-    git -C "$PROJECT_PATH" --literal-pathspecs diff --cached --quiet -- "$@" && return 0
-    local before extra="" f p known
+    if git -C "$PROJECT_PATH" --literal-pathspecs diff --cached --quiet -- "$@"; then
+        # the release commit of a chart always changes something (the version): nothing to commit there is a refusal (a clean filter, a path that is ignored), never a release without its commit
+        if [[ "${RELEASE_COMMIT_READBACK:-}" == yes ]]; then
+            echo -e "\e[31mRelease\e[0m nothing to commit: the release commit is not made" >&2
+            gitUnstagePaths "$@"
+            return 1
+        fi
+        return 0
+    fi
+    local before now extra="" f p known
     before=$(git -C "$PROJECT_PATH" rev-parse HEAD 2>/dev/null)
-    [[ "$before" =~ ^[0-9a-f]{40}$ ]] || { echo -e "\e[31mRelease\e[0m cannot read HEAD: nothing is committed" >&2; return 1; }
+    [[ "$before" =~ ^[0-9a-f]{40}$ ]] || { echo -e "\e[31mRelease\e[0m cannot read HEAD: nothing is committed" >&2; gitUnstagePaths "$@"; return 1; }
     if ! out=$(git -C "$PROJECT_PATH" --literal-pathspecs commit -m "$message" -- "$@" 2>&1); then
         echo -e "\e[31mRelease\e[0m git commit failed: $out" >&2
+        # a commit that fails after HEAD moved (a hook, a signal) is a commit that exists
+        now=$(git -C "$PROJECT_PATH" rev-parse HEAD 2>/dev/null)
+        if [[ "$now" != "$before" ]]; then
+            gitUndoCommit "$before" "git commit failed but HEAD moved"
+            return $?
+        fi
+        gitUnstagePaths "$@"
         return 1
     fi
     local listing
     if ! listing=$(git -C "$PROJECT_PATH" diff-tree --no-commit-id --name-only -r --no-renames HEAD 2>/dev/null); then
-        git -C "$PROJECT_PATH" reset -q --soft "$before" && git -C "$PROJECT_PATH" reset -q &>/dev/null
-        echo -e "\e[31mRelease\e[0m the files of the new commit cannot be listed: it is undone, nothing is committed" >&2
-        return 1
+        gitUndoCommit "$before" "the files of the new commit cannot be listed"
+        return $?
     fi
     # A hook that runs git add puts other files in the commit: only the paths asked for may be in it, else the commit is undone (soft, nothing is lost) and refused
     while IFS= read -r f; do
@@ -215,19 +252,60 @@ function gitCommitPaths {
         [[ -n "$known" ]] || extra+=" $f"
     done <<<"$listing"
     if [[ -n "$extra" ]]; then
-        git -C "$PROJECT_PATH" reset -q --soft "$before" && git -C "$PROJECT_PATH" reset -q &>/dev/null || { echo -e "\e[31mRelease\e[0m the commit held files that were not asked for ($extra ) and could not be undone: STOP, tell the owner" >&2; return 1; }
-        echo -e "\e[31mRelease\e[0m the commit held files that were not asked for ($extra ): it is undone, the files are not staged, nothing is committed (a hook that runs git add?)" >&2
-        return 1
+        gitUndoCommit "$before" "the commit held files that were not asked for ($extra ) (a hook that runs git add?)"
+        return $?
     fi
+    # What the commit holds for the paths is what the working tree has, byte for byte and in its mode: a pre-commit hook that rewrites a file in the index (a version, an appVersion,
+    # a line of the README) leaves the subject alone. `git diff` is not enough (MF1, security review 2026-12-21): it runs the working file through the clean filter of its attributes first,
+    # so it proves only commit == clean(working tree). Here the blob of HEAD is compared with the hash of the raw working file (git hash-object --no-filters), and the mode of the entry
+    # with the executable bit. Absent in both is equal. Any doubt is a refusal (fail closed): a command that fails, a path that is not one entry, a symbolic link, a directory, and a
+    # CRLF file that core.autocrlf converts (its raw bytes differ from the commit).
+    local rp lt meta lines head_oid head_mode head_type wt_oid wt_mode
+    for rp in "$@"; do
+        if ! lt=$(git -C "$PROJECT_PATH" --literal-pathspecs ls-tree HEAD -- "$rp" 2>/dev/null); then
+            gitUndoCommit "$before" "the commit cannot be read for $rp: what it holds is not compared"
+            return $?
+        fi
+        lines=$(grep -c . <<<"$lt")
+        if [[ "$lines" -gt 1 ]]; then
+            gitUndoCommit "$before" "$rp is not one entry of the commit: nothing is compared"
+            return $?
+        fi
+        head_oid=""; head_mode=""; head_type=""
+        if [[ "$lines" -eq 1 ]]; then
+            meta=${lt%%$'\t'*}
+            head_mode=${meta%% *}; meta=${meta#* }; head_type=${meta%% *}; head_oid=${meta#* }
+        fi
+        if [[ -L "$PROJECT_PATH/$rp" || ( -e "$PROJECT_PATH/$rp" && ! -f "$PROJECT_PATH/$rp" ) ]]; then
+            gitUndoCommit "$before" "$rp is not a regular file in the working tree (a symbolic link, a directory or a gitlink): nothing is compared"
+            return $?
+        fi
+        if [[ -n "$head_oid" && "$head_type" != blob ]]; then
+            gitUndoCommit "$before" "$rp is not a file in the commit ($head_type): nothing is compared"
+            return $?
+        fi
+        wt_oid=""; wt_mode=""
+        if [[ -f "$PROJECT_PATH/$rp" ]]; then
+            wt_oid=$(git -C "$PROJECT_PATH" hash-object --no-filters -- "$rp" 2>/dev/null) || wt_oid=""
+            if [[ -z "$wt_oid" ]]; then
+                gitUndoCommit "$before" "the working file $rp cannot be hashed (its raw bytes): nothing is compared"
+                return $?
+            fi
+            if [[ -x "$PROJECT_PATH/$rp" ]]; then wt_mode=100755; else wt_mode=100644; fi
+        fi
+        if [[ "$head_oid" != "$wt_oid" || ( -n "$head_oid" && "$head_mode" != "$wt_mode" ) ]]; then
+            gitUndoCommit "$before" "the commit does not hold what the working tree has for $rp (raw bytes or mode: a pre-commit hook, a clean filter or core.autocrlf?)"
+            return $?
+        fi
+    done
     # The release commit of a chart is READ BACK: the gates (make status, the tag preflight, the reuse of a version) find a release by its subject, and a commit-msg hook, a global hooksPath,
     # commit.cleanup or core.commentChar can rewrite it (a ticket prefix): a failed release would then be invisible and its version could be used again. The subject that the tool reads must be the one it
     # wrote, else the commit is undone (soft, nothing is lost) and the release stops before any package or upload. The caller says that this commit is a release commit (RELEASE_COMMIT_READBACK).
     if [[ "${RELEASE_COMMIT_READBACK:-}" == yes ]]; then
         local readback
-        if ! readback=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" head-subject-is "$message" 2>&1); then
-            git -C "$PROJECT_PATH" reset -q --soft "$before" && git -C "$PROJECT_PATH" reset -q &>/dev/null || { echo -e "\e[31mRelease\e[0m the subject of the release commit is not the one that was written and the commit could not be undone: STOP, tell the owner" >&2; return 1; }
-            echo -e "\e[31mRelease\e[0m the subject of the release commit is not the one that was written ($readback): it is undone, nothing is committed (a commit-msg hook, core.hooksPath, commit.cleanup or core.commentChar?)" >&2
-            return 1
+        if ! readback=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" head-subject-is "${RELEASE_COMMIT_CHART:-}" "${RELEASE_COMMIT_VERSION:-}" "$message" 2>&1); then
+            gitUndoCommit "$before" "the release commit is not the one that was written ($readback) (a commit-msg or pre-commit hook, core.hooksPath, commit.cleanup or core.commentChar?)"
+            return $?
         fi
     fi
 }
@@ -915,7 +993,15 @@ function releaseAllChartsRun {
                 failed+=("$chart")
                 continue
             fi
-            VERSION="$ver" routerChartRelease "$chart" "auto" "$ver" "$2" && RELEASE_DONE_COUNT=$((RELEASE_DONE_COUNT + 1)) || failed+=("$chart")
+            VERSION="$ver" routerChartRelease "$chart" "auto" "$ver" "$2"
+            chart_rc=$?
+            if [[ $chart_rc -eq 0 ]]; then
+                RELEASE_DONE_COUNT=$((RELEASE_DONE_COUNT + 1))
+            else
+                failed+=("$chart")
+                # status 3: a release commit of this chart exists and could not be undone: nothing else is bumped, committed, packaged or uploaded on top of it
+                [[ $chart_rc -eq 3 ]] && { echo -e "\e[31mRelease\e[0m STOP: a release commit of $chart could not be undone, nothing else is released in this run" >&2; return 3; }
+            fi
         done <<<"$RELEASE_PLAN"
         if [[ ${#failed[@]} -gt 0 ]]; then
             echo -e "\e[31mRelease\e[0m ERROR ${#failed[@]} chart(s) failed : ${failed[*]}" >&2
@@ -937,7 +1023,14 @@ function releaseAllChartsRun {
             failed+=("$chart")
             continue
         fi
-        routerChartRelease "$chart" "auto" "$1" "$2" && RELEASE_DONE_COUNT=$((RELEASE_DONE_COUNT + 1)) || failed+=("$chart")
+        routerChartRelease "$chart" "auto" "$1" "$2"
+        chart_rc=$?
+        if [[ $chart_rc -eq 0 ]]; then
+            RELEASE_DONE_COUNT=$((RELEASE_DONE_COUNT + 1))
+        else
+            failed+=("$chart")
+            [[ $chart_rc -eq 3 ]] && { echo -e "\e[31mRelease\e[0m STOP: a release commit of $chart could not be undone, nothing else is released in this run" >&2; return 3; }
+        fi
     done
     if [[ ${#failed[@]} -gt 0 ]]; then
         echo -e "\e[31mRelease\e[0m ERROR ${#failed[@]} chart(s) failed : ${failed[*]}" >&2
@@ -1028,7 +1121,9 @@ function routerReleaseChartsOnly {
     fi
 
     releaseAllCharts "$next_release" "$next_description" || {
+        local all_rc=$?
         echo -e "\e[31mRelease\e[0m $WORK_BRANCH not finalized ($PROJECT_PATH/.tools/repo-release unchanged) : fix the failed charts first" >&2
+        [[ $all_rc -eq 3 ]] && return 3   # a release commit that could not be undone: the status goes up to the caller
         return 1
     }
 
@@ -1154,7 +1249,9 @@ function routerRelease {
     releaseGuard "repository release" "." || return 1
     echo -e "\e[36mRelease\e[0m committing release to all charts"
     releaseAllCharts "$next_release" "$next_description" || {
+        local all_rc=$?
         echo -e "\e[31mRelease\e[0m repository release stopped before merge and tag : fix the failed charts first" >&2
+        [[ $all_rc -eq 3 ]] && return 3   # a release commit that could not be undone: the status goes up to the caller
         return 1
     }
 
@@ -1739,9 +1836,13 @@ function routerChartRelease {
             printf '%s\n' "$batch_text" > "$PROJECT_PATH/.tools/release-batch"
             commit_message+=$'\n\n'".tools/release-batch is written: the state of the batch released by waves (removed by make release-close)"
         fi
-        RELEASE_COMMIT_READBACK=yes releaseTimed commit gitCommitPaths "$commit_message" \
+        RELEASE_COMMIT_READBACK=yes RELEASE_COMMIT_CHART="$chart_name" RELEASE_COMMIT_VERSION="$next_release" releaseTimed commit gitCommitPaths "$commit_message" \
             "$chart_rel/Chart.yaml" "$chart_rel/README.md" "$docs_copy" ${single_close:+.tools/repo-release} ${batch_text:+.tools/release-batch} "${extra_paths[@]}" || {
+            local commit_rc=$?
+            # status 3: the commit exists and could not be undone (it holds the release state): nothing here may restore a file or say that nothing was committed, the owner decides
+            [[ $commit_rc -eq 3 ]] && return 3
             echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m bump not committed, nothing packaged" >&2
+            echo -e "\e[35mRelease\e[0m the bump is still in the working tree: to release again, first run  git checkout HEAD -- $chart_rel/Chart.yaml $chart_rel/README.md $docs_copy${single_close:+ .tools/repo-release}" >&2
             if [[ -n "$batch_text" ]]; then
                 git -C "$PROJECT_PATH" reset -q HEAD -- .tools/release-batch &>/dev/null
                 rm -f -- "$PROJECT_PATH/.tools/release-batch"
