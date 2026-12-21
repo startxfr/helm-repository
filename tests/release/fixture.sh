@@ -41,7 +41,11 @@ cat > "$W/bin/helm" <<S
 #!/usr/bin/env bash
 echo "helm \$*" >> "$W/helm.log"
 if [[ "\$1 \$2" == "repo index" ]]; then
-  if [[ -n "\${FAKE_HELM_INDEX:-}" ]]; then cp "\$FAKE_HELM_INDEX" "\${@: -1}/index.yaml"; else printf "apiVersion: v1\\nentries: {}\\n" > "\${@: -1}/index.yaml"; fi
+  # FAKE_HELM_INDEX_<repository>, when set, is the index of that repository (the last part of --url), else FAKE_HELM_INDEX
+  url=""; prev=""
+  for a in "\$@"; do [[ "\$prev" == --url ]] && url=\$a; prev=\$a; done
+  sub=\${url##*/}; var=FAKE_HELM_INDEX_\$sub; src=\${!var:-\${FAKE_HELM_INDEX:-}}
+  if [[ -n "\$src" ]]; then cp "\$src" "\${@: -1}/index.yaml"; else printf "apiVersion: v1\\nentries: {}\\n" > "\${@: -1}/index.yaml"; fi
 fi
 if [[ "\$1" == "package" ]]; then
   name=\$2; version=\$(sed -n 's/^version: *//p' "\$name/Chart.yaml" | tr -d '"')

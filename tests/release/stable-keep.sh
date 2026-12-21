@@ -10,6 +10,7 @@ trap 'rm -rf "$W"' EXIT
 command -v helm >/dev/null 2>&1 || { echo "FAIL helm is not installed"; exit 1; }
 export FAKE_CURL_LOG="$W/curl.log"; : > "$FAKE_CURL_LOG"
 KEEP="$ROOT/.tools/stable-keep.py" GUARD="$ROOT/.tools/index-guard.py"
+B=$FAKE_S3_DIR/sx-helm-repository-prod
 # pkg DIR CHART VERSION [DEP:VERSION ...]: a real chart package; MARK changes its bytes
 pkg() {
   python3 -I - "$@" <<'PY'
@@ -113,12 +114,23 @@ python3 -I "$GUARD" "$W/served.yaml" "$W/n1.yaml" --keep-list "$W/k7" > /dev/nul
 check "[[ $rc -eq 2 ]]" "an empty keep-list is refused (rc=$rc)"
 
 # 3. publish of the stable index
-publish() { run doHelmrepositoryRefresh stable stable "https://example.invalid" Publish 36 no; }
+publish() { run publishWithStage eval 'HELM_REPO_BASEURL=https://example.invalid; publishEnteringCheck stable && doHelmrepositoryRefresh stable stable "$HELM_REPO_BASEURL" Publish 36 no'; }
+bcp() { mkdir -p "$(dirname "$B/$1")"; cp -- "$2" "$B/$1"; openssl dgst -sha256 -binary "$B/$1" | base64 -w0 > "$B/$1.sha256"; }
+complete_mirror() {  # every package of stable and of the lines has its .prov (the same bytes in stable and in the line) and is on the bucket
+  local f key
+  for f in "$M"/stable/*.tgz "$M"/21/*.tgz "$M"/20/*.tgz; do
+    [[ -f "$f" ]] || continue
+    [[ -f "$f.prov" ]] || printf 'prov of %s\n' "$(basename "$f")" > "$f.prov"
+    key=${f#"$M/"}
+    bcp "$key" "$f"; bcp "$key.prov" "$f.prov"
+  done
+}
 setup() {
   newrepo_s3
   M="$W/repo/.reposync"
   for v in 21.3.0 21.3.1 21.3.2 21.3.3; do both 21 demo "$v"; done
   both 20 demo 20.1.1
+  complete_mirror
   mkdir -p "$W/repo/charts/cluster-argocd"; printf 'a:\n  chart: demo\n  rev: 21.3.1\n' > "$W/repo/charts/cluster-argocd/values-x.yaml"
   mkdir -p "$FAKE_SERVED/stable"
   printf 'apiVersion: v1\nentries: {}\n' > "$FAKE_SERVED/stable/index.yaml"
@@ -153,8 +165,34 @@ publish > "$W/p5" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && grep -q '1 version(s) leave the index, as the reviewed keep-list says' '$W/p5'" "a served version that the list leaves out leaves the index, and the publish says so (rc=$rc)"
 # the release-21 index is not filtered
 setup; commit_list; mkdir -p "$W/repo/docs/repos/21" "$FAKE_SERVED/21"; printf 'apiVersion: v1\nentries: {}\n' > "$FAKE_SERVED/21/index.yaml"
-run doHelmrepositoryRefresh release-21 21 "https://example.invalid" Publish 36 no > "$W/p6" 2>&1; rc=$?
+run publishWithStage eval 'HELM_REPO_BASEURL=https://example.invalid; publishEnteringCheck 21 && doHelmrepositoryRefresh release-21 21 "$HELM_REPO_BASEURL" Publish 36 no' > "$W/p6" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && [[ \$(grep -c 'version: 21.3' '$W/repo/docs/repos/21/index.yaml') -eq 4 ]]" "the release-21 index still serves every version of its mirror (rc=$rc)"
+
+# HP1: make stable-keep names a stable-only version (no copy in the mirror of its line) that the committed stable index does not serve yet
+setup; pkg "$M/stable" half 21.3.5; commit_list
+printf 'apiVersion: v1\nentries:\n  demo:\n  - version: 21.3.2\n    digest: x\n    urls: [https://example.invalid/stable/demo-21.3.2.tgz]\n' > "$W/repo/docs/repos/stable/index.yaml"
+G add docs && G commit -q -m "index without half"
+run stableKeepWarnHalf > "$W/w1" 2>&1; rc=$?
+check "[[ $rc -eq 0 ]] && grep -q 'WARN half-21.3.5 is stable only' '$W/w1' && ! grep -q 'WARN demo-21.3.2' '$W/w1'" "make stable-keep names a stable-only version that the committed stable index does not serve, and not a version with its pair (rc=$rc)"
+printf 'apiVersion: v1\nentries:\n  half:\n  - version: 21.3.5\n    digest: x\n    urls: [https://example.invalid/stable/half-21.3.5.tgz]\n' > "$W/repo/docs/repos/stable/index.yaml"
+G add docs && G commit -q -m "index with half"
+run stableKeepWarnHalf > "$W/w2" 2>&1; rc=$?
+check "[[ $rc -eq 0 ]] && ! grep -q 'WARN' '$W/w2'" "a stable-only version that the committed index serves is not named (rc=$rc)"
+cp -p "$M/stable/half-21.3.5.tgz" "$M/21/"
+printf 'apiVersion: v1\nentries:\n  demo:\n  - version: 21.3.2\n    digest: x\n    urls: [https://example.invalid/stable/demo-21.3.2.tgz]\n' > "$W/repo/docs/repos/stable/index.yaml"
+G add docs && G commit -q -m "index without half, pair in the mirror"
+run stableKeepWarnHalf > "$W/w3" 2>&1; rc=$?
+check "[[ $rc -eq 0 ]] && ! grep -q 'WARN' '$W/w3'" "a version with its copy in the mirror of its line is not named (rc=$rc)"
+
+# HP1 v3 (M24): the stable partner is checked. A stable entering version whose line copies are absent, or differ, is refused by the
+# real keep-list (committed; the rule reads these charts, nothing is stubbed) and nothing is uploaded, committed or pushed
+setup; pkg "$M/stable" demo 21.3.4; printf 'prov of demo-21.3.4\n' > "$M/stable/demo-21.3.4.tgz.prov"; commit_list
+bcp stable/demo-21.3.4.tgz "$M/stable/demo-21.3.4.tgz"; bcp stable/demo-21.3.4.tgz.prov "$M/stable/demo-21.3.4.tgz.prov"
+publish > "$W/q1" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && grep -q 'demo-21.3.4 is not a complete identical pair on the bucket (2 of 4' '$W/q1' && ! grep -q 's3 sync\\|put-object' '$W/aws.log' && [[ \"\$(cat $W/repo/docs/repos/stable/index.yaml)\" == 'docs index before' ]]" "a stable entering version whose line copies are absent is refused, nothing uploaded or committed (rc=$rc)"
+MARK=other pkg "$M/21" demo 21.3.4; printf 'prov of other line\n' > "$M/21/demo-21.3.4.tgz.prov"; bcp 21/demo-21.3.4.tgz "$M/21/demo-21.3.4.tgz"; bcp 21/demo-21.3.4.tgz.prov "$M/21/demo-21.3.4.tgz.prov"
+publish > "$W/q2" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && grep -q 'the local copies of demo-21.3.4 in stable and 21 differ' '$W/q2' && ! grep -q 's3 sync\\|put-object' '$W/aws.log' && [[ \"\$(cat $W/repo/docs/repos/stable/index.yaml)\" == 'docs index before' ]]" "a stable entering version whose line copy differs from the stable copy (each matches its own key) is refused, nothing uploaded (rc=$rc)"
 
 echo "summary: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

@@ -140,10 +140,10 @@ mkrepo; reset_logs; G branch 21.3.1; G checkout -q 21.3.1; echo "legacy line" > 
 RELEASE_UNSIGNED_TAG=yes RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto > "$W/out10d" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'cannot merge stable into the branch 21.3.1' '$W/out10d' && [[ -z \"\$(G tag -l 21.3.2)\" ]] && [[ \$(calls '$W/push.log') -eq 0 ]] && ! G rev-parse -q --verify MERGE_HEAD >/dev/null && [[ \"\$(G branch --show-current)\" == devel ]]" "a legacy release branch that does not merge stops the release: no tag, no push, merge aborted, back on devel"
 mkrepo; reset_logs; mkdir -p "$W/repo/docs/repos/21"; echo "generated: new" > "$W/repo/docs/repos/21/index.yaml"; mkdir -p "$FAKE_SERVED/21"; printf 'apiVersion: v1\nentries: {}\n' > "$FAKE_SERVED/21/index.yaml"
-FAKE_GIT_PUSH_FAIL=yes run doHelmrepositoryRefresh release-21 21 "https://example.invalid" Publish 36 no > "$W/out10e" 2>&1; rc=$?
+FAKE_GIT_PUSH_FAIL=yes run publishWithStage eval 'HELM_REPO_BASEURL=https://example.invalid; publishEnteringCheck 21 && doHelmrepositoryRefresh release-21 21 "$HELM_REPO_BASEURL" Publish 36 no' > "$W/out10e" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'git push to origin failed' '$W/out10e'" "a refused push makes a devel publish fail"
 mkrepo; reset_logs; mkdir -p "$W/repo/docs/repos/21"; mkdir -p "$FAKE_SERVED/21"; printf 'apiVersion: v1\nentries: {}\n' > "$FAKE_SERVED/21/index.yaml"
-run doHelmrepositoryRefresh release-21 21 "https://example.invalid" Publish 36 yes > "$W/out10f" 2>&1; rc=$?
+run publishWithStage eval 'HELM_REPO_BASEURL=https://example.invalid; publishEnteringCheck 21 && doHelmrepositoryRefresh release-21 21 "$HELM_REPO_BASEURL" Publish 36 yes' > "$W/out10f" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && [[ \$(calls '$W/push.log') -eq 2 ]] && [[ \"\$(G branch --show-current)\" == devel ]]" "a publish with accepted pushes still succeeds (rc=$rc, back on devel)"
 
 # 11. at the end, the fakes were the only things called

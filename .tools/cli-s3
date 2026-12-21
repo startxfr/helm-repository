@@ -321,6 +321,36 @@ function awsS3SyncUpload {
     awsS3UploadDir "$localpath" "$remotepath" "$bucket" --exclude '*.tgz' --exclude '*.prov'
 }
 
+# HP1 v3 (MF3): a publish puts exactly the checked index.yaml of the staged directory $1 and artifacthub-repo.yml when that directory holds it,
+# each as ONE object with the explicit key <repo>/<file> and text/yaml: never a sync, which follows the symbolic links and would put every other
+# file of the mirror. A symbolic link, or a non-regular file, under either name refuses the publish before anything is put.
+function awsS3PublishIndexUpload {
+    local dir=$1 repo=$2 f
+    awsAccessMandatory
+    for f in index.yaml artifacthub-repo.yml; do
+        if [[ -L "$dir/$f" ]]; then
+            echo -e "\e[31mUpload\e[0m refused: $dir/$f is a symbolic link: nothing published" >&2
+            return 1
+        fi
+        if [[ -e "$dir/$f" && ! -f "$dir/$f" ]]; then
+            echo -e "\e[31mUpload\e[0m refused: $dir/$f is not a regular file: nothing published" >&2
+            return 1
+        fi
+    done
+    if [[ ! -f "$dir/index.yaml" ]]; then
+        echo -e "\e[31mUpload\e[0m refused: $dir/index.yaml is missing: nothing published" >&2
+        return 1
+    fi
+    for f in index.yaml artifacthub-repo.yml; do
+        [[ -f "$dir/$f" ]] || continue
+        echo -e "\e[33mUpload\e[0m $f → s3://$HELM_REPO_AWSBUCKET/$repo/$f (one object)"
+        awsCmd s3api put-object --bucket "$HELM_REPO_AWSBUCKET" --key "$repo/$f" --body "$dir/$f" --content-type text/yaml </dev/null >/dev/null || {
+            echo -e "\e[31mUpload\e[0m s3://$HELM_REPO_AWSBUCKET/$repo/$f not written" >&2
+            return 1
+        }
+    done
+}
+
 # Delete the packages and provenance files of ONE chart from the bucket: the keys are listed and printed first, and need
 # RELEASE_CONFIRM_S3_DELETE=yes set by the release owner, plus the chart name typed when INTERACTIVE (ADR-0009). Nothing else is deleted.
 # Sets S3_DELETED_VERSIONS to the "<chart>-<version>" names removed, for INDEX_ALLOW_REMOVE.

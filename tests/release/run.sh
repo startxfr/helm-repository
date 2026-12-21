@@ -221,7 +221,7 @@ cp "$W/helm.keep" "$W/bin/helm"
 # 10. publish and archive stop at the first refused repository (the router has no set -e), and publish runs on the work branch only
 refresh_log="$W/refresh.log"
 # the refresh of an index is replaced after the cli is sourced: it logs the repository and refuses the one named in the first argument
-pub() { local refuse=$1 fn=$2; ( cd "$R" && REFUSE="$refuse" LOG="$refresh_log" PATH="$W/bin:$PATH" bash -c 'set +u; export PROJECT_PATH="$PWD" PROJECT_LIBPATH="$PWD/.tools" PROJECT_CHARTPATH="$PWD/charts" INTERACTIVE=false; source .tools/cli; source .tools/cli-s3; releaseSigningRequired() { return 0; }; awsAccessCheck() { return 0; }; awsS3UploadNewPackages() { return 0; }; doHelmrepositoryRefresh() { echo "$1" >> "$LOG"; [[ "$1" == "$REFUSE" ]] && return 1; return 0; }; "$0"' "$fn" ); }
+pub() { local refuse=$1 fn=$2; ( cd "$R" && REFUSE="$refuse" LOG="$refresh_log" PATH="$W/bin:$PATH" bash -c 'set +u; export PROJECT_PATH="$PWD" PROJECT_LIBPATH="$PWD/.tools" PROJECT_CHARTPATH="$PWD/charts" INTERACTIVE=false; source .tools/cli; source .tools/cli-s3; releaseSigningRequired() { return 0; }; awsAccessCheck() { return 0; }; publishEnteringCheck() { return 0; }; doHelmrepositoryRefresh() { echo "$1" >> "$LOG"; [[ "$1" == "$REFUSE" ]] && return 1; return 0; }; "$0"' "$fn" ); }
 stable_name=$(sed -n 's/^HELM_REPO_SUBDEFAULT="\(.*\)"/\1/p' "$R/.tools/config")
 main_rel=$(sed -n 's/^STABLE_MAINRELEASE="\(.*\)"/\1/p' "$R/.tools/config")
 : > "$refresh_log"; rc=$(rc_of pub "$stable_name" routerPublish)

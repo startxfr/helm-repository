@@ -742,22 +742,251 @@ function routerList {
     done
 }
 
-# Publish stable + noschema + current release repos to S3 and push to git
+# HP1: a publish creates no package object (the release uploads both copies; sync-push is the owner's path); it puts index.yaml and artifacthub-repo.yml only. The versions that the new index of a repository adds
+# (the candidates of the repository minus the versions it serves now) must already be complete on the bucket before the first index is generated: the package
+# and its .prov in that repository and in the other repository of its pair (stable <-> the line of its MAJOR), each identical by SHA-256 to the local mirror.
+# One, two or three objects present, another byte, an object that cannot be read, or a local file that is missing: refused, nothing is uploaded. A devel
+# repository has no partner; noschema (frozen) has no partner either: its packages are <chart>-<version>-noschema.tgz, the .tgz is required and the .prov only
+# when a local .prov exists for that version. $1 = the repository (stable, a line of .tools/config, devel or noschema). Nothing is written here.
+function publishWithStage {
+    local rc
+    PUBLISH_STAGE=$(mktemp -d) || return 1
+    "$@"
+    rc=$?
+    rm -rf -- "$PUBLISH_STAGE"
+    PUBLISH_STAGE=""
+    return $rc
+}
+
+# The repositories of one publish: stable, the line of its MAJOR, the devel sub-repo (HELM_REPO_SUBDEV, which must be devel) and noschema.
+function publishSubAllowed {
+    local sub=$1
+    if [[ "${HELM_REPO_SUBDEV:-}" != devel ]]; then
+        echo -e "\e[31mPublish\e[0m refused: HELM_REPO_SUBDEV must be devel (it is \"${HELM_REPO_SUBDEV:-}\" in .tools/config): nothing published" >&2
+        return 1
+    fi
+    if [[ -n "$sub" && ( "$sub" == "$HELM_REPO_SUBDEFAULT" || "$sub" == "$STABLE_MAINRELEASE" || "$sub" == "$HELM_REPO_SUBDEV" || "$sub" == noschema ) ]]; then
+        return 0
+    fi
+    echo -e "\e[31mPublish\e[0m refused: \"$sub\" is not a repository of a publish: nothing published" >&2
+    return 1
+}
+
+# The packages of one repository as a flat private copy in $3 (hard links, or copies): the keep-list for stable (checked by stableKeepCheck),
+# and for the others the *.tgz files at the top of the mirror $2. Refused: a package below the top, a symbolic link or a non-regular file, a
+# name that is not <chart>-<version>.tgz, a missing keep-list package, a directory that cannot be searched (the status of find is checked).
+function publishStagePackages {
+    local sub=$1 mirror=$2 gen=$3 name f status=0 list deep
+    list=$(mktemp) || return 1
+    deep=$(mktemp) || { rm -f "$list"; return 1; }
+    if [[ "$sub" == "$HELM_REPO_SUBDEFAULT" ]]; then
+        while IFS= read -r name; do
+            [[ -z "$name" || "$name" == \#* ]] && continue
+            printf '%s.tgz\0' "$name"
+        done < "$PROJECT_LIBPATH/stable-keep.txt" > "$list" || status=1
+    else
+        if ! find "$mirror" -mindepth 2 -name '*.tgz' -print0 > "$deep"; then
+            echo -e "\e[31mPublish\e[0m cannot search $sub below its top level (find failed): nothing published" >&2
+            status=1
+        elif [[ -s "$deep" ]]; then
+            echo -e "\e[31mPublish\e[0m refused: a package of $sub is below the top level of its mirror: nothing published" >&2
+            status=1
+        elif ! find "$mirror" -mindepth 1 -maxdepth 1 -name '*.tgz' -printf '%f\0' > "$list"; then
+            echo -e "\e[31mPublish\e[0m cannot list $sub (find failed): nothing published" >&2
+            status=1
+        fi
+    fi
+    while [[ $status -eq 0 ]] && IFS= read -r -d '' f; do
+        if [[ ! "$f" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*\.tgz$ ]]; then
+            echo -e "\e[31mPublish\e[0m refused: a package name of $sub is not <chart>-<version>.tgz: nothing published" >&2
+            status=1
+        elif [[ -L "$mirror/$f" || ! -f "$mirror/$f" ]]; then
+            echo -e "\e[31mPublish\e[0m refused: $sub/$f is not a regular file of the mirror (a symbolic link, a directory or a missing file): nothing published" >&2
+            status=1
+        else
+            ln -- "$mirror/$f" "$gen/$f" 2>/dev/null || cp -- "$mirror/$f" "$gen/$f" || status=1
+        fi
+    done < "$list"
+    rm -f -- "$list" "$deep"
+    return $status
+}
+
+# Phase A of a publish, for one repository (HP1 v3). Nothing is uploaded, copied, committed or pushed here.
+#  1. The packages of the repository are staged (publishStagePackages) and helm indexes the stage alone.
+#  2. Each entry of the generated index names the url <base>/<repo>/<chart>-<version>[-noschema].tgz and the digest of the mirror file of that name
+#     (MF1). The served index is the reference: the new index keeps its versions (index-guard.py).
+#  3. The versions that the new index adds must be complete on the bucket (four objects for a stable and line pair), and the two local copies
+#     of a pair must be the same bytes (MF2). noschema is frozen: no version may enter it (S2).
+#  4. The checked index, and artifacthub-repo.yml when the mirror holds a regular file of that name, are copied to the stage: the only files
+#     a publish uploads (awsS3PublishIndexUpload).
+function publishEnteringCheck {
+    local sub=$1 served="" code cands entering base name suffix="" chart ver major partner repo ext key lfile rc ok total states bad=0
+    local stage out gen mirror new_repo=0 keep_args=() local_diff a b
+    [[ -n "${PUBLISH_STAGE:-}" && -d "$PUBLISH_STAGE" ]] || { echo -e "\e[31mPublish\e[0m internal error: no stage: nothing published" >&2; return 1; }
+    publishSubAllowed "$sub" || return 1
+    [[ "$sub" == noschema ]] && suffix="-noschema"
+    if [[ "$sub" == "$HELM_REPO_SUBDEFAULT" ]]; then
+        stableKeepCheck || return 1
+        keep_args=(--keep-list "$PROJECT_LIBPATH/stable-keep.txt")
+    fi
+    mirror="$HELM_REPO_LOCALSYNC/$sub"
+    if [[ -L "$HELM_REPO_LOCALSYNC" || -L "$mirror" ]]; then
+        echo -e "\e[31mPublish\e[0m refused: the mirror $mirror is a symbolic link: nothing published" >&2
+        return 1
+    fi
+    [[ -d "$mirror" ]] || { echo -e "\e[31mPublish\e[0m the mirror $mirror is missing: nothing published" >&2; return 1; }
+    stage="$PUBLISH_STAGE/$sub"; gen="$stage/packages"; out="$stage/out"
+    rm -rf -- "$stage" && mkdir -p -- "$gen" "$out" || return 1
+    served=$(mktemp) || return 1
+    code=$(curl -sS --proto '=https' --tlsv1.2 --max-time 60 -o "$served" -w '%{http_code}' "${HELM_REPO_BASEURL}/${sub}/index.yaml" 2>/dev/null) || code=000
+    if [[ "$code" == "404" && ! -e "${HELM_REPO_LOCALIDX}/${sub}/index.yaml" ]]; then
+        echo -e "\e[36mGenerate\e[0m ${HELM_REPO_BASEURL}/${sub} serves no index yet: new repository"
+        : > "$served"
+        new_repo=1
+    elif [[ "$code" != "200" ]]; then
+        rm -f "$served"
+        echo -e "\e[31mPublish\e[0m cannot read the served index of $sub (HTTP $code): nothing published" >&2
+        return 1
+    fi
+    publishStagePackages "$sub" "$mirror" "$gen" || { rm -f "$served"; return 1; }
+    if ! helm repo index --url "${HELM_REPO_BASEURL}/${sub}" "$gen" || [[ ! -f "$gen/index.yaml" ]]; then
+        echo -e "\e[31mPublish\e[0m helm cannot index the staged packages of $sub: nothing published" >&2
+        rm -f "$served"
+        return 1
+    fi
+    if [[ $new_repo -eq 0 ]]; then
+        python3 -I "$PROJECT_LIBPATH/index-guard.py" "$served" "$gen/index.yaml" "${keep_args[@]}" ${INDEX_ALLOW_REMOVE:+--allow-remove "$INDEX_ALLOW_REMOVE"} || {
+            echo -e "\e[31mPublish\e[0m the new index of $sub would lose or change a served version: nothing published (this mirror may be incomplete: run sx-helm syncfroms3)" >&2
+            rm -f "$served"
+            return 1
+        }
+    fi
+    entering=$(python3 -I -c '
+import sys, os, hashlib, yaml
+served_path, index_path, mirror, suffix, prefix = sys.argv[1:6]
+loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+def load(path):
+    return yaml.load(open(path, encoding="utf-8").read() or "", Loader=loader) or {}
+have = set()
+for chart, versions in (load(served_path).get("entries") or {}).items():
+    for e in versions or []:
+        have.add("%s-%s" % (chart, str(e.get("version"))))
+bad = False
+for chart, versions in (load(index_path).get("entries") or {}).items():
+    for e in versions or []:
+        ver = str(e.get("version"))
+        fname = "%s-%s%s.tgz" % (chart, ver, suffix)
+        want = prefix + "/" + fname
+        if list(e.get("urls") or []) != [want]:
+            print("entry %s-%s: its url is not %s: refused" % (chart, ver, want), file=sys.stderr)
+            bad = True
+            continue
+        digest = hashlib.sha256()
+        try:
+            with open(os.path.join(mirror, fname), "rb") as fh:
+                for block in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(block)
+        except OSError:
+            print("%s: cannot be read in the mirror: refused" % fname, file=sys.stderr)
+            bad = True
+            continue
+        if e.get("digest") != digest.hexdigest():
+            print("%s: its digest in the index is not the SHA-256 of the mirror file: refused" % fname, file=sys.stderr)
+            bad = True
+            continue
+        key = "%s-%s" % (chart, ver)
+        if key not in have:
+            print(key)
+sys.exit(1 if bad else 0)
+' "$served" "$gen/index.yaml" "$mirror" "$suffix" "${HELM_REPO_BASEURL}/${sub}") || {
+        echo -e "\e[31mPublish\e[0m refused: the index of $sub does not match its staged packages (url or digest): nothing published" >&2
+        rm -f "$served"
+        return 1
+    }
+    rm -f "$served"
+    while IFS= read -r base <&3; do
+        [[ -z "$base" ]] && continue
+        name=${base%"$suffix"}
+        chart=${name%-*}; ver=${name##*-}; major=${ver%%.*}
+        if [[ "$sub" == noschema ]]; then
+            echo -e "\e[31mPublish\e[0m refused: $base would enter noschema, which is frozen: nothing published" >&2
+            bad=1; continue
+        elif [[ "$sub" == "$HELM_REPO_SUBDEV" ]]; then
+            partner=""
+        elif [[ "$sub" == "$HELM_REPO_SUBDEFAULT" ]]; then
+            partner=$major
+        elif [[ "$major" == "$sub" ]]; then
+            partner=$HELM_REPO_SUBDEFAULT
+        else
+            echo -e "\e[31mPublish\e[0m refused: $name cannot be in $sub (a line holds the versions of its major)" >&2
+            bad=1; continue
+        fi
+        ok=0; total=0; states=""; local_diff=0
+        for repo in "$sub" ${partner:+"$partner"}; do
+            for ext in tgz tgz.prov; do
+                key="$repo/$base.$ext"; lfile="$HELM_REPO_LOCALSYNC/$repo/$base.$ext"
+                total=$((total + 1))
+                if [[ ! -f "$lfile" ]]; then states+=" $key:not-in-mirror"; continue; fi
+                awsS3ObjectIdentical "$lfile" "$HELM_REPO_AWSBUCKET" "$key" </dev/null >/dev/null 2>&1; rc=$?
+                case $rc in
+                    0) ok=$((ok + 1));;
+                    3) states+=" $key:absent";;
+                    1) states+=" $key:other-bytes";;
+                    *) states+=" $key:unknown";;
+                esac
+            done
+        done
+        if [[ -n "$partner" ]]; then
+            for ext in tgz tgz.prov; do
+                a="$HELM_REPO_LOCALSYNC/$sub/$base.$ext"; b="$HELM_REPO_LOCALSYNC/$partner/$base.$ext"
+                if [[ -f "$a" && -f "$b" ]] && ! cmp -s -- "$a" "$b"; then local_diff=1; fi
+            done
+        fi
+        if [[ $local_diff -ne 0 ]]; then
+            echo -e "\e[31mPublish\e[0m refused: the local copies of $name in $sub and $partner differ: a pair has the same bytes in both: nothing published" >&2
+            bad=1
+        fi
+        if [[ $ok -ne $total ]]; then
+            echo -e "\e[31mPublish\e[0m refused: $name is not a complete identical pair on the bucket ($ok of $total objects identical:$states). Nothing is uploaded and no index is generated. Release it again at a new version, or the owner runs make sync-push." >&2
+            bad=1
+        fi
+    done 3<<< "$entering"
+    [[ $bad -eq 0 ]] || return 1
+    # the directory of the copy of the index exists before anything goes out: a new line would otherwise fail after the stable push
+    mkdir -p -- "${HELM_REPO_LOCALIDX}/${sub}" || return 1
+    cp -- "$gen/index.yaml" "$out/index.yaml" || return 1
+    if [[ -L "$mirror/artifacthub-repo.yml" || ( -e "$mirror/artifacthub-repo.yml" && ! -f "$mirror/artifacthub-repo.yml" ) ]]; then
+        echo -e "\e[31mPublish\e[0m refused: $mirror/artifacthub-repo.yml is not a regular file: nothing published" >&2
+        return 1
+    fi
+    if [[ -f "$mirror/artifacthub-repo.yml" ]]; then
+        cp -- "$mirror/artifacthub-repo.yml" "$out/artifacthub-repo.yml" || return 1
+    fi
+    echo -e "\e[36mPublish\e[0m every version that $sub adds is complete on the bucket (identical by SHA-256)"
+}
+
+# Publish stable, the line of its MAJOR, and noschema when it is asked for, then push to git. Every repository is checked (phase A, publishEnteringCheck)
+# before anything is uploaded, copied, committed or pushed (HP1 v3, MF1): a refusal of any of them leaves S3 and git as they were.
 function routerPublish {
-    releaseSigningRequired || return 1
-    # A publish merges devel into master and pushes both: only from the work branch. And each repository is refreshed only if the one before was accepted
-    # (a refused stable index must not be followed by the upload, the commit, the merge and the push of release-N): the router has no `set -e`.
-    releaseOnWorkBranch || return 1
-    # The packages of every repository are checked (pairs, signer, other bytes) BEFORE the first index goes out: no commit, merge or push of the stable index when release-N holds a half pair
+    publishWithStage publishRepositories
+}
+
+function publishRepositories {
     local sub
+    releaseSigningRequired || return 1
+    # A publish merges devel into master and pushes both: only from the work branch. The router has no `set -e`: each step checks its status.
+    releaseOnWorkBranch || return 1
     awsAccessCheck || return 1
     for sub in "$HELM_REPO_SUBDEFAULT" "$STABLE_MAINRELEASE"; do
-        awsS3UploadNewPackages "$HELM_REPO_LOCALSYNC/$sub" "$sub" "$HELM_REPO_AWSBUCKET" check || { echo -e "\e[36mPublish\e[0m a package of $sub is refused: no index was generated, nothing is published" >&2; return 1; }
+        publishEnteringCheck "$sub" || { echo -e "\e[36mPublish\e[0m refused: no index was generated, nothing is uploaded or published" >&2; return 1; }
     done
-    doHelmrepositoryRefresh "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_BASEURL" Publish 36 || return 1
     # noschema is a frozen legacy repository (18.11.71): it is only regenerated when explicitly asked for
     if [[ "${HELM_REPO_REPUBLISH_NOSCHEMA:-false}" == "true" ]]; then
-        doHelmrepositoryRefresh noschema            noschema                "$HELM_REPO_BASEURL" Publish 36 || return 1
+        publishEnteringCheck noschema || { echo -e "\e[36mPublish\e[0m refused: noschema is not re-indexed: nothing published" >&2; return 1; }
+    fi
+    doHelmrepositoryRefresh "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_BASEURL" Publish 36 || return 1
+    if [[ "${HELM_REPO_REPUBLISH_NOSCHEMA:-false}" == "true" ]]; then
+        doHelmrepositoryRefresh noschema noschema "$HELM_REPO_BASEURL" Publish 36 || return 1
     fi
     doHelmrepositoryRefresh "release-$STABLE_MAINRELEASE" "$STABLE_MAINRELEASE" "$HELM_REPO_BASEURL" Publish 36 || return 1
 }
@@ -783,7 +1012,13 @@ function routerArchiveLegacy {
 # Publish the devel sub-repo only (S3 devel path + docs/repos/devel/index.yaml).
 # Called from devel branch; does not touch stable/noschema/release-XX repos.
 function routerPublishDevel {
+    publishWithStage publishDevelRepository
+}
+
+function publishDevelRepository {
     releaseSigningRequired || return 1
+    awsAccessCheck || return 1
+    publishEnteringCheck "$HELM_REPO_SUBDEV" || return 1
     doHelmrepositoryRefresh "$HELM_REPO_SUBDEV" "$HELM_REPO_SUBDEV" "$HELM_REPO_BASEURL" Publish 36 no
 }
 
@@ -1322,7 +1557,22 @@ function doHelmrepositoryGenerate {
     local subrepo=${2:-$HELM_REPO_SUBDEFAULT}
     local path="$HELM_REPO_LOCALSYNC/${subrepo}"
     local helmrepourl="${3:-$HELM_REPO_BASEURL}"
-    local served code
+    local action=${4:-Publish}
+    local served code out
+    if [[ "$action" != "Archive" ]]; then
+        # HP1 v3 (MF1): a publish copies, uploads and commits the index that publishEnteringCheck generated and checked in the stage. It is
+        # never generated a second time, so no file added to the mirror in between reaches it.
+        out="${PUBLISH_STAGE:-}/${subrepo}/out"
+        if [[ -z "${PUBLISH_STAGE:-}" || ! -f "$out/index.yaml" ]]; then
+            echo -e "\e[31mGenerate\e[0m no checked index of ${subrepo} in the stage: nothing published" >&2
+            return 1
+        fi
+        echo -e "\e[36mCopy\e[0m checked index of ${subrepo} → ${HELM_REPO_LOCALIDX}/${subrepo}"
+        cp -- "$out/index.yaml" "${HELM_REPO_LOCALIDX}/${subrepo}/index.yaml" || return 1
+        awsS3PublishIndexUpload "$out" "${subrepo}" || return 1
+        return 0
+    fi
+    # Archive: unchanged here (SG1a decides its rule): the index of the mirror is generated and the packages are synced
     # The index users get now (ADR-0009, WP-0002): the new one must keep every version of it, with its digest and its urls. A 404 is only
     # accepted for a repository that has no local index either (a new one); any other answer refuses the publish before anything is uploaded.
     served=$(mktemp) || return 1
@@ -1336,18 +1586,14 @@ function doHelmrepositoryGenerate {
         rm -f "$served"
         return 1
     fi
-    local keep_args=()
-    if [[ "$subrepo" == "$HELM_REPO_SUBDEFAULT" ]]; then
-        # The stable index serves the reviewed keep-list only (STABLE_KEEP_* in .tools/config): the packages of the mirror that are not in it
-        # (brought back by a sync-pull, for instance) are not indexed, and the guard accepts the removal of exactly the versions it leaves out
-        stableKeepIndex "$path" "${helmrepourl}/${subrepo}" || { [[ -n "$served" ]] && rm -f "$served"; return 1; }
-        keep_args=(--keep-list "$PROJECT_LIBPATH/stable-keep.txt")
-    else
-        echo -e "\e[36mGenerate\e[0m helm index for ${helmrepourl}/${subrepo} from ${path}"
-        helm repo index --url "${helmrepourl}/${subrepo}" "${path}"
+    echo -e "\e[36mGenerate\e[0m helm index for ${helmrepourl}/${subrepo} from ${path}"
+    if ! helm repo index --url "${helmrepourl}/${subrepo}" "${path}"; then
+        echo -e "\e[31mGenerate\e[0m helm cannot index ${path}: nothing archived" >&2
+        [[ -n "$served" ]] && rm -f "$served"
+        return 1
     fi
     if [[ -n "$served" ]]; then
-        python3 -I "$PROJECT_LIBPATH/index-guard.py" "$served" "${path}/index.yaml" "${keep_args[@]}" ${INDEX_ALLOW_REMOVE:+--allow-remove "$INDEX_ALLOW_REMOVE"} || {
+        python3 -I "$PROJECT_LIBPATH/index-guard.py" "$served" "${path}/index.yaml" ${INDEX_ALLOW_REMOVE:+--allow-remove "$INDEX_ALLOW_REMOVE"} || {
             echo -e "\e[31mGenerate\e[0m the new index of ${subrepo} would lose or change a served version: nothing published (this mirror may be incomplete: run sx-helm syncfroms3)" >&2
             rm -f "$served"
             return 1
@@ -1355,7 +1601,7 @@ function doHelmrepositoryGenerate {
         rm -f "$served"
     fi
     echo -e "\e[36mCopy\e[0m ${path}/index.yaml → ${HELM_REPO_LOCALIDX}/${subrepo}"
-    cp "${path}/index.yaml" "${HELM_REPO_LOCALIDX}/${subrepo}/index.yaml"
+    cp "${path}/index.yaml" "${HELM_REPO_LOCALIDX}/${subrepo}/index.yaml" || return 1
     awsS3SyncUpload "${path}" "${subrepo}"
 }
 
@@ -1376,29 +1622,28 @@ function routerStableKeep {
         --majors "$STABLE_KEEP_MAJORS" --pins "$PROJECT_PATH" --write "$PROJECT_LIBPATH/stable-keep.txt" || return 1
     git -C "$PROJECT_PATH" diff --stat -- "$PROJECT_LIBPATH/stable-keep.txt"
     echo -e "\e[36mKeep\e[0m review the versions that leave (-) and enter (+) the stable index: git diff .tools/stable-keep.txt, then commit it"
+    stableKeepWarnHalf
 }
 
-# Build $1/index.yaml (url $2) from the packages of the keep-list only: they are linked into a directory next to the mirror (never inside
-# $1, which is uploaded), indexed there, and the index is moved into $1. A version of the list without its package stops the publish.
-function stableKeepIndex {
-    local path=$1 url=$2 staging name status=0
-    stableKeepCheck || return 1
-    staging=$(mktemp -d "$HELM_REPO_LOCALSYNC/.stable-index.XXXXXX") || return 1
+# HP1: a keep-list version that is stable only (no copy in the mirror of the line of its MAJOR) and that the committed stable index does not serve yet
+# enters the stable index as a half pair: named here (a warning, the list is reviewed as it is), and a publish refuses it before any index goes out.
+function stableKeepWarnHalf {
+    local name major served
+    served=$(git -C "$PROJECT_PATH" show "HEAD:docs/repos/stable/index.yaml" 2>/dev/null) || served=""
     while read -r name; do
         [[ -z "$name" || "$name" == \#* ]] && continue
-        if [[ ! -f "$path/$name.tgz" ]]; then
-            echo -e "\e[31mGenerate\e[0m $name is in the keep-list but $path/$name.tgz is missing: run sync-pull first, nothing published" >&2
-            status=1
-            break
+        major=${name##*-}; major=${major%%.*}
+        [[ -f "$HELM_REPO_LOCALSYNC/$major/$name.tgz" ]] && continue
+        if ! python3 -I -c '
+import sys, yaml
+chart, ver = sys.argv[1], sys.argv[2]
+loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+d = yaml.load(sys.stdin.read(), Loader=loader) or {}
+sys.exit(0 if any(str(e.get("version")) == ver for e in ((d.get("entries") or {}).get(chart) or [])) else 1)
+' "${name%-*}" "${name##*-}" <<<"$served"; then
+            echo -e "\e[33mKeep\e[0m WARN $name is stable only (no copy in $HELM_REPO_LOCALSYNC/$major) and the committed stable index does not serve it: a publish refuses it (a half pair)" >&2
         fi
-        ln "$path/$name.tgz" "$staging/$name.tgz" 2>/dev/null || cp -p "$path/$name.tgz" "$staging/$name.tgz" || { status=1; break; }
     done < "$PROJECT_LIBPATH/stable-keep.txt"
-    if [[ $status -eq 0 ]]; then
-        echo -e "\e[36mGenerate\e[0m helm index for $url from the keep-list ($(grep -cv '^#' "$PROJECT_LIBPATH/stable-keep.txt") versions)"
-        helm repo index --url "$url" "$staging" && mv "$staging/index.yaml" "$path/index.yaml" || status=1
-    fi
-    rm -rf -- "$staging"
-    return $status
 }
 
 function doHelmrepositoryRefresh {
@@ -1988,7 +2233,7 @@ function releaseUploadAll {
 # failed or was never attempted), so that the mirror stays equal to the bucket and a later publish cannot index a package S3 does not have.
 # A copy that was uploaded stays (it is in the bucket), and so does a file that was in the mirror before the run. The copy of the upload that
 # failed is looked up in the bucket first: a put that failed after the object landed (a timeout) must not cost the mirror a key the bucket has
-# (identical bytes: kept as uploaded; other bytes or absent: removed; cannot tell: kept, a later publish creates it or stops on it). The
+# (identical bytes: kept as uploaded; other bytes or absent: removed; cannot tell: kept, and the next publish checks it before any index goes out). The
 # package and its .prov left in the chart directory by this run are removed too (exact names). Then say, for each key, where it is, and which
 # command releases the chart again ($1 chart, $2 the next version: the version of this run is committed and may be half published, a package
 # already in the bucket is never replaced, $3 the package name).
@@ -2010,7 +2255,7 @@ function releaseUploadReport {
                 if [[ "$status" -eq 0 ]]; then
                     echo "  $key: $what, but the bucket holds these very bytes: kept in the mirror" >&2
                 elif [[ "$status" -eq 2 ]]; then
-                    echo "  $key: $what, the bucket could not be read to tell: kept in the mirror (make publish creates it or stops on it)" >&2
+                    echo "  $key: $what, the bucket could not be read to tell: kept in the mirror (the owner checks it: make publish creates nothing, and it refuses a version it adds that is not complete on the bucket)" >&2
                 elif [[ "${up_made[$i]}" == yes ]]; then
                     rm -f -- "${up_file[$i]}"
                     echo "  $key: $what, removed from the mirror" >&2
@@ -2027,7 +2272,7 @@ function releaseUploadReport {
     local n_up=0 n_all=${#up_file[@]}
     for i in "${!up_file[@]}"; do [[ "${up_state[$i]}" == uploaded ]] && n_up=$((n_up + 1)); done
     [[ $n_up -gt 0 ]] && echo -e "  \e[31mHALF PUBLISHED\e[0m: $n_up of $n_all object(s) of $1 are in the bucket, a version that is never released in full: release the chart again at a new version, and do not tag it" >&2
-    echo "  do not run make publish while a half published version is in the bucket: make publish does not refuse it, and the stable index keeps every stable-only version (stable-keep rule 4), so it would be served: the owner decides (CLAUDE.md, Repository version)" >&2
+    echo "  do not run make publish while a half published version is in the bucket: make publish refuses it while its new index would add it (a version the stable index already serves is not checked again), and the stable index keeps every stable-only version (stable-keep rule 4): the owner decides (CLAUDE.md, Repository version)" >&2
     if [[ -n "${RELEASE_BATCH_RUN:-}" && -z "${RELEASE_WAVE:-}" ]]; then
         echo -e "  this chart is part of a run of several charts (no batch file, repo-release not written): a single-chart release is refused above it. The owner decides (CLAUDE.md, Abandoning a batch)" >&2
     elif [[ -n "${RELEASE_WAVE:-}" ]] || git -C "$PROJECT_PATH" cat-file -e HEAD:.tools/release-batch 2>/dev/null; then

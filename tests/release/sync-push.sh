@@ -22,6 +22,16 @@ mk() { mkdir -p "$M/$1"; printf '%s' "$3" > "$M/$1/$2.tgz"; prov "$M/$1/$2.tgz.p
 bucketcopy() { mkdir -p "$(dirname "$B/$1")"; cp -- "$2" "$B/$1"; openssl dgst -sha256 -binary "$B/$1" | base64 -w0 > "$B/$1.sha256"; }
 pair() { mk stable "$1" "$2"; mk 21 "$1" "$2"; }
 puts() { grep -c 'put-object' "$W/aws.log"; }
+baseu() { ( source "$W/repo/.tools/config"; echo "$HELM_REPO_BASEURL" ); }
+shaof() { sha256sum "$1" | cut -d' ' -f1; }
+# gen_index <repo> <chart> <version>...: the index that helm writes for these packages of the mirror repository (digests, urls)
+gen_index() {
+  local repo=$1 chart=$2 v; shift 2
+  echo 'apiVersion: v1'; echo 'entries:'; echo "  $chart:"
+  for v in "$@"; do
+    echo "  - version: $v"; echo "    digest: $(shaof "$M/$repo/$chart-$v.tgz")"; echo "    urls: [$(baseu)/$repo/$chart-$v.tgz]"
+  done
+}
 bucketput() { mkdir -p "$(dirname "$B/$1")"; printf '%s' "$2" > "$B/$1"; openssl dgst -sha256 -binary "$B/$1" | base64 -w0 > "$B/$1.sha256"; }
 push() { RELEASE_CONFIRM_S3_PUSH=${CONFIRM:-yes} INTERACTIVE=false run eval "$STUBS"'; routerSyncToS3' > "$W/o" 2>&1; rc=$?; }
 
@@ -178,9 +188,58 @@ run eval 'SXHELM_SIGN=enabled; '"$STUBS"'; releasePairCheck() { printf tampered 
 check "[[ \"\$(cat $B/stable/pair-21.3.1.tgz)\" == pkg ]]" "publish uploads the checked private copy, not the file of the mirror that changed after the check (rc=$rc)"
 
 # publish checks the packages of stable AND the line before it generates, commits or uploads the first index
-newrepo; mk stable pair-21.3.1 "pkg"; mk 21 pair-21.3.1 "pkg"; printf 'lone' > "$M/21/lone-21.3.9.tgz"; idx; head0=$(G rev-parse HEAD)
-run eval 'SXHELM_SIGN=enabled; '"$STUBS"'; routerPublish' > "$W/o" 2>&1; rc=$?
-check "[[ $rc -ne 0 && \"\$(G rev-parse HEAD)\" == \"$head0\" && -z \"\$(G status --porcelain)\" && ! -e $B/stable/pair-21.3.1.tgz && ! -e $B/stable/index.yaml ]] && grep -q 'a package of 21 is refused' '$W/o'" "a half pair in the line repository stops the publish before the stable index is generated, committed or uploaded (rc=$rc)"
+newrepo; mk stable pair-21.3.1 "pkg"; mk 21 pair-21.3.1 "pkg"; printf 'lone' > "$M/21/lone-21.3.9.tgz"; idx
+: > "$W/repo/.tools/stable-keep.txt"; G add -- .tools/stable-keep.txt; G commit -q -m "the keep-list"; head0=$(G rev-parse HEAD)
+printf 'apiVersion: v1\nentries:\n  lone:\n  - version: 21.3.9\n    digest: %s\n    urls: [%s/21/lone-21.3.9.tgz]\n' "$(printf lone | sha256sum | cut -d' ' -f1)" "$(baseu)" > "$W/gen-lone.yaml"
+# the stable keep-list check is stubbed: this fixture packages are not charts (stable-keep.py reads their Chart.yaml); the line check is the one under test
+FAKE_HELM_INDEX_21="$W/gen-lone.yaml" run eval 'SXHELM_SIGN=enabled; '"$STUBS"'; stableKeepCheck() { return 0; }; routerPublish' > "$W/o" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(G rev-parse HEAD)\" == \"$head0\" && -z \"\$(G status --porcelain)\" && ! -e $B/stable/pair-21.3.1.tgz && ! -e $B/stable/index.yaml ]] && grep -q 'lone-21.3.9 is not a complete identical pair on the bucket' '$W/o'" "a half pair in the line repository stops the publish before the stable index is generated, committed or uploaded (rc=$rc)"
+
+# HP1 v3 (M13): publish-devel refuses an incomplete devel version: nothing put, nothing pushed
+newrepo; mk devel demo-21.3.8 "devel pkg"; gen_index devel demo 21.3.8 > "$W/gen-devel.yaml"
+FAKE_HELM_INDEX_devel="$W/gen-devel.yaml" run eval "$STUBS"'; routerPublishDevel' > "$W/o" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \$(puts) -eq 0 && ! -s '$W/push.log' ]] && grep -q 'demo-21.3.8 is not a complete identical pair on the bucket (0 of 2' '$W/o'" "M13: publish-devel refuses an incomplete devel version: nothing put, nothing pushed (rc=$rc)"
+
+# HP1 v3: a whole routerPublish with complete entering versions goes through: stable, then the line, each index the one that was checked
+newrepo; mk stable demo-21.3.8 "pkg8"; mk 21 demo-21.3.8 "pkg8"; idx
+for k in stable/demo-21.3.8.tgz stable/demo-21.3.8.tgz.prov 21/demo-21.3.8.tgz 21/demo-21.3.8.tgz.prov; do bucketcopy "$k" "$M/$k"; done
+printf 'demo-21.3.8\n' > "$W/repo/.tools/stable-keep.txt"; G add -- .tools/stable-keep.txt; G commit -q -m "the keep-list"
+gen_index stable demo 21.3.8 > "$W/gen-stable.yaml"; gen_index 21 demo 21.3.8 > "$W/gen-21.yaml"
+FAKE_HELM_INDEX_stable="$W/gen-stable.yaml" FAKE_HELM_INDEX_21="$W/gen-21.yaml" run eval "$STUBS"'; stableKeepCheck() { return 0; }; routerPublish' > "$W/o" 2>&1; rc=$?
+check "[[ $rc -eq 0 ]] && [[ \$(puts) -eq 2 ]] && grep -q 'stable/index.yaml' '$W/aws.log' && grep -q '21/index.yaml' '$W/aws.log' && grep -q 'version: 21.3.8' '$W/repo/docs/repos/21/index.yaml' && [[ -s '$W/push.log' ]]" "a whole routerPublish with complete entering versions goes through: two index files put, the checked index committed, pushed (rc=$rc)"
+
+# HP1 v3: two entering versions, the later one incomplete: the whole publish is refused before anything is put or pushed
+newrepo; mk stable demo-21.3.8 "pkg8"; mk 21 demo-21.3.8 "pkg8"; mk stable demo-21.3.9 "pkg9"; mk 21 demo-21.3.9 "pkg9"; idx
+for k in stable/demo-21.3.8.tgz stable/demo-21.3.8.tgz.prov 21/demo-21.3.8.tgz 21/demo-21.3.8.tgz.prov stable/demo-21.3.9.tgz stable/demo-21.3.9.tgz.prov; do bucketcopy "$k" "$M/$k"; done
+printf 'demo-21.3.8\ndemo-21.3.9\n' > "$W/repo/.tools/stable-keep.txt"; G add -- .tools/stable-keep.txt; G commit -q -m "the keep-list"
+gen_index stable demo 21.3.8 21.3.9 > "$W/gen-stable.yaml"; gen_index 21 demo 21.3.8 21.3.9 > "$W/gen-21.yaml"
+FAKE_HELM_INDEX_stable="$W/gen-stable.yaml" FAKE_HELM_INDEX_21="$W/gen-21.yaml" run eval "$STUBS"'; stableKeepCheck() { return 0; }; routerPublish' > "$W/o" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \$(puts) -eq 0 && ! -s '$W/push.log' ]] && grep -q 'demo-21.3.9 is not a complete identical pair on the bucket (2 of 4' '$W/o'" "two entering versions, the later incomplete: refused, nothing put, nothing pushed (rc=$rc)"
+
+# HP1 v3: the noschema check runs before the stable publish pushes: an entering noschema version refuses the whole publish
+newrepo; mk stable demo-21.3.8 "pkg8"; mk 21 demo-21.3.8 "pkg8"; mk noschema legacy-18.11.72-noschema "legacy"; idx
+for k in stable/demo-21.3.8.tgz stable/demo-21.3.8.tgz.prov 21/demo-21.3.8.tgz 21/demo-21.3.8.tgz.prov; do bucketcopy "$k" "$M/$k"; done
+printf 'demo-21.3.8\n' > "$W/repo/.tools/stable-keep.txt"; G add -- .tools/stable-keep.txt; G commit -q -m "the keep-list"
+gen_index stable demo 21.3.8 > "$W/gen-stable.yaml"; gen_index 21 demo 21.3.8 > "$W/gen-21.yaml"
+printf 'apiVersion: v1\nentries:\n  legacy:\n  - version: 18.11.72\n    digest: %s\n    urls: [%s/noschema/legacy-18.11.72-noschema.tgz]\n' "$(shaof "$M/noschema/legacy-18.11.72-noschema.tgz")" "$(baseu)" > "$W/gen-noschema.yaml"
+FAKE_HELM_INDEX_stable="$W/gen-stable.yaml" FAKE_HELM_INDEX_21="$W/gen-21.yaml" FAKE_HELM_INDEX_noschema="$W/gen-noschema.yaml" run eval "$STUBS"'; stableKeepCheck() { return 0; }; HELM_REPO_REPUBLISH_NOSCHEMA=true; routerPublish' > "$W/o" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \$(puts) -eq 0 && ! -s '$W/push.log' ]] && grep -q 'would enter noschema, which is frozen' '$W/o'" "an entering noschema version refuses the whole publish before the stable push (rc=$rc)"
+
+# v3: F1 for make publish too
+# HP1 v3 (a): a new line whose docs directory is absent passes: phase A creates the directory, then the checked index is copied, put (one object) and committed
+newrepo; mk stable demo-21.3.8 "pkg8"; mk 21 demo-21.3.8 "pkg8"
+for k in stable/demo-21.3.8.tgz stable/demo-21.3.8.tgz.prov 21/demo-21.3.8.tgz 21/demo-21.3.8.tgz.prov; do bucketcopy "$k" "$M/$k"; done
+gen_index 21 demo 21.3.8 > "$W/gen-21.yaml"; rm -rf "$W/repo/docs/repos/21"
+FAKE_HELM_INDEX_21="$W/gen-21.yaml" run publishWithStage eval 'publishEnteringCheck 21 && doHelmrepositoryRefresh release-21 21 "$HELM_REPO_BASEURL" Publish 36 no' > "$W/na" 2>&1; rc=$?
+check "[[ $rc -eq 0 && \$(puts) -eq 1 ]] && grep -q 'put-object.*--key 21/index.yaml' '$W/aws.log' && grep -q 'version: 21.3.8' '$W/repo/docs/repos/21/index.yaml' && [[ -s '$W/push.log' ]]" "HP1 v3 (a): a new line with no docs directory passes: the directory is created, one index object is put, the checked index is committed (rc=$rc)"
+
+# HP1 v3 (c): a dangling symlink where the docs directory of the line goes refuses in phase A: no put, no copy, no commit, no push
+newrepo; mk stable demo-21.3.8 "pkg8"; mk 21 demo-21.3.8 "pkg8"
+for k in stable/demo-21.3.8.tgz stable/demo-21.3.8.tgz.prov 21/demo-21.3.8.tgz 21/demo-21.3.8.tgz.prov; do bucketcopy "$k" "$M/$k"; done
+gen_index 21 demo 21.3.8 > "$W/gen-21.yaml"; mkdir -p "$W/repo/docs/repos"; ln -s "$W/nowhere-21" "$W/repo/docs/repos/21"
+head0=$(G rev-parse HEAD)
+FAKE_HELM_INDEX_21="$W/gen-21.yaml" run publishWithStage eval 'publishEnteringCheck 21 && doHelmrepositoryRefresh release-21 21 "$HELM_REPO_BASEURL" Publish 36 no' > "$W/nc" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \$(puts) -eq 0 && ! -s '$W/push.log' && \"\$(G rev-parse HEAD)\" == \"$head0\" && -L '$W/repo/docs/repos/21' && ! -e '$W/nowhere-21' ]] && ! grep -q 'Copy' '$W/nc'" "HP1 v3 (c): a dangling symlink in place of the line docs directory refuses in phase A: no put, no copy, no commit, no push (rc=$rc)"
 
 # v3: F1 for make publish too: the new pairs of stable and of the line of the MAJOR must have the same bytes, and a pair of another line is never the partner
 PUB21='SXHELM_SIGN=enabled; '"$STUBS"'; awsS3SyncUpload "$W/repo/.reposync/21" 21'
