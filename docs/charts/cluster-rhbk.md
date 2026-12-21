@@ -63,7 +63,7 @@ Complete deployment of a project with the following characteristics, using the `
 - 1 **namespace:** named **default-rhbk** without constraints
 - 1 **operator:** named **rhbk-operator** configured with
   - The **stable-v26.6** channel of the redhat catalog, manual install plan approval
-  - The **v26.6.9-opr.1** version
+  - The **v26.6.10-opr.1** version
   - Deployed under the **default-rhbk** project (OwnNamespace OperatorGroup)
 - 1 **database:** named **startx-postgresql** (development only), PostgreSQL 16, a **2Gi** data volume
 - 1 **keycloak:** named **startx** configured with
@@ -265,6 +265,10 @@ To upgrade, approve that pending install plan. Changing `operator.subscription.v
 upgrade. Afterwards, set `operator.subscription.version` to the installed release so that a fresh installation gets the
 same version. For a new minor stream, change `operator.subscription.operator.channel` first. If the `Keycloak` uses the
 default image, the operator upgrade also upgrades Keycloak, so back up the database first.
+
+The pinned operator version is **v26.6.10-opr.1**, a Red Hat critical security update (26.6.10). The pin acts only at the
+first installation. On an existing cluster with manual approval, the operator stays on its current version until someone
+approves the pending install plan for 26.6.10: that approval is what applies the fix, and this chart does not approve it.
 
 ```bash
 oc get installplan -n default-rhbk
