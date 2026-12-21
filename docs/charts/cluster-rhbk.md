@@ -345,3 +345,4 @@ that the operator deletes the objects it generated before it is removed.
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
+| 21.3.503 | 2026-12-21 | Red Hat critical security update 26.6.10: operator pin v26.6.10-opr.1. The pin acts only at the first install; on an existing cluster with manual approval the fix comes when the pending InstallPlan for 26.6.10 is approved |
