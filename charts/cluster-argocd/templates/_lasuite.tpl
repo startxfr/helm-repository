@@ -1,23 +1,24 @@
 {{/*
 Guard of the La Suite numerique root (values-aoa-lasuite.yaml): its variables (application.vars) and its perimeter. It is called at the top of the helm
 string of EVERY Application of that file and by the AppProject lasuite (templates/appproject.yaml: any AppProject named lasuite, or with `guard: true`), so
-that it also runs when no Application is rendered. It prints nothing and fails the whole render when:
+that it also runs when no Application is rendered. It prints nothing but the two namespaces it validated (YAML: templates/appproject.yaml renders the destinations of the AppProject from them, and from nothing else) and fails the whole render when:
 - a variable is not declared below, is not a plain string, holds a character other than printable ASCII (a line break of any kind, including NEL, LS and
   PS, a space or a control character), or holds a quote, a brace or a backslash (those would end the `values: |` block of the helm string and add a key
   such as valuesObject);
 - a required variable is empty or is not a valid name, or an optional one is set and is not valid. The values of s3Endpoint, s3SecretName, s3Region and
   bucketPrefix are never printed in an error (an endpoint can carry credentials);
 - the platform and the Suite namespaces are not two different, ordinary namespaces (not a namespace of the cluster or of the root, not the operator
-  namespace), or one of them is outside the namespaces that the AppProject lasuite allows. An empty namespace in the subject of a RoleBinding means the
+  namespace), or one of them does not start with lasuite- (the two namespaces of the variables are the only destinations added to the six). An empty namespace in the subject of a RoleBinding means the
   namespace of the binding itself: a ServiceAccount of that name created by a tenant would get the role. The operator namespace is not a variable: it is the
   fixed literal lasuite-operator below, created by an administrator before the first sync (README);
 - argocdNamespace is not the namespace of every Application and of the AppProject of the root: the label argocd.argoproj.io/managed-by that it
   gives to the namespaces lets the GitOps operator grant THAT instance its rights there, so it must be the instance that deploys the root;
 - the perimeter is not the one of the chart: the list of AppProjects is not exactly one project named lasuite, an Application is not in that project or
-  does not deploy to the cluster of the instance, the AppProject carries a key, a source repository, a cluster resource whitelist or a role other than the
-  ones frozen in cluster-argocd.lasuiteProject below, or a destination is not in-cluster or is neither an exact namespace outside the reserved ones nor
-  a pattern `<name>-*` whose prefix does not cross a reserved namespace, or the operator namespace is not an exact destination. Whoever writes a values file
-  or a valuesObject is a values author: freezing these fields here makes an overlay that widens the AppProject fail while the guard runs (the destinations are checked for their shape and their lasuite- prefix, not frozen: an overlay cannot make them wider than the shipped lasuite-* perimeter, but it can undo a narrowing).
+  does not deploy to the cluster of the instance, or the AppProject carries a key, a source repository, a cluster resource whitelist, a role or a list of
+  destinations other than the ones frozen in cluster-argocd.lasuiteProject below (the five operator namespaces and lasuite-operator, exact and in-cluster; an
+  overlay can neither add, drop, rename nor duplicate one). platformNamespace and suiteNamespace are not written in a values file: the chart adds each one as an
+  exact destination, from the values that this guard validated, and a value that does not start with lasuite- is refused. Whoever writes a values file or a
+  valuesObject is a values author: freezing these fields here makes an overlay that changes the AppProject fail while the guard runs.
 - an Application is not what the file writes: a chart other than the five of the root, a rev with a leading zero, a helm string with a key other than values at
   the left margin, a character other than printable ASCII or a template action other than {{ .vars.NAME }} (the guard call and a comment excepted), a
   destinationNamespace with another action, a syncPolicy that is not automated/syncOptions/retry, lacks CreateNamespace=false or FailOnSharedResource=true or holds
@@ -29,6 +30,19 @@ Context: the dict given to tpl, {vars, Values}.
 {{- define "cluster-argocd.lasuiteProject" -}}
 sourceRepos:
   - 'https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable'
+destinations:
+  - namespace: rhcertmanager-operator
+    server: https://kubernetes.default.svc
+  - namespace: default-cloudnativedb
+    server: https://kubernetes.default.svc
+  - namespace: opensearch-operator
+    server: https://kubernetes.default.svc
+  - namespace: openshift-cluster-node-tuning-operator
+    server: https://kubernetes.default.svc
+  - namespace: openshift-marketplace
+    server: https://kubernetes.default.svc
+  - namespace: lasuite-operator
+    server: https://kubernetes.default.svc
 clusterResourceWhitelist:
   - group: ''
     kind: Namespace
@@ -75,6 +89,22 @@ lasuite-opensearch-bindings-app: 0a2fb2951be0070b553b70ce9368fdbf9abf902ede5eff7
 lasuite-platform-app: 73cdec692d67b8848952ee380216066cbf6222dc0723c2a3b0bfdd4135268e08
 lasuite-suite-project: f769f51fea0ed543791fbc8350a69b3c902d0d9505d1c032106a69028998d23d
 lasuite-suite-app: fab7dd28296b5aa0dd386815cb9b7ca7aa9cef391ee45657380898e2a8576794
+{{- end -}}
+{{/*
+The destinations of the AppProject lasuite, as YAML (templates/appproject.yaml): the six frozen ones of cluster-argocd.lasuiteProject, then the two namespaces
+that the guard returned (platformNamespace, suiteNamespace), each as an exact destination on the cluster of the instance. The argument is the mapping that the
+guard returns, never application.vars. It fails on an error map (fromYaml) and on a value that is not a lasuite- namespace name, so a direct call cannot
+render a null destination. toYaml renders every value, so no namespace is spliced into text.
+*/}}
+{{- define "cluster-argocd.lasuiteDestinations" -}}
+{{- if hasKey . "Error" -}}{{- fail "cluster-argocd.lasuiteDestinations: the input is an error map (fromYaml), refused" -}}{{- end -}}
+{{- $dests := (fromYaml (include "cluster-argocd.lasuiteProject" .)).destinations -}}
+{{- range $k := list "platformNamespace" "suiteNamespace" -}}
+{{- $v := toString (index $ $k | default "") -}}
+{{- if not (regexMatch "^lasuite-[a-z0-9]([-a-z0-9]{0,53}[a-z0-9])?$" $v) -}}{{- fail (printf "cluster-argocd.lasuiteDestinations: %s is not a lasuite- namespace name" $k) -}}{{- end -}}
+{{- $dests = append $dests (dict "namespace" $v "server" "https://kubernetes.default.svc") -}}
+{{- end -}}
+{{- toYaml $dests -}}
 {{- end -}}
 {{- define "cluster-argocd.lasuiteGuard" -}}
 {{- $vars := .vars | default dict -}}
@@ -123,6 +153,7 @@ lasuite-suite-app: fab7dd28296b5aa0dd386815cb9b7ca7aa9cef391ee45657380898e2a8576
 {{- range $k, $v := dict "platformNamespace" $p "suiteNamespace" $s -}}
 {{- if or (has $v $reserved) (regexMatch $clusterNs $v) -}}{{- fail (printf "application.vars.%s (%s) is a namespace of the cluster or of the root: choose a namespace of its own" $k $v) -}}{{- end -}}
 {{- end -}}
+{{- range $k, $v := dict "platformNamespace" $p "suiteNamespace" $s -}}{{- if not (hasPrefix "lasuite-" $v) -}}{{- fail (printf "application.vars.%s (%s) must start with lasuite-: the namespaces of the root are lasuite-* names, and the AppProject lasuite allows exactly the two names of application.vars" $k $v) -}}{{- end -}}{{- end -}}
 {{- if eq $p $s -}}{{- fail (printf "application.vars platformNamespace (%s) and suiteNamespace (%s) must be two different namespaces, and not %s" $p $s $o) -}}{{- end -}}
 {{- if or (regexMatch "^(default|kube-.*|cert-manager.*)$" $a) (has $a (list "cnpg-system" "olm" "operators" "openshift-operators" "openshift-gitops-operator")) (and (hasPrefix "openshift" $a) (ne $a "openshift-gitops")) (has $a $fixed) (eq $a $o) (eq $a $p) (eq $a $s) -}}{{- fail (printf "application.vars.argocdNamespace (%s) is refused: it is a namespace of the cluster (default, kube-*, any openshift* but openshift-gitops, cert-manager*, cnpg-system, olm, operators) or one of the namespaces of the root (the operators, the platform, the Suite)" $a) -}}{{- end -}}
 {{- /* perimeter: one AppProject, named lasuite, frozen fields, safe destinations; every Application in it, on the cluster of the instance */ -}}
@@ -147,36 +178,7 @@ lasuite-suite-app: fab7dd28296b5aa0dd386815cb9b7ca7aa9cef391ee45657380898e2a8576
 {{- if and $v (kindIs "map" $v) $v.enabled -}}{{- fail (printf "%s.enabled must be false: the root renders nothing but the AppProject and the Applications" $sw) -}}{{- end -}}
 {{- end -}}
 {{- $incluster := "https://kubernetes.default.svc" -}}
-{{- $prefixes := list "openshift" "kube" "default" "cert-manager" "olm" "operators" "cnpg-system" "argocd" "opensearch" "rhcertmanager" $a -}}
-{{- $operatorExact := false -}}
-{{- range $d := $prj.destinations | default list -}}
-{{- $dns := toString ($d.namespace | default "") -}}
-{{- range $dk, $_ := $d -}}
-{{- if not (has $dk (list "namespace" "server")) -}}{{- fail (printf "AppProject lasuite: the destination key %s is not allowed (only namespace and server)" $dk) -}}{{- end -}}
-{{- end -}}
-{{- if ne ($d.server | default "") $incluster -}}{{- fail (printf "AppProject lasuite: the destination %q must be on %s" $dns $incluster) -}}{{- end -}}
-{{- if eq $dns $o -}}{{- $operatorExact = true -}}{{- end -}}
-{{- if contains "*" $dns -}}
-{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,40}[a-z0-9])?-\\*$" $dns) -}}{{- fail (printf "AppProject lasuite: the destination %q is not an exact namespace or a pattern of the form <name>-*" $dns) -}}{{- end -}}
-{{- $pre := trimSuffix "*" $dns -}}
-{{- range $r := $prefixes -}}
-{{- if or (hasPrefix $r $pre) (hasPrefix $pre $r) -}}{{- fail (printf "AppProject lasuite: the destination pattern %q crosses the reserved namespace family %s" $dns $r) -}}{{- end -}}
-{{- end -}}
-{{- else -}}
-{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $dns) -}}{{- fail (printf "AppProject lasuite: the destination %q is not a namespace name" $dns) -}}{{- end -}}
-{{- if and (not (has $dns $fixed)) (ne $dns $o) (or (has $dns $reserved) (regexMatch $clusterNs $dns)) -}}{{- fail (printf "AppProject lasuite: the destination %q is a namespace of the cluster or of the root that the root does not use" $dns) -}}{{- end -}}
-{{- end -}}
-{{- if and (not (has $dns $fixed)) (not (hasPrefix "lasuite-" $dns)) -}}{{- fail (printf "AppProject lasuite: the destination %q must start with lasuite- (or be one of the fixed namespaces of the root)" $dns) -}}{{- end -}}
-{{- end -}}
-{{- if not $operatorExact -}}{{- fail (printf "AppProject lasuite: the operator namespace %s must be an exact destination" $o) -}}{{- end -}}
-{{- range $k, $v := dict "platformNamespace" $p "suiteNamespace" $s -}}
-{{- $fits := false -}}
-{{- range $d := $prj.destinations | default list -}}
-{{- $re := printf "^%s$" (regexReplaceAll "\\\\\\*" (regexQuoteMeta (toString $d.namespace)) "[-a-z0-9.]*") -}}
-{{- if regexMatch $re $v -}}{{- $fits = true -}}{{- end -}}
-{{- end -}}
-{{- if not $fits -}}{{- fail (printf "application.vars.%s (%s) is outside the namespaces that the AppProject lasuite allows (its destinations, written in the values file)" $k $v) -}}{{- end -}}
-{{- end -}}
+{{- /* the destinations are frozen above (six, exact, in-cluster): nothing to check here. platformNamespace and suiteNamespace are the names validated in this guard: they are returned at the end, and templates/appproject.yaml adds them as exact destinations */ -}}
 {{- /* argocdNamespace is the namespace of the Argo CD instance that holds the Applications and the AppProject of this root */ -}}
 {{- $rootDefault := "" -}}
 {{- if .Values.project -}}{{- if .Values.project.project -}}{{- $rootDefault = .Values.project.project.name | default "" -}}{{- end -}}{{- end -}}
@@ -264,4 +266,6 @@ lasuite-suite-app: fab7dd28296b5aa0dd386815cb9b7ca7aa9cef391ee45657380898e2a8576
 {{- if not .Values.application.enabled -}}{{- fail "application.enabled must be true: with it false the root renders no Application, its parent Application prunes the 15 children, and those with a finalizer delete what they deployed" -}}{{- end -}}
 {{- $prjNs := $prj.namespace | default $rootDefault | default "openshift-gitops" -}}
 {{- if ne $prjNs $a -}}{{- fail (printf "AppProject lasuite is in the namespace %q, not in application.vars.argocdNamespace (%s): the Argo CD instance that deploys this root is the one that holds its AppProject" $prjNs $a) -}}{{- end -}}
+{{- /* the return: the two namespaces validated above, read by cluster-argocd.lasuiteDestinations (templates/appproject.yaml), its only consumer */ -}}
+{{- toYaml (dict "platformNamespace" $p "suiteNamespace" $s) -}}
 {{- end -}}

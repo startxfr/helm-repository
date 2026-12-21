@@ -154,10 +154,10 @@ check(spec0['clusterResourceWhitelist'] == [{'group': '', 'kind': 'Namespace'}, 
                                             {'group': 'apiextensions.k8s.io', 'kind': 'CustomResourceDefinition'}, {'group': 'admissionregistration.k8s.io', 'kind': 'ValidatingWebhookConfiguration'},
                                             {'group': 'lasuite.startx.fr', 'kind': 'SuitePlatform'}], 'the rendered AppProject has exactly the seven cluster kinds of the root (literals)')
 check(sorted(spec0) == ['clusterResourceWhitelist', 'description', 'destinations', 'roles', 'sourceRepos'], 'the rendered AppProject has no other field (no namespaceResourceWhitelist, sourceNamespaces...)')
-check(spec0['destinations'] == [{'namespace': n, 'server': INCLUSTER} for n in ['rhcertmanager-operator', 'default-cloudnativedb', 'opensearch-operator', 'openshift-cluster-node-tuning-operator', 'openshift-marketplace', 'lasuite-operator', 'lasuite-*']],
-      'the rendered AppProject has exactly these seven destinations on the cluster of the instance (literals)')
+check(spec0['destinations'] == [{'namespace': n, 'server': INCLUSTER} for n in ['rhcertmanager-operator', 'default-cloudnativedb', 'opensearch-operator', 'openshift-cluster-node-tuning-operator', 'openshift-marketplace', 'lasuite-operator', 'lasuite-prod', 'lasuite-prod-suite']],
+      'E1d: the rendered AppProject has exactly these eight destinations on the cluster of the instance: the six of the chart, then the two namespaces of application.vars')
 dests = {d['namespace'] for d in projects[0]['spec']['destinations']}
-check('lasuite-*' in dests and not any('{{' in x for x in dests), 'the AppProject destinations hold the pattern lasuite-* and no template')
+check(len(projects[0]['spec']['destinations']) == 8 and not any('*' in x or '{{' in x for x in dests), 'E1d: the AppProject destinations hold no pattern, no template and no duplicate')
 by = {a['metadata']['name']: a for a in apps}
 dups = []
 for a in apps:
@@ -562,11 +562,11 @@ check(not others, 'no other binding of any Application has the ServiceAccount %s
 # the AppProject: the exact destinations (no wildcard), nothing that would refuse a RoleBinding
 prj = projects[0]['spec']
 dest = [d['namespace'] for d in prj['destinations']]
-EXPECT = ['rhcertmanager-operator', 'default-cloudnativedb', 'opensearch-operator', 'openshift-cluster-node-tuning-operator', 'openshift-marketplace', 'lasuite-operator', 'lasuite-*']
-check(dest == EXPECT and '*' not in dest[:6], 'the AppProject destinations are the six exact namespaces (the operator namespace among them, none in openshift-gitops) and the one pattern lasuite-* (%s)' % ' '.join(dest))
+EXPECT = ['rhcertmanager-operator', 'default-cloudnativedb', 'opensearch-operator', 'openshift-cluster-node-tuning-operator', 'openshift-marketplace', 'lasuite-operator', 'lasuite-prod', 'lasuite-prod-suite']
+check(dest == EXPECT and '*' not in ' '.join(dest), 'E1d: the AppProject destinations are the six exact namespaces of the chart (the operator namespace among them, none in openshift-gitops) and the two namespaces of application.vars, no pattern (%s)' % ' '.join(dest))
 check(all(d['server'] == 'https://kubernetes.default.svc' for d in prj['destinations']), 'every destination of the AppProject is the cluster of the instance')
 prj_op = [d for d in yaml.safe_load_all(open(rendered_op)) if d and d['kind'] == 'AppProject'][0]['spec']
-check([d['namespace'] for d in prj_op['destinations']] == dest, 'the destinations of the AppProject are literal: they do not follow application.vars')
+check([d['namespace'] for d in prj_op['destinations']] == dest[:6] + ['lasuite-other', 'lasuite-other-suite'], 'E1d: the destinations of the AppProject follow application.vars (the --set render): the six of the chart, then its two namespaces')
 
 
 def allows_rolebinding(p):
@@ -670,7 +670,7 @@ for label, ch in (('a newline', '\n'), ('NEL (U+0085)', '\u0085'), ('LS (U+2028)
 for k in ('platformNamespace', 'suiteNamespace', 'argocdNamespace', 'platformName', 'domain', 's3SecretName'):
     check(fails({k: ''}, msg='is required and must be a valid name'), 'guard: an empty %s makes the render fail' % k)
 NSMSG = 'namespace of the cluster or of the root'
-OUTSIDE = 'outside the namespaces that the AppProject lasuite allows'
+OUTSIDE = 'must start with lasuite-'
 NAME = 'is required and must be a valid name'
 for label, ov, msg in (('platformNamespace equal to suiteNamespace', {'suiteNamespace': 'lasuite-prod'}, 'must be two different namespaces'),
                        ('operatorNamespace as a variable (it is a fixed literal now)', {'operatorNamespace': 'lasuite-operator'}, 'is not a variable of this root'),
@@ -769,10 +769,23 @@ sn = sn[:sn.index('```')]
 snip = os.path.join(os.path.dirname(vars_file), 'snippet.yaml')
 open(snip, 'w').write(sn)
 r = subprocess.run(['helm', 'template', 'lasuite', ARGOCD_CHART, '-f', aoa, '-f', vars_file, '-f', snip], capture_output=True, text=True)
-check(r.returncode == 0 and 'namespace: lasuite-prod-suite' in r.stdout, 'the snippet of the README upgrade paragraph renders as a values overlay (rc=%d %s)' % (r.returncode, r.stderr[:120].replace(chr(10), ' ')))
+SIX_OF_CHART = ['rhcertmanager-operator', 'default-cloudnativedb', 'opensearch-operator', 'openshift-cluster-node-tuning-operator', 'openshift-marketplace', 'lasuite-operator']
+
+
+def rendered_destinations(res):
+    """the namespaces of the destinations of the rendered AppProject, or None when the render failed"""
+    if res.returncode != 0:
+        return None
+    prjs = [d for d in yaml.safe_load_all(res.stdout) if d and d.get('kind') == 'AppProject']
+    return [x['namespace'] for x in prjs[0]['spec']['destinations']] if prjs else None
+
+
+# E1d v2: the snippet renders the exact destinations (the six of the chart, then the two namespaces of its variables), and a snippet with
+# another suiteNamespace renders nothing
+check(rendered_destinations(r) == SIX_OF_CHART + ['lasuite-prod', 'lasuite-prod-suite'], 'the snippet of the README upgrade paragraph renders the six destinations of the chart and its two namespaces (rc=%d %s)' % (r.returncode, r.stderr[:120].replace(chr(10), ' ')))
 open(snip, 'w').write(sn.replace('lasuite-prod-suite', 'team-suite'))
 r = subprocess.run(['helm', 'template', 'lasuite', ARGOCD_CHART, '-f', aoa, '-f', vars_file, '-f', snip], capture_output=True, text=True)
-check(r.returncode != 0 and 'must start with lasuite-' in r.stderr, 'the same snippet with a destination outside lasuite- is refused (the test of the snippet can fail)')
+check(r.returncode != 0 and 'must start with lasuite-' in r.stderr and rendered_destinations(r) is None, 'the same snippet with a suiteNamespace outside lasuite- is refused, and renders nothing')
 # T3 boundaries: the longest accepted values render (the 55, 31 and 254 character cases are in the table above)
 for k, v in (('bucketPrefix', 'a' * 54), ('s3Region', 'a' * 30), ('s3SecretName', '.'.join(['a' * 63, 'b' * 63, 'c' * 63, 'd' * 61]))):
     check(len(v) in (54, 30, 253) and render_with({k: v}).returncode == 0, 'guard: %s of %d characters renders (the longest accepted)' % (k, len(v)))
@@ -928,9 +941,7 @@ def templated_destination(d):
     d['argocd_project']['list'][0]['destinations'].append({'namespace': '{{ .vars.suiteNamespace }}', 'server': 'https://kubernetes.default.svc'})
 
 
-SHAPE = 'is not an exact namespace or a pattern of the form'
-CROSS = 'crosses the reserved namespace family'
-UNUSED = 'a namespace of the cluster or of the root that the root does not use'
+FROZEN_DEST = 'AppProject lasuite: destinations differs from the chart'
 APP_FACT = ('T1a repo is another repository while repoURL is the stable index (repo is read first)', 'T1b rev is master while targetRevision is exact (rev is read first)', 'T1c an empty repo (the schema refuses it: it would fall back to repoURL)', 'T1d an empty rev (the schema refuses it: it would fall back to targetRevision)', 'T2 a revision with an expression after the version', 'T2 a revision with a pre-release suffix', 'T2 a revision with a trailing newline', 'T2 a revision with a v prefix', 'an Application whose revision is a wildcard', 'an Application whose revision is a range', 'an Application whose revision is two numbers', 'an Application whose revision is a branch', 'an Application with a chart and a path', 'an Application with a revision and no chart', 'an Application that is a path source (no chart: another default repository)', 'an Application in the AppProject default', 'an Application with no project (the template default is cluster-admin)', 'an Application that deploys to another cluster')
 for label, mut, msg in (('a second AppProject', second_project, 'exactly one AppProject'),
                         ('an AppProject not named lasuite', renamed_project, 'must be named lasuite'),
@@ -938,39 +949,39 @@ for label, mut, msg in (('a second AppProject', second_project, 'exactly one App
                         ('an Application with no project (the template default is cluster-admin)', app_without_project, 'not in lasuite'),
                         ('an Application that deploys to another cluster', app_external, 'not to the cluster of the instance'),
                         ('argocd_project disabled', project_disabled, 'argocd_project.enabled must be true'),
-                        ('a destination namespace * in the AppProject', wide_destination, SHAPE),
-                        ('a destination pattern kube-* in the AppProject', kube_destination, CROSS),
-                        ('a destination with a name key', dest_key, 'the destination key name is not allowed'),
-                        ('a destination pattern o* in the AppProject', open_pattern, SHAPE),
-                        ('a destination pattern openshift-e*', dest_mut('openshift-e*'), SHAPE),
-                        ('a destination pattern kube-a*', dest_mut('kube-a*'), SHAPE),
-                        ('a destination pattern a*', dest_mut('a*'), SHAPE),
-                        ('a destination pattern lasuite* (no dash)', dest_mut('lasuite*'), SHAPE),
-                        ('a destination pattern default-*', dest_mut('default-*'), CROSS),
-                        ('a destination pattern opensearch-*', dest_mut('opensearch-*'), CROSS),
-                        ('a destination pattern olm-*', dest_mut('olm-*'), CROSS),
-                        ('a destination pattern openshift-gitops-*', dest_mut('openshift-gitops-*'), CROSS),
-                        ('an exact destination outside lasuite- (open-cluster-management)', dest_mut('open-cluster-management'), 'must start with lasuite-'),
-                        ('an exact destination outside lasuite- (team-a)', dest_mut('team-a'), 'must start with lasuite-'),
-                        ('a destination pattern outside lasuite- (team-a-*)', dest_mut('team-a-*'), 'must start with lasuite-'),
-                        ('a destination pattern openshift-x-*', dest_mut('openshift-x-*'), CROSS),
-                        ('a destination pattern cert-manager-x-*', dest_mut('cert-manager-x-*'), CROSS),
-                        ('a destination pattern cert-* (reverse: a prefix of cert-manager)', dest_mut('cert-*'), CROSS),
-                        ('a destination pattern operators-x-*', dest_mut('operators-x-*'), CROSS),
-                        ('a destination pattern cnpg-system-x-*', dest_mut('cnpg-system-x-*'), CROSS),
-                        ('a destination pattern cnpg-* (reverse: a prefix of cnpg-system)', dest_mut('cnpg-*'), CROSS),
-                        ('a destination pattern argocd-x-*', dest_mut('argocd-x-*'), CROSS),
-                        ('a destination pattern rhcertmanager-x-*', dest_mut('rhcertmanager-x-*'), CROSS),
-                        ('a destination pattern rhcertmanager-*', dest_mut('rhcertmanager-*'), CROSS),
-                        ('a destination pattern kube-x-*', dest_mut('kube-x-*'), CROSS),
-                        ('a destination pattern olm-x-*', dest_mut('olm-x-*'), CROSS),
-                        ('a destination pattern opensearch-x-*', dest_mut('opensearch-x-*'), CROSS),
-                        ('a destination pattern default-x-*', dest_mut('default-x-*'), CROSS),
-                        ('the exact destination kube-system', dest_mut('kube-system'), UNUSED),
-                        ('the exact destination openshift-etcd', dest_mut('openshift-etcd'), UNUSED),
-                        ('the exact destination argocd', dest_mut('argocd'), UNUSED),
-                        ('the exact destination cert-manager', dest_mut('cert-manager'), UNUSED),
-                        ('no exact destination for the operator namespace', no_operator_destination, 'must be an exact destination'),
+                        ('a destination namespace * in the AppProject', wide_destination, FROZEN_DEST),
+                        ('a destination pattern kube-* in the AppProject', kube_destination, FROZEN_DEST),
+                        ('a destination with a name key', dest_key, FROZEN_DEST),
+                        ('a destination pattern o* in the AppProject', open_pattern, FROZEN_DEST),
+                        ('a destination pattern openshift-e*', dest_mut('openshift-e*'), FROZEN_DEST),
+                        ('a destination pattern kube-a*', dest_mut('kube-a*'), FROZEN_DEST),
+                        ('a destination pattern a*', dest_mut('a*'), FROZEN_DEST),
+                        ('a destination pattern lasuite* (no dash)', dest_mut('lasuite*'), FROZEN_DEST),
+                        ('a destination pattern default-*', dest_mut('default-*'), FROZEN_DEST),
+                        ('a destination pattern opensearch-*', dest_mut('opensearch-*'), FROZEN_DEST),
+                        ('a destination pattern olm-*', dest_mut('olm-*'), FROZEN_DEST),
+                        ('a destination pattern openshift-gitops-*', dest_mut('openshift-gitops-*'), FROZEN_DEST),
+                        ('an exact destination outside lasuite- (open-cluster-management)', dest_mut('open-cluster-management'), FROZEN_DEST),
+                        ('an exact destination outside lasuite- (team-a)', dest_mut('team-a'), FROZEN_DEST),
+                        ('a destination pattern outside lasuite- (team-a-*)', dest_mut('team-a-*'), FROZEN_DEST),
+                        ('a destination pattern openshift-x-*', dest_mut('openshift-x-*'), FROZEN_DEST),
+                        ('a destination pattern cert-manager-x-*', dest_mut('cert-manager-x-*'), FROZEN_DEST),
+                        ('a destination pattern cert-* (reverse: a prefix of cert-manager)', dest_mut('cert-*'), FROZEN_DEST),
+                        ('a destination pattern operators-x-*', dest_mut('operators-x-*'), FROZEN_DEST),
+                        ('a destination pattern cnpg-system-x-*', dest_mut('cnpg-system-x-*'), FROZEN_DEST),
+                        ('a destination pattern cnpg-* (reverse: a prefix of cnpg-system)', dest_mut('cnpg-*'), FROZEN_DEST),
+                        ('a destination pattern argocd-x-*', dest_mut('argocd-x-*'), FROZEN_DEST),
+                        ('a destination pattern rhcertmanager-x-*', dest_mut('rhcertmanager-x-*'), FROZEN_DEST),
+                        ('a destination pattern rhcertmanager-*', dest_mut('rhcertmanager-*'), FROZEN_DEST),
+                        ('a destination pattern kube-x-*', dest_mut('kube-x-*'), FROZEN_DEST),
+                        ('a destination pattern olm-x-*', dest_mut('olm-x-*'), FROZEN_DEST),
+                        ('a destination pattern opensearch-x-*', dest_mut('opensearch-x-*'), FROZEN_DEST),
+                        ('a destination pattern default-x-*', dest_mut('default-x-*'), FROZEN_DEST),
+                        ('the exact destination kube-system', dest_mut('kube-system'), FROZEN_DEST),
+                        ('the exact destination openshift-etcd', dest_mut('openshift-etcd'), FROZEN_DEST),
+                        ('the exact destination argocd', dest_mut('argocd'), FROZEN_DEST),
+                        ('the exact destination cert-manager', dest_mut('cert-manager'), FROZEN_DEST),
+                        ('no exact destination for the operator namespace', no_operator_destination, FROZEN_DEST),
                         ('a sourceRepos that is a wildcard', frozen_mut('sourceRepos', ['*']), 'sourceRepos differs from the chart'),
                         ('a clusterResourceWhitelist that allows every kind', frozen_mut('clusterResourceWhitelist', [{'group': '*', 'kind': '*'}]), 'clusterResourceWhitelist differs from the chart'),
                         ('a project role that grants system:authenticated', widen_roles, 'roles differs from the chart'),
@@ -1006,8 +1017,8 @@ for label, mut, msg in (('a second AppProject', second_project, 'exactly one App
                         ('a sourceNamespaces key on the AppProject', frozen_mut('sourceNamespaces', ['*']), 'the key sourceNamespaces is not allowed'),
                         ('a namespaceResourceWhitelist key on the AppProject', frozen_mut('namespaceResourceWhitelist', [{'group': '*', 'kind': '*'}]), 'the key namespaceResourceWhitelist is not allowed'),
                         ('a destinationServiceAccounts key on the AppProject', frozen_mut('destinationServiceAccounts', []), 'the key destinationServiceAccounts is not allowed'),
-                        ('a destination of the AppProject on another cluster', external_destination, 'must be on https://kubernetes.default.svc'),
-                        ('a destination of the AppProject templated from a variable', templated_destination, 'is not a namespace name')):
+                        ('a destination of the AppProject on another cluster', external_destination, FROZEN_DEST),
+                        ('a destination of the AppProject templated from a variable', templated_destination, FROZEN_DEST)):
     check(fails({}, derived(mut, 'perimeter.yaml'), msg=msg), 'guard perimeter: %s makes the render fail (%s)' % (label, msg))
     if label not in APP_FACT and label != 'argocd_project disabled':
         check(fails({}, derived(lambda d, mut=mut: (mut(d), no_apps(d)), 'perimeter-off.yaml'), msg=msg),
@@ -1018,7 +1029,7 @@ for label, mut, msg in (('a second AppProject', second_project, 'exactly one App
 no_ns = derived_from(aoa_gitops, lambda d: d['application']['list'][0].pop('namespace', None), 'no-ns.yaml')
 check(fails({}, no_ns, msg='is in the namespace'), 'guard (Applications in my-gitops): an Application without namespace is refused, it does not default to argocdNamespace')
 pre = derived_from(aoa_gitops, dest_mut('my-gitops-x-*'), 'my-gitops-prefix.yaml')
-check(fails({}, pre, msg='crosses the reserved namespace family'), 'guard (Applications in my-gitops): a destination pattern that starts with argocdNamespace is refused')
+check(fails({}, pre, msg='AppProject lasuite: destinations differs from the chart'), 'guard (Applications in my-gitops): a destination pattern that starts with argocdNamespace is refused (E1d: the destinations are frozen)')
 # T1 positive cases: repo is read before repoURL and rev before targetRevision, by the guard AND by the template, so the rendered Application carries the value that the guard checked
 for label, kw, want_repo, want_rev in (('repo is the stable index and repoURL another repository', dict(repo=STABLE_URL, repoURL='https://charts.invalid.example/stable'), STABLE_URL, '21.3.418'),
                                        ('rev is exact and targetRevision a wildcard', dict(rev='21.3.474', targetRevision='*'), STABLE_URL, '21.3.474')):
@@ -1471,6 +1482,75 @@ for n in [a['name'] for a in yaml.safe_load(open(aoa))['application']['list']]:
     check(fails({}, derived(only(n), 'only.yaml'), msg='argocd_project.enabled must be true'), 'guard: %s calls the guard (with the AppProject disabled its render fails)' % n)
     r_ok = render_with({}, derived(alone(n), 'alone.yaml'))
     check(r_ok.returncode == 0 and r_ok.stdout.count('\nkind: Application') == 1, 'guard: %s renders alone with good variables' % n)
+# E1d: the destinations of the AppProject are closed and exact. The six of the chart are frozen by the guard; the two namespaces of
+# application.vars are added by the chart from the values that the guard returned, last, and nothing else is a destination.
+def render_destinations(overrides):
+    r = render_with(overrides)
+    if r.returncode != 0:
+        return None, r
+    prjs = [d for d in yaml.safe_load_all(r.stdout) if d and d.get('kind') == 'AppProject']
+    return [x['namespace'] for x in prjs[0]['spec']['destinations']], r
+
+
+SIX = ['rhcertmanager-operator', 'default-cloudnativedb', 'opensearch-operator', 'openshift-cluster-node-tuning-operator', 'openshift-marketplace', 'lasuite-operator']
+got, r = render_destinations({'platformNamespace': 'lasuite-x1', 'suiteNamespace': 'lasuite-x2'})
+check(got == SIX + ['lasuite-x1', 'lasuite-x2'], 'E1d: the destinations of the AppProject are the six of the chart, then the two namespaces of application.vars (%s)' % got)
+got, r = render_destinations({'platformNamespace': 'lasuite-openshift-gitops'})
+check(got is not None and got[6] == 'lasuite-openshift-gitops', 'E1d: a lasuite- namespace that the root may use (lasuite-openshift-gitops) is an exact destination')
+check(fails({'platformNamespace': 'opensearch-operator'}, msg=NSMSG), 'E1d: a variable that names a fixed namespace of the operators is refused before it can become a destination')
+check(fails({'suiteNamespace': 'team-suite'}, msg=OUTSIDE), 'E1d: a suiteNamespace without the lasuite- prefix is refused (it would be an exact destination of another name)')
+check(fails({'suiteNamespace': 'lasuite-*'}, msg=NAME), 'E1d: a pattern in a variable is refused (not a DNS label)')
+for label, mutate in (
+        ('a duplicate of the operator namespace', lambda d: d['argocd_project']['list'][0]['destinations'].append({'namespace': 'lasuite-operator', 'server': 'https://kubernetes.default.svc'})),
+        ('the pattern lasuite-*', lambda d: d['argocd_project']['list'][0]['destinations'].append({'namespace': 'lasuite-*', 'server': 'https://kubernetes.default.svc'})),
+        ('a destination without namespace', lambda d: d['argocd_project']['list'][0]['destinations'].append({'server': 'https://kubernetes.default.svc'})),
+        ('a destination without server (it would fall back to any cluster)', lambda d: d['argocd_project']['list'][0]['destinations'].append({'namespace': 'lasuite-x'})),
+        ('a destination with server *', lambda d: d['argocd_project']['list'][0]['destinations'].append({'namespace': 'lasuite-x', 'server': '*'})),
+        ('a destination with a name key', lambda d: d['argocd_project']['list'][0]['destinations'].append({'namespace': 'lasuite-x', 'name': 'in-cluster', 'server': 'https://kubernetes.default.svc'})),
+        ('the six destinations written twice', lambda d: d['argocd_project']['list'][0].__setitem__('destinations', d['argocd_project']['list'][0]['destinations'] * 2))):
+    check(fails({}, derived(mutate, 'e1d-dest.yaml'), msg=FROZEN_DEST), 'E1d: %s is refused (the destinations are frozen)' % label)
+# an empty namespace is refused by the schema (minLength) before the guard runs
+check(fails({}, derived(lambda d: d['argocd_project']['list'][0]['destinations'].append({'namespace': '', 'server': 'https://kubernetes.default.svc'}), 'e1d-empty.yaml'), msg='minLength'), 'E1d: a destination with an empty namespace is refused (the schema, minLength, before the frozen check)')
+# point 1: a generic root (no marker: no AppProject named lasuite, no guard key, no application.vars) carries no variable into its destinations
+generic = os.path.join(os.path.dirname(vars_file), 'e1d-generic.yaml')
+with open(generic, 'w') as gf:
+    yaml.safe_dump({'argocd_project': {'enabled': True, 'list': [{'name': 'team', 'namespace': 'openshift-gitops', 'destinations': [{'namespace': 'team-a', 'server': 'https://kubernetes.default.svc'}]}]}}, gf)
+r = subprocess.run(['helm', 'template', 'x', ARGOCD_CHART, '-f', generic], capture_output=True, text=True)
+prjs = [d for d in yaml.safe_load_all(r.stdout) if d and d.get('kind') == 'AppProject'] if r.returncode == 0 else []
+check(r.returncode == 0 and [x['namespace'] for x in prjs[0]['spec']['destinations']] == ['team-a'], 'E1d: a generic root with no marker renders its own destinations and no La Suite destination (rc %d)' % r.returncode)
+# the same generic root with variables is refused: the guard runs whenever application.vars is set, so no variable reaches its destinations
+with open(generic, 'w') as gf:
+    yaml.safe_dump({'argocd_project': {'enabled': True, 'list': [{'name': 'team', 'namespace': 'openshift-gitops', 'destinations': [{'namespace': 'team-a', 'server': 'https://kubernetes.default.svc'}]}]}, 'application': {'enabled': False, 'vars': {'platformNamespace': 'lasuite-x1', 'suiteNamespace': 'lasuite-x2'}}}, gf)
+r = subprocess.run(['helm', 'template', 'x', ARGOCD_CHART, '-f', generic], capture_output=True, text=True)
+check(r.returncode != 0 and 'application.vars' in r.stderr and 'lasuite-x1' not in r.stdout, 'E1d: the same generic root with application.vars set is refused by the guard, so its variables reach no destination (rc %d)' % r.returncode)
+# point 4, documented: the residual of the variables is under "What the guard does not check"
+readme_text = open(os.path.join(root, 'charts/cluster-argocd/README.md'), encoding='utf-8').read()
+check(readme_text.index('A variable may still name an existing `lasuite-*` namespace that someone else owns') > readme_text.index('**What the guard does not check**'), 'E1d: the residual (a variable may name an existing lasuite-* namespace that someone else owns) is documented under What the guard does not check')
+# E1d v2 (D1): cluster-argocd.lasuiteDestinations refuses an error map and any value that is not a lasuite- name. A direct call goes
+# through a copy of the chart with one template that calls the define (the chart is not changed for the test).
+def direct_call(arg):
+    d = tempfile.mkdtemp(dir=os.path.dirname(vars_file))
+    copy = os.path.join(d, 'cluster-argocd')
+    shutil.copytree(ARGOCD_CHART, copy)
+    with open(os.path.join(copy, 'templates', 'zz-direct.yaml'), 'w') as f:
+        f.write('{{- $x := include "cluster-argocd.lasuiteDestinations" (%s) }}\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: direct\ndata:\n  out: {{ $x | quote }}\n' % arg)
+    return subprocess.run(['helm', 'template', 'x', copy, '-f', aoa, '-f', vars_file], capture_output=True, text=True)
+
+
+r = direct_call('dict "Error" "boom"')
+check(r.returncode != 0 and 'is an error map' in r.stderr, 'E1d D1: a direct call with an error map fails, no destination is rendered (rc %d)' % r.returncode)
+r = direct_call('dict')
+check(r.returncode != 0 and 'is not a lasuite- namespace name' in r.stderr, 'E1d D1: a direct call with an empty map fails, no null destination (rc %d)' % r.returncode)
+r = direct_call('dict "platformNamespace" "lasuite-a" "suiteNamespace" "lasuite-b"')
+check(r.returncode == 0 and 'lasuite-a' in r.stdout and 'lasuite-b' in r.stdout and 'null' not in r.stdout, 'E1d D1: a direct call with two lasuite- names renders them (rc %d)' % r.returncode)
+r = direct_call('dict "platformNamespace" "lasuite-*" "suiteNamespace" "lasuite-b"')
+check(r.returncode != 0 and 'is not a lasuite- namespace name' in r.stderr, 'E1d D1: a direct call with a pattern fails (rc %d)' % r.returncode)
+r = direct_call('dict "platformNamespace" "lasuite-a" "suiteNamespace" "team-b"')
+check(r.returncode != 0 and 'is not a lasuite- namespace name' in r.stderr, 'E1d D1: a direct call with a name outside lasuite- fails (rc %d)' % r.returncode)
+r = direct_call('dict "platformNamespace" "lasuite-' + 'a' * 55 + '" "suiteNamespace" "lasuite-b"')
+check(r.returncode == 0, 'E1d D1: a name of 63 characters (the DNS label limit) is accepted (rc %d)' % r.returncode)
+r = direct_call('dict "platformNamespace" "lasuite-' + 'a' * 56 + '" "suiteNamespace" "lasuite-b"')
+check(r.returncode != 0 and 'is not a lasuite- namespace name' in r.stderr, 'E1d D1: a name of 64 characters is refused (rc %d)' % r.returncode)
 print('summary: %d passed, %d failed' % (PASS, FAIL))
 sys.exit(1 if FAIL else 0)
 PY

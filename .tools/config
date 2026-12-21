@@ -1,5 +1,5 @@
 #!/bin/bash
-# sx-helm configuration - sourced by .tools/cli and Makefile
+# sx-helm configuration - sourced by .tools/cli (through .tools/run and the legacy ./sx-helm)
 # Edit this file to change global defaults; do not hardcode values in cli or sx-helm.
 
 # -- Repository versioning ------------------------------------------------------
@@ -47,7 +47,7 @@ DOC_ADD_HISTORY="true"
 HISTORY_PRUNE="true"
 HISTORY_KEEP_RECENT=5
 # Descriptions (case-insensitive python regex, full match) that carry no information.
-# No anchors and no dollar sign: this file is also included by the Makefile.
+# No anchors and no dollar sign: this file is sourced by a shell, and the pattern is read by python.
 HISTORY_GENERIC_REGEX='(publish stable update for the full repository|align all charts?( .*)?|update (basic|all charts?) dependencies.*|(upgrade|prepare) .*dependenc.*|release [0-9.]+ for all charts|[0-9.]+)'
 
 # -- Repository archive lists --------------------------------------------------
@@ -66,10 +66,13 @@ HELM_REPO_LEGACY_RELEASES="17 15 13 12 11 10 9 8 7 6x"
 RELEASE_CHANGED_ONLY="true"
 
 # Retired charts (D23): space separated chart names, exact match. A retired chart stays in the repository and its published packages stay
-# installable, but no release selects it (release-charts, release-all, changed-charts, `release CHART=`) and release-verify.sh does not
+# installable, but no release selects it (release-charts, release-oneshot, changed-charts, `release CHART=`) and release-verify.sh does not
 # expect it in a new release. The value is assigned here, never read from the environment: a session cannot un-retire a chart by exporting
-# it, only a reviewed change of this file does. No dollar sign here: this file is also included by the Makefile.
+# it, only a reviewed change of this file does. No dollar sign here: this file is sourced by a shell.
 RETIRED_CHARTS="example-chaos"
+# Charts whose values.schema.json is written by hand (descriptions, enums): make schema never regenerates them (ADR-0003). A list of exact names, assigned here,
+# never read from the environment. No dollar sign: this file is sourced by a shell.
+SCHEMA_HANDWRITTEN="unifai"
 
 # Release guard (ADR-0010, WP-0004): a release commits only the files it writes (Chart.yaml, README.md and the docs copy of the chart;
 # .tools/repo-release, README.md and docs/index.md for the repository) and stops when git lists any other change in the chart directory
@@ -80,7 +83,7 @@ RETIRED_CHARTS="example-chaos"
 # Release tags AND packages are signed with ONE key, pinned here by its full fingerprint (ADR-0008, ADR-0010, WP-0003): the key
 # "Startx DevTeam <dev@startx.fr>" whose public part is docs/pgp_keys.asc, so that consumers verify tags and packages with it.
 # - The repository release creates the tag with git tag -u and checks the signature against this fingerprint, and stops BEFORE bumping
-#   anything when gpg or the secret key is missing. git tag -v alone accepts any key of the keyring: only this fingerprint is accepted.
+#   anything when gpg or the secret key is missing. The tag is verified by gpgv against docs/pgp_keys.asc (releaseTagVerify), never by git tag -v: only this fingerprint is accepted.
 # - helm package --sign --key cannot take a fingerprint (only a user id or an e-mail, see SXHELM_SIGN_KEY below): after each package the
 #   signer of its .prov is verified with gpg and the package is dropped, and the release stops, if its primary key is not this one.
 # Empty = the key named by git user.signingkey, resolved to its fingerprint (printed at the start of the release).
@@ -104,3 +107,7 @@ HELM_REPO_REPUBLISH_NOSCHEMA="false"
 # stay in the bucket: a version that leaves the stable index is still served by release-<major> and installable by its URL.
 STABLE_KEEP_RECENT=2
 STABLE_KEEP_MAJORS="19 18 16 14 12"
+
+# Sentinel, KEEP IT THE LAST LINE: .tools/run refuses a configuration whose load stopped before this line (a partial load would leave
+# RELEASE_TAG_SIGNKEY empty, and the signer check would fall back to a key of the keyring).
+SX_CONFIG_COMPLETE="yes"

@@ -642,6 +642,27 @@
                         false
                     ]
                 },
+                "adminGroups": {
+                    "type": "array",
+                    "title": "Extra admin groups",
+                    "description": "Extra groups bound to the role admin of every AppProject of the list (default: none): no colon, never edit (the default role). Not allowed with the AppProject lasuite",
+                    "default": [],
+                    "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 253,
+                        "pattern": "^[A-Za-z0-9][A-Za-z0-9._@-]*$",
+                        "not": {
+                            "pattern": "^[Ee][Dd][Ii][Tt]$"
+                        }
+                    },
+                    "examples": [
+                        [],
+                        [
+                            "gitops-admins"
+                        ]
+                    ]
+                },
                 "list": {
                     "type": "array",
                     "title": "Project list",
@@ -659,7 +680,8 @@
                                     "default",
                                     "aoa-infra-min",
                                     "team-platform"
-                                ]
+                                ],
+                                "pattern": "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$"
                             },
                             "namespace": {
                                 "type": "string",

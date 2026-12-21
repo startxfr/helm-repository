@@ -52,7 +52,7 @@ done
 
 # digests of the requested version, parsed once (the indexes are large): "<repo> <chart> <digest>"
 for r in $REPOS; do
-    python3 - "$W/index-$r.yaml" "$VERSION" "$r" >> "$W/digests.txt" <<'PY'
+    python3 -I - "$W/index-$r.yaml" "$VERSION" "$r" >> "$W/digests.txt" <<'PY'
 import sys
 try:
     from yaml import CSafeLoader as L
@@ -79,7 +79,7 @@ check_chart() {
         local v; v=$(helm show chart "$dir/$tgz" 2>/dev/null | awk '/^version:/{gsub(/"/,"",$2); print $2; exit}')
         if [[ $v == "$VERSION" ]]; then echo "ok   $r/$c version $v"; else echo "FAIL $r/$c version: package says '$v'"; rc=1; fi
         # dependencies: https and internal pins
-        python3 - "$dir/$tgz" "$W/internal.txt" "$VERSION" "$r/$c" "$BASE" "$PINS_RULE_FROM" <<'PY' || rc=1
+        python3 -I - "$dir/$tgz" "$W/internal.txt" "$VERSION" "$r/$c" "$BASE" "$PINS_RULE_FROM" <<'PY' || rc=1
 import re, sys, tarfile, urllib.request, yaml
 
 def vt(v):

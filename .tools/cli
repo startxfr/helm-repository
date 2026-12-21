@@ -18,7 +18,7 @@ HELM_REPO_LOCALSYNC="${PROJECT_PATH}/.reposync"
 HELM_REPO_LOCALIDX="${PROJECT_PATH}/docs/repos"
 
 # Interaction mode: set INTERACTIVE=false (or pass via Makefile) to skip all read prompts.
-# When false, VERSION / DESC / FORCE_DELETE env vars are used instead.
+# When false, VERSION / DESC env vars are used instead (FORCE_DELETE only widens a delete to the bucket).
 INTERACTIVE="${INTERACTIVE:-true}"
 
 
@@ -71,6 +71,31 @@ function releaseLogSummary {
     awk -F'\t' '{ t[$3] += $4; n[$3]++ } END { for (s in t) printf "  %9.1f s %6d call(s)  %s\n", t[s] / 1000, n[s], s }' "$RELEASE_LOG" | sort -rn
 }
 
+# git diff and git status trust the index: a file marked assume-unchanged (a lower case tag in git ls-files -v) or skip-worktree (S) can be edited and no command of git shows it, and
+# helm package would pack the working tree. Lists the files of the given pathspecs (relative to PROJECT_PATH) that carry such a flag, and returns 1 when there are some.
+function gitIndexFlagsClear {
+    local listing hidden
+    # git first, awk after: the status of a pipeline is awk's (no pipefail in the router), so a failing git would read as "nothing hidden"
+    listing=$(git -C "$PROJECT_PATH" ls-files -v -- "$@" 2>/dev/null) \
+        || { echo -e "\e[31mRelease\e[0m cannot read the index flags of the files (git ls-files -v failed): refused" >&2; return 1; }
+    hidden=$(awk '$1 ~ /^[a-zS]$/ {sub(/^[^ ]+ /, ""); print}' <<<"$listing")
+    if [[ -n "$hidden" ]]; then
+        echo -e "\e[31mRelease\e[0m git is told not to look at these files (assume-unchanged or skip-worktree: an edit would be invisible, and packaged): $(head -5 <<<"$hidden" | tr '\n' ' ')" >&2
+        echo "  Clear the flag first: git update-index --no-assume-unchanged --no-skip-worktree -- <file>" >&2
+        return 1
+    fi
+}
+
+# Is the file (repository relative) tracked, a regular file, and byte for byte the blob of HEAD (no filter)? Fail closed: a missing or untracked file, a failure of git: no.
+# git diff HEAD trusts the index flags (assume-unchanged, skip-worktree): the blob is hashed and compared instead.
+function gitBlobEqualsHead {
+    local f=$1 head work
+    head=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "HEAD:$f") || return 1
+    [[ -f "$PROJECT_PATH/$f" && ! -L "$PROJECT_PATH/$f" ]] || return 1
+    work=$(git -C "$PROJECT_PATH" hash-object --no-filters -- "$PROJECT_PATH/$f") || return 1
+    [[ -n "$head" && "$head" == "$work" ]]
+}
+
 # Paths git sees as changed under the given pathspecs (relative to PROJECT_PATH): modified or deleted, staged, and untracked
 # files that are not ignored; with IGNORED=yes also the files git ignores (helm package ships them all). NUL separated, no duplicates.
 function gitChangedPaths {
@@ -119,6 +144,9 @@ function releaseGuard {
     local unexpected=() staged=()
     local extra=()
     releaseAllowedPaths || return 1
+    # a file that the index hides from git is not guarded at all: refused first
+    # shellcheck disable=SC2086
+    gitIndexFlagsClear $scopes "${allowed[@]}" || return 1
     read -r -a extra <<< "${RELEASE_ALLOW_PATHS:-}"
     if [[ ${#extra[@]} -gt 0 ]]; then
         echo -e "\e[33mRelease\e[0m \e[1m$label\e[0m RELEASE_ALLOW_PATHS accepts these files: ${extra[*]}" >&2
@@ -156,19 +184,129 @@ function releaseGuard {
     fi
 }
 
+# Unstage the given paths (a failure before or at the commit leaves them staged: the files keep their content, only the index goes back to HEAD).
+function gitUnstagePaths {
+    git -C "$PROJECT_PATH" --literal-pathspecs reset -q -- "$@" &>/dev/null
+}
+
+# Undo the commit that was just made: HEAD goes back to $1, nothing stays staged. $2 says why. Status 1: undone, nothing is committed; status 3: HEAD could not be put back, the commit exists and the
+# owner decides (nothing may restore a file or go on); a mixed reset that fails after the soft one leaves the commit undone with its files staged, which the recovery (git checkout HEAD --) covers.
+function gitUndoCommit {
+    local before=$1 why=$2
+    if ! git -C "$PROJECT_PATH" reset -q --soft "$before" &>/dev/null; then
+        printf '\e[31mRelease\e[0m %s, and the commit could not be undone: STOP, tell the owner (HEAD is still the new commit)\n' "$why" >&2
+        return 3
+    fi
+    if ! git -C "$PROJECT_PATH" reset -q &>/dev/null; then
+        printf '\e[31mRelease\e[0m %s: HEAD is back, the files of the commit are still staged: nothing is committed\n' "$why" >&2
+        return 1
+    fi
+    printf '\e[31mRelease\e[0m %s: it is undone, nothing is committed\n' "$why" >&2
+    return 1
+}
+
 # Commit exactly the given paths (relative to PROJECT_PATH), never anything else that is staged or modified.
-# $1 = commit message, then the paths (literal paths, no pathspec magic). Nothing to commit is not an error, a failed add or commit is.
+# $1 = commit message, then the paths (literal paths, no pathspec magic). Nothing to commit is not an error (except for the release commit of a chart, RELEASE_COMMIT_READBACK), a failed add or commit is.
+# Status 3: a commit was made and could not be undone (see gitUndoCommit).
 function gitCommitPaths {
     local message=$1 out
     shift
     if ! out=$(git -C "$PROJECT_PATH" --literal-pathspecs add -A -- "$@" 2>&1); then
         echo -e "\e[31mRelease\e[0m git add failed: $out" >&2
+        gitUnstagePaths "$@"
         return 1
     fi
-    git -C "$PROJECT_PATH" --literal-pathspecs diff --cached --quiet -- "$@" && return 0
+    if git -C "$PROJECT_PATH" --literal-pathspecs diff --cached --quiet -- "$@"; then
+        # the release commit of a chart always changes something (the version): nothing to commit there is a refusal (a clean filter, a path that is ignored), never a release without its commit
+        if [[ "${RELEASE_COMMIT_READBACK:-}" == yes ]]; then
+            echo -e "\e[31mRelease\e[0m nothing to commit: the release commit is not made" >&2
+            gitUnstagePaths "$@"
+            return 1
+        fi
+        return 0
+    fi
+    local before now extra="" f p known
+    before=$(git -C "$PROJECT_PATH" rev-parse HEAD 2>/dev/null)
+    [[ "$before" =~ ^[0-9a-f]{40}$ ]] || { echo -e "\e[31mRelease\e[0m cannot read HEAD: nothing is committed" >&2; gitUnstagePaths "$@"; return 1; }
     if ! out=$(git -C "$PROJECT_PATH" --literal-pathspecs commit -m "$message" -- "$@" 2>&1); then
         echo -e "\e[31mRelease\e[0m git commit failed: $out" >&2
+        # a commit that fails after HEAD moved (a hook, a signal) is a commit that exists
+        now=$(git -C "$PROJECT_PATH" rev-parse HEAD 2>/dev/null)
+        if [[ "$now" != "$before" ]]; then
+            gitUndoCommit "$before" "git commit failed but HEAD moved"
+            return $?
+        fi
+        gitUnstagePaths "$@"
         return 1
+    fi
+    local listing
+    if ! listing=$(git -C "$PROJECT_PATH" diff-tree --no-commit-id --name-only -r --no-renames HEAD 2>/dev/null); then
+        gitUndoCommit "$before" "the files of the new commit cannot be listed"
+        return $?
+    fi
+    # A hook that runs git add puts other files in the commit: only the paths asked for may be in it, else the commit is undone (soft, nothing is lost) and refused
+    while IFS= read -r f; do
+        [[ -z "$f" ]] && continue
+        known=""
+        for p in "$@"; do [[ "$f" == "$p" || "$f" == "${p%/}"/* ]] && known=yes; done
+        [[ -n "$known" ]] || extra+=" $f"
+    done <<<"$listing"
+    if [[ -n "$extra" ]]; then
+        gitUndoCommit "$before" "the commit held files that were not asked for ($extra ) (a hook that runs git add?)"
+        return $?
+    fi
+    # What the commit holds for the paths is what the working tree has, byte for byte and in its mode: a pre-commit hook that rewrites a file in the index (a version, an appVersion,
+    # a line of the README) leaves the subject alone. `git diff` is not enough (MF1, security review 2026-12-21): it runs the working file through the clean filter of its attributes first,
+    # so it proves only commit == clean(working tree). Here the blob of HEAD is compared with the hash of the raw working file (git hash-object --no-filters), and the mode of the entry
+    # with the executable bit. Absent in both is equal. Any doubt is a refusal (fail closed): a command that fails, a path that is not one entry, a symbolic link, a directory, and a
+    # CRLF file that core.autocrlf converts (its raw bytes differ from the commit).
+    local rp lt meta lines head_oid head_mode head_type wt_oid wt_mode
+    for rp in "$@"; do
+        if ! lt=$(git -C "$PROJECT_PATH" --literal-pathspecs ls-tree HEAD -- "$rp" 2>/dev/null); then
+            gitUndoCommit "$before" "the commit cannot be read for $rp: what it holds is not compared"
+            return $?
+        fi
+        lines=$(grep -c . <<<"$lt")
+        if [[ "$lines" -gt 1 ]]; then
+            gitUndoCommit "$before" "$rp is not one entry of the commit: nothing is compared"
+            return $?
+        fi
+        head_oid=""; head_mode=""; head_type=""
+        if [[ "$lines" -eq 1 ]]; then
+            meta=${lt%%$'\t'*}
+            head_mode=${meta%% *}; meta=${meta#* }; head_type=${meta%% *}; head_oid=${meta#* }
+        fi
+        if [[ -L "$PROJECT_PATH/$rp" || ( -e "$PROJECT_PATH/$rp" && ! -f "$PROJECT_PATH/$rp" ) ]]; then
+            gitUndoCommit "$before" "$rp is not a regular file in the working tree (a symbolic link, a directory or a gitlink): nothing is compared"
+            return $?
+        fi
+        if [[ -n "$head_oid" && "$head_type" != blob ]]; then
+            gitUndoCommit "$before" "$rp is not a file in the commit ($head_type): nothing is compared"
+            return $?
+        fi
+        wt_oid=""; wt_mode=""
+        if [[ -f "$PROJECT_PATH/$rp" ]]; then
+            wt_oid=$(git -C "$PROJECT_PATH" hash-object --no-filters -- "$rp" 2>/dev/null) || wt_oid=""
+            if [[ -z "$wt_oid" ]]; then
+                gitUndoCommit "$before" "the working file $rp cannot be hashed (its raw bytes): nothing is compared"
+                return $?
+            fi
+            if [[ -x "$PROJECT_PATH/$rp" ]]; then wt_mode=100755; else wt_mode=100644; fi
+        fi
+        if [[ "$head_oid" != "$wt_oid" || ( -n "$head_oid" && "$head_mode" != "$wt_mode" ) ]]; then
+            gitUndoCommit "$before" "the commit does not hold what the working tree has for $rp (raw bytes or mode: a pre-commit hook, a clean filter or core.autocrlf?)"
+            return $?
+        fi
+    done
+    # The release commit of a chart is READ BACK: the gates (make status, the tag preflight, the reuse of a version) find a release by its subject, and a commit-msg hook, a global hooksPath,
+    # commit.cleanup or core.commentChar can rewrite it (a ticket prefix): a failed release would then be invisible and its version could be used again. The subject that the tool reads must be the one it
+    # wrote, else the commit is undone (soft, nothing is lost) and the release stops before any package or upload. The caller says that this commit is a release commit (RELEASE_COMMIT_READBACK).
+    if [[ "${RELEASE_COMMIT_READBACK:-}" == yes ]]; then
+        local readback
+        if ! readback=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" head-subject-is "${RELEASE_COMMIT_CHART:-}" "${RELEASE_COMMIT_VERSION:-}" "$message" 2>&1); then
+            gitUndoCommit "$before" "the release commit is not the one that was written ($readback) (a commit-msg or pre-commit hook, core.hooksPath, commit.cleanup or core.commentChar?)"
+            return $?
+        fi
     fi
 }
 
@@ -214,18 +352,48 @@ function releasePinnedKeyring {
     echo "$dir/pinned.gpg"
 }
 
-# Check that the provenance file $1 of a package is signed by the key $2 (a full fingerprint). The signature is verified by gpgv against a
-# keyring of docs/pgp_keys.asc (releasePinnedKeyring), and its VALIDSIG status carries the primary key fingerprint of the signer, which must be
-# the pinned one. A signature by any other key, even one of that file, a bad signature, or a pinned key that docs/pgp_keys.asc does not hold is refused.
+# gpgv by its absolute path: whatever PATH says. A function, so that a test can replace it inside its own shell (an environment cannot: the router
+# rebuilds it and does not import functions).
+function releaseGpgv {
+    /usr/bin/gpgv "$@"
+}
+
+# The answer of gpgv (--status-fd 1) for one signature, checked as strictly for a package as for a tag: gpgv exits 0, exactly one GOODSIG and one
+# VALIDSIG, none of BADSIG, ERRSIG, EXPSIG, EXPKEYSIG, REVKEYSIG, NO_PUBKEY; and the VALIDSIG line says that the key that made the signature is the pin
+# itself (field 3: a signature by a subkey is refused) and its primary key too (field 12), that the signature class is $4 (00: a binary signature, the
+# tags; 01: a text signature, the clear signed .prov) and that the hash is SHA-256 or stronger (algorithm 8 or more). Sets VERIFY_GOT to the primary
+# fingerprint of the signer when there is one, and VERIFY_WHY to the reason of a refusal. $1 status, $2 exit status of gpgv, $3 pin, $4 class.
+function releaseVerifyStatus {
+    local status=$1 rc=$2 expected=${3^^} class=$4 line
+    local -a f=()
+    VERIFY_GOT=""; VERIFY_WHY=""
+    line=$(grep '^\[GNUPG:\] VALIDSIG ' <<<"$status" | tail -1)
+    read -r -a f <<<"$line"
+    [[ ${#f[@]} -ge 12 ]] && VERIFY_GOT=${f[11]^^}
+    if [[ $rc -ne 0 ]] || grep -qE '^\[GNUPG:\] (BADSIG|ERRSIG|EXPSIG|EXPKEYSIG|REVKEYSIG|NO_PUBKEY) ' <<<"$status" \
+        || [[ "$(grep -c '^\[GNUPG:\] GOODSIG ' <<<"$status")" -ne 1 || "$(grep -c '^\[GNUPG:\] VALIDSIG ' <<<"$status")" -ne 1 || ${#f[@]} -lt 12 ]]; then
+        VERIFY_WHY="no single good signature of a key of docs/pgp_keys.asc"
+        return 1
+    fi
+    if [[ "${VERIFY_GOT}" != "$expected" ]]; then VERIFY_WHY="signed by ${VERIFY_GOT}, not by $expected"; return 1; fi
+    if [[ "${f[2]^^}" != "$expected" ]]; then VERIFY_WHY="made by the subkey ${f[2]^^}, not by the pinned key itself"; return 1; fi
+    if [[ "${f[10]}" != "$class" ]]; then VERIFY_WHY="signature class ${f[10]}, not $class"; return 1; fi
+    if [[ ! "${f[9]}" =~ ^[0-9]+$ || "${f[9]}" -lt 8 ]]; then VERIFY_WHY="hash algorithm ${f[9]} is weaker than SHA-256"; return 1; fi
+    return 0
+}
+
+# Check that the provenance file $1 of a package is signed by the key $2 (a full fingerprint). The signature is verified by gpgv (by its absolute path)
+# against a keyring of docs/pgp_keys.asc (releasePinnedKeyring) and the answer is checked by releaseVerifyStatus: the signer must be the pinned one.
+# A signature by any other key, even one of that file, a bad signature, or a pinned key that docs/pgp_keys.asc does not hold is refused.
 function releasePackageVerifySigner {
-    local prov=$1 expected=${2^^} ring status got
+    local prov=$1 expected=${2^^} ring status rc
     [[ -s "$prov" ]] || { echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m no provenance file $prov" >&2; return 1; }
     ring=$(releasePinnedKeyring "$expected") || return 1
-    status=$(gpgv --homedir "$(dirname "$ring")" --keyring "$ring" --status-fd 1 "$prov" 2>/dev/null)
+    # $3 (optional): where gpgv writes the SIGNED text, the only text that may be read from the file (what is outside the signature is not signed)
+    status=$(releaseGpgv --homedir "$(dirname "$ring")" --keyring "$ring" --status-fd 1 ${3:+--output "$3"} "$prov" 2>/dev/null); rc=$?
     rm -rf "$(dirname "$ring")"
-    got=$(awk '/^\[GNUPG:\] VALIDSIG / {print $NF}' <<<"$status" | tail -1)
-    if [[ -z "$got" || "${got^^}" != "$expected" ]]; then
-        echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m $(basename "$prov") has no good signature of the pinned key $expected${got:+ (signed by $got)}" >&2
+    if ! releaseVerifyStatus "$status" "$rc" "$expected" 01; then
+        echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m $(basename "$prov") has no good signature of the pinned key $expected${VERIFY_GOT:+ (signed by $VERIFY_GOT)} ($VERIFY_WHY)" >&2
         return 1
     fi
     echo -e "\e[34mPackage\e[0m $(basename "$prov") signed by $expected"
@@ -327,6 +495,12 @@ function releaseTagFingerprint {
 
 # Before anything is bumped: a signed release needs gpg and the secret key of the release owner, otherwise stop now rather than after the merges.
 function releaseTagPreflight {
+    local unserved
+    unserved=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" unpublished) || return 1
+    if [[ -n "$unserved" ]]; then
+        echo -e "\e[31mRelease\e[0m stopped: released and not served by the committed index (a failed release): $(tr '\n' ';' <<<"$unserved") the version of repo-release is not tagged; make publish, or release them again" >&2
+        return 1
+    fi
     if ! releaseTagSigned; then
         echo -e "\e[33mRelease\e[0m \e[33mWARN\e[0m the release tag will be UNSIGNED (RELEASE_UNSIGNED_TAG=yes or RELEASE_TAG_SIGN not enabled)" >&2
         return 0
@@ -337,26 +511,122 @@ function releaseTagPreflight {
     echo -e "\e[37mRelease\e[0m the release tag will be signed by $fpr (the owner confirms the passphrase or touches the token when gpg asks)"
 }
 
-# Create the release tag $1 on $2 with message $3: signed with the key of the release owner and verified against its fingerprint right
-# after (git tag -v alone accepts any key the keyring trusts). A tag that does not verify, or that is signed by another key, is deleted.
+# Verify the annotated tag $1 against the pinned key $2 (a full fingerprint) and, when $3 is given, against the commit it must name. The
+# signature is checked by gpgv (by its absolute path) against a keyring built from the docs/pgp_keys.asc of the repository (releasePinnedKeyring),
+# exactly as the package signatures are: git tag -v and git verify-tag run the program of `gpg.program` and the keyring of the user, which a git
+# config or a keyring that is not the repository's decides. The object that is read is the one the ref names (no replace ref, and the hash of
+# the bytes must be the id of the ref), and it must be exactly "signed text, one OpenPGP signature block, nothing after": a single line that
+# starts a signature block (any of the four kinds git knows: PGP SIGNATURE, PGP MESSAGE, SIGNED MESSAGE, SSH SIGNATURE), it is the PGP SIGNATURE one,
+# and the object ends with its END line. Then gpgv checks the signature over the signed text, releaseVerifyStatus checks its answer (one good signature,
+# of the pinned key itself, class 00, SHA-256 or stronger), and the signed text must name this tag (`tag <name>`), a commit (`type commit`) and, when
+# given, the expected one (`object <sha>`). Nothing is written outside a temporary directory, nothing is imported.
+function releaseTagVerify {
+    local -x GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
+    local tag=$1 expected=${2^^} commit=${3:-} ring dir status rc sha payload sigfile hdr_tag hdr_type hdr_object markers
+    [[ "$expected" =~ ^[0-9A-F]{40}$ ]] || { echo -e "\e[31mRelease\e[0m the signer of the tag $tag cannot be checked: no pinned full fingerprint" >&2; return 1; }
+    sha=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "refs/tags/$tag" 2>/dev/null)
+    [[ "$sha" =~ ^[0-9a-f]{40}$ && "$(git -C "$PROJECT_PATH" cat-file -t "$sha" 2>/dev/null)" == tag ]] \
+        || { echo -e "\e[31mRelease\e[0m $tag is not an annotated tag of this repository: nothing to verify" >&2; return 1; }
+    ring=$(releasePinnedKeyring "$expected") || return 1
+    dir=$(dirname "$ring"); payload=$dir/payload; sigfile=$dir/signature
+    if ! git -C "$PROJECT_PATH" cat-file tag "$sha" > "$dir/tag.object" 2>/dev/null \
+        || [[ "$(git -C "$PROJECT_PATH" hash-object -t tag "$dir/tag.object" 2>/dev/null)" != "$sha" ]]; then
+        rm -rf "$dir"
+        echo -e "\e[31mRelease\e[0m the bytes of the tag $tag are not the object that its ref names: refused" >&2
+        return 1
+    fi
+    markers=$(grep -cE '^-----BEGIN (PGP SIGNATURE|PGP MESSAGE|SIGNED MESSAGE|SSH SIGNATURE)-----' "$dir/tag.object")
+    if [[ "$markers" != 1 ]] || ! grep -qx -- '-----BEGIN PGP SIGNATURE-----' "$dir/tag.object" \
+        || [[ "$(tail -n 1 "$dir/tag.object")" != '-----END PGP SIGNATURE-----' || -n "$(tail -c 1 "$dir/tag.object")" ]]; then
+        rm -rf "$dir"
+        echo -e "\e[31mRelease\e[0m the tag $tag is not exactly a signed text, one OpenPGP signature block and nothing after it: refused" >&2
+        return 1
+    fi
+    awk -v p="$payload" -v s="$sigfile" 'BEGIN {n = 0} /^-----BEGIN PGP SIGNATURE-----$/ {n = 1} {if (n) print > s; else print > p}' "$dir/tag.object"
+    if [[ ! -s "$payload" || ! -s "$sigfile" ]]; then
+        rm -rf "$dir"
+        echo -e "\e[31mRelease\e[0m the tag $tag carries no OpenPGP signature: refused" >&2
+        return 1
+    fi
+    status=$(releaseGpgv --homedir "$dir" --keyring "$ring" --status-fd 1 "$sigfile" "$payload" 2>/dev/null); rc=$?
+    hdr_tag=$(awk '/^$/ {exit} /^tag / {print substr($0, 5); exit}' "$payload")
+    hdr_type=$(awk '/^$/ {exit} /^type / {print substr($0, 6); exit}' "$payload")
+    hdr_object=$(awk '/^$/ {exit} /^object / {print substr($0, 8); exit}' "$payload")
+    rm -rf "$dir"
+    if ! releaseVerifyStatus "$status" "$rc" "$expected" 00; then
+        echo -e "\e[31mRelease\e[0m the tag $tag: ${VERIFY_WHY}: refused" >&2
+        return 1
+    fi
+    if [[ "$hdr_tag" != "$tag" || "$hdr_type" != commit || ! "$hdr_object" =~ ^[0-9a-f]{40}$ ]]; then
+        echo -e "\e[31mRelease\e[0m the signed text of the tag $tag does not name this tag and a commit (tag '$hdr_tag', type '$hdr_type'): refused" >&2
+        return 1
+    fi
+    if [[ -n "$commit" && "$hdr_object" != "$commit" ]]; then
+        echo -e "\e[31mRelease\e[0m the signed text of the tag $tag names the commit $hdr_object, not $commit: refused" >&2
+        return 1
+    fi
+    echo -e "\e[37mRelease\e[0m tag $tag: good signature of $expected, names the commit $hdr_object"
+}
+
+# Read-only verb (make verify-tag VERSION=): the LOCAL tag VERSION must be signed by the pin of .tools/config and name a commit. It says nothing about
+# the remotes (a fetch never replaces an existing local tag) and its commit check is the one the tag makes for itself: whether that commit is the one
+# of `stable` is for the owner to read in the line it prints. The pin and the keys are read from the working tree, so they must be the ones of HEAD.
+function routerVerifyTag {
+    local tag=$1 pin=${RELEASE_TAG_SIGNKEY:-} commit
+    [[ "$pin" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo -e "\e[31mRelease\e[0m RELEASE_TAG_SIGNKEY of .tools/config is not a full fingerprint: nothing to compare the signer with" >&2; return 1; }
+    { gitBlobEqualsHead .tools/config && gitBlobEqualsHead docs/pgp_keys.asc; } \
+        || { echo -e "\e[31mRelease\e[0m .tools/config or docs/pgp_keys.asc differs from HEAD (or is hidden from git by an index flag, missing or untracked): the pin and the keys must be the committed ones" >&2; return 1; }
+    commit=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "refs/tags/$tag^{commit}") \
+        || { echo -e "\e[31mRelease\e[0m there is no local tag $tag" >&2; return 1; }
+    echo -e "\e[37mRelease\e[0m verifying the local tag $tag against the pin ${pin^^} of .tools/config (the remotes are not read)"
+    releaseTagVerify "$tag" "$pin" "$commit"
+}
+
+# The tag $1 was created by this run, failed its verification, and was never pushed by it: remove it, unless a remote has a tag of that name (then it
+# may be a pushed one, which is never touched) or a remote cannot be read (then nothing is decided from a doubt). Owner decision of 2026-12-18.
+function releaseTagDropOwn {
+    local tag=$1 remote seen
+    for remote in "${GITHUB_REPONAME:-origin}" "${GITLAB_REPONAME:-gitlab}"; do
+        if ! seen=$(git -C "$PROJECT_PATH" ls-remote --tags "$remote" "refs/tags/$tag" 2>/dev/null); then
+            echo -e "\e[31mRelease\e[0m cannot read the tags of $remote: the local tag $tag is left in place, the owner decides" >&2
+            return 1
+        fi
+        if [[ -n "$seen" ]]; then
+            echo -e "\e[31mRelease\e[0m $remote already has a tag $tag: the local tag is left in place, a pushed tag is never touched" >&2
+            return 1
+        fi
+    done
+    if git -C "$PROJECT_PATH" tag -d "$tag" &>/dev/null; then
+        echo -e "\e[31mRelease\e[0m the local tag $tag was removed (made by this run, never pushed, no remote has it)" >&2
+    else
+        echo -e "\e[31mRelease\e[0m the local tag $tag could not be removed: the owner decides" >&2
+        return 1
+    fi
+}
+
+# Create the release tag $1 on $2 with message $3: signed with the key of the release owner and verified against its fingerprint right after, by gpgv
+# against docs/pgp_keys.asc (releaseTagVerify: git tag -v alone accepts any key the keyring trusts and runs the gpg.program of the git config). The
+# commit is resolved to ONE id first and that id is what is tagged and what the check compares with; a name that does not resolve stops before any tag
+# is made. A tag that does not verify is removed when it is this run's own and no remote has it (releaseTagDropOwn).
 function releaseTagCreate {
-    local tag=$1 commit=$2 message=$3 fpr got
+    local tag=$1 commit=$2 message=$3 fpr sha
     if ! releaseTagSigned; then
         echo -e "\e[33mRelease\e[0m \e[33mWARN\e[0m UNSIGNED release tag $tag" >&2
         git -C "$PROJECT_PATH" tag "$tag" "$commit" -m "$message (UNSIGNED: created with RELEASE_UNSIGNED_TAG=yes)"
         return $?
     fi
-    fpr=$(releaseTagFingerprint) || return 1
-    git -C "$PROJECT_PATH" tag -u "$fpr" "$tag" "$commit" -m "$message" || return 1
-    if ! git -C "$PROJECT_PATH" tag -v "$tag" &>/dev/null; then
-        echo -e "\e[31mRelease\e[0m the signed tag $tag does not verify: deleted" >&2
-        git -C "$PROJECT_PATH" tag -d "$tag" &>/dev/null
+    # a line that starts a signature block inside the message would make the tag unreadable for the check: refused before it is made
+    if grep -qE '^-----BEGIN (PGP|SSH|SIGNED)' <<<"$message"; then
+        echo -e "\e[31mRelease\e[0m the message of the tag $tag holds a line that starts a signature block: no tag made" >&2
         return 1
     fi
-    got=$(git -C "$PROJECT_PATH" verify-tag --raw "$tag" 2>&1 | awk '/VALIDSIG/ {print $NF}' | tail -1)
-    if [[ "${got^^}" != "$fpr" ]]; then
-        echo -e "\e[31mRelease\e[0m the tag $tag is signed by ${got:-an unknown key}, not by $fpr: deleted" >&2
-        git -C "$PROJECT_PATH" tag -d "$tag" &>/dev/null
+    sha=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "$commit^{commit}")
+    [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo -e "\e[31mRelease\e[0m '$commit' does not resolve to a commit: no tag made" >&2; return 1; }
+    fpr=$(releaseTagFingerprint) || return 1
+    git -C "$PROJECT_PATH" tag -u "$fpr" "$tag" "$sha" -m "$message" || return 1
+    if ! releaseTagVerify "$tag" "$fpr" "$sha"; then
+        echo -e "\e[31mRelease\e[0m the signed tag $tag does not verify" >&2
+        releaseTagDropOwn "$tag"
         return 1
     fi
     echo -e "\e[37mRelease\e[0m tag $tag signed by $fpr and verified"
@@ -472,40 +742,288 @@ function routerList {
     done
 }
 
-# Publish stable + noschema + current release repos to S3 and push to git
+# HP1: a publish creates no package object (the release uploads both copies; sync-push is the owner's path); it puts index.yaml and artifacthub-repo.yml only. The versions that the new index of a repository adds
+# (the candidates of the repository minus the versions it serves now) must already be complete on the bucket before the first index is generated: the package
+# and its .prov in that repository and in the other repository of its pair (stable <-> the line of its MAJOR), each identical by SHA-256 to the local mirror.
+# One, two or three objects present, another byte, an object that cannot be read, or a local file that is missing: refused, nothing is uploaded. A devel
+# repository has no partner; noschema (frozen) has no partner either: its packages are <chart>-<version>-noschema.tgz, the .tgz is required and the .prov only
+# when a local .prov exists for that version. $1 = the repository (stable, a line of .tools/config, devel or noschema). Nothing is written here.
+function publishWithStage {
+    local rc
+    PUBLISH_STAGE=$(mktemp -d) || return 1
+    "$@"
+    rc=$?
+    rm -rf -- "$PUBLISH_STAGE"
+    PUBLISH_STAGE=""
+    return $rc
+}
+
+# The repositories of one publish: stable, the line of its MAJOR, the devel sub-repo (HELM_REPO_SUBDEV, which must be devel) and noschema.
+function publishSubAllowed {
+    local sub=$1
+    if [[ "${HELM_REPO_SUBDEV:-}" != devel ]]; then
+        echo -e "\e[31mPublish\e[0m refused: HELM_REPO_SUBDEV must be devel (it is \"${HELM_REPO_SUBDEV:-}\" in .tools/config): nothing published" >&2
+        return 1
+    fi
+    if [[ -n "$sub" && ( "$sub" == "$HELM_REPO_SUBDEFAULT" || "$sub" == "$STABLE_MAINRELEASE" || "$sub" == "$HELM_REPO_SUBDEV" || "$sub" == noschema ) ]]; then
+        return 0
+    fi
+    echo -e "\e[31mPublish\e[0m refused: \"$sub\" is not a repository of a publish: nothing published" >&2
+    return 1
+}
+
+# The packages of one repository as a flat private copy in $3 (hard links, or copies): the keep-list for stable (checked by stableKeepCheck),
+# and for the others the *.tgz files at the top of the mirror $2. Refused: a package below the top, a symbolic link or a non-regular file, a
+# name that is not <chart>-<version>.tgz, a missing keep-list package, a directory that cannot be searched (the status of find is checked).
+function publishStagePackages {
+    local sub=$1 mirror=$2 gen=$3 name f status=0 list deep
+    list=$(mktemp) || return 1
+    deep=$(mktemp) || { rm -f "$list"; return 1; }
+    if [[ "$sub" == "$HELM_REPO_SUBDEFAULT" ]]; then
+        while IFS= read -r name; do
+            [[ -z "$name" || "$name" == \#* ]] && continue
+            printf '%s.tgz\0' "$name"
+        done < "$PROJECT_LIBPATH/stable-keep.txt" > "$list" || status=1
+    else
+        if ! find "$mirror" -mindepth 2 -name '*.tgz' -print0 > "$deep"; then
+            echo -e "\e[31mPublish\e[0m cannot search $sub below its top level (find failed): nothing published" >&2
+            status=1
+        elif [[ -s "$deep" ]]; then
+            echo -e "\e[31mPublish\e[0m refused: a package of $sub is below the top level of its mirror: nothing published" >&2
+            status=1
+        elif ! find "$mirror" -mindepth 1 -maxdepth 1 -name '*.tgz' -printf '%f\0' > "$list"; then
+            echo -e "\e[31mPublish\e[0m cannot list $sub (find failed): nothing published" >&2
+            status=1
+        fi
+    fi
+    while [[ $status -eq 0 ]] && IFS= read -r -d '' f; do
+        if [[ ! "$f" =~ ^[A-Za-z0-9][A-Za-z0-9._+-]*\.tgz$ ]]; then
+            echo -e "\e[31mPublish\e[0m refused: a package name of $sub is not <chart>-<version>.tgz: nothing published" >&2
+            status=1
+        elif [[ -L "$mirror/$f" || ! -f "$mirror/$f" ]]; then
+            echo -e "\e[31mPublish\e[0m refused: $sub/$f is not a regular file of the mirror (a symbolic link, a directory or a missing file): nothing published" >&2
+            status=1
+        else
+            ln -- "$mirror/$f" "$gen/$f" 2>/dev/null || cp -- "$mirror/$f" "$gen/$f" || status=1
+        fi
+    done < "$list"
+    rm -f -- "$list" "$deep"
+    return $status
+}
+
+# Phase A of a publish, for one repository (HP1 v3). Nothing is uploaded, copied, committed or pushed here.
+#  1. The packages of the repository are staged (publishStagePackages) and helm indexes the stage alone.
+#  2. Each entry of the generated index names the url <base>/<repo>/<chart>-<version>[-noschema].tgz and the digest of the mirror file of that name
+#     (MF1). The served index is the reference: the new index keeps its versions (index-guard.py).
+#  3. The versions that the new index adds must be complete on the bucket (four objects for a stable and line pair), and the two local copies
+#     of a pair must be the same bytes (MF2). noschema is frozen: no version may enter it (S2).
+#  4. The checked index, and artifacthub-repo.yml when the mirror holds a regular file of that name, are copied to the stage: the only files
+#     a publish uploads (awsS3PublishIndexUpload).
+function publishEnteringCheck {
+    local sub=$1 served="" code cands entering base name suffix="" chart ver major partner repo ext key lfile rc ok total states bad=0
+    local stage out gen mirror new_repo=0 keep_args=() local_diff a b
+    [[ -n "${PUBLISH_STAGE:-}" && -d "$PUBLISH_STAGE" ]] || { echo -e "\e[31mPublish\e[0m internal error: no stage: nothing published" >&2; return 1; }
+    publishSubAllowed "$sub" || return 1
+    [[ "$sub" == noschema ]] && suffix="-noschema"
+    if [[ "$sub" == "$HELM_REPO_SUBDEFAULT" ]]; then
+        stableKeepCheck || return 1
+        keep_args=(--keep-list "$PROJECT_LIBPATH/stable-keep.txt")
+    fi
+    mirror="$HELM_REPO_LOCALSYNC/$sub"
+    if [[ -L "$HELM_REPO_LOCALSYNC" || -L "$mirror" ]]; then
+        echo -e "\e[31mPublish\e[0m refused: the mirror $mirror is a symbolic link: nothing published" >&2
+        return 1
+    fi
+    [[ -d "$mirror" ]] || { echo -e "\e[31mPublish\e[0m the mirror $mirror is missing: nothing published" >&2; return 1; }
+    stage="$PUBLISH_STAGE/$sub"; gen="$stage/packages"; out="$stage/out"
+    rm -rf -- "$stage" && mkdir -p -- "$gen" "$out" || return 1
+    served=$(mktemp) || return 1
+    code=$(curl -sS --proto '=https' --tlsv1.2 --max-time 60 -o "$served" -w '%{http_code}' "${HELM_REPO_BASEURL}/${sub}/index.yaml" 2>/dev/null) || code=000
+    if [[ "$code" == "404" && ! -e "${HELM_REPO_LOCALIDX}/${sub}/index.yaml" ]]; then
+        echo -e "\e[36mGenerate\e[0m ${HELM_REPO_BASEURL}/${sub} serves no index yet: new repository"
+        : > "$served"
+        new_repo=1
+    elif [[ "$code" != "200" ]]; then
+        rm -f "$served"
+        echo -e "\e[31mPublish\e[0m cannot read the served index of $sub (HTTP $code): nothing published" >&2
+        return 1
+    fi
+    publishStagePackages "$sub" "$mirror" "$gen" || { rm -f "$served"; return 1; }
+    if ! helm repo index --url "${HELM_REPO_BASEURL}/${sub}" "$gen" || [[ ! -f "$gen/index.yaml" ]]; then
+        echo -e "\e[31mPublish\e[0m helm cannot index the staged packages of $sub: nothing published" >&2
+        rm -f "$served"
+        return 1
+    fi
+    if [[ $new_repo -eq 0 ]]; then
+        python3 -I "$PROJECT_LIBPATH/index-guard.py" "$served" "$gen/index.yaml" "${keep_args[@]}" ${INDEX_ALLOW_REMOVE:+--allow-remove "$INDEX_ALLOW_REMOVE"} || {
+            echo -e "\e[31mPublish\e[0m the new index of $sub would lose or change a served version: nothing published (this mirror may be incomplete: run sx-helm syncfroms3)" >&2
+            rm -f "$served"
+            return 1
+        }
+    fi
+    entering=$(python3 -I -c '
+import sys, os, hashlib, yaml
+served_path, index_path, mirror, suffix, prefix = sys.argv[1:6]
+loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+def load(path):
+    return yaml.load(open(path, encoding="utf-8").read() or "", Loader=loader) or {}
+have = set()
+for chart, versions in (load(served_path).get("entries") or {}).items():
+    for e in versions or []:
+        have.add("%s-%s" % (chart, str(e.get("version"))))
+bad = False
+for chart, versions in (load(index_path).get("entries") or {}).items():
+    for e in versions or []:
+        ver = str(e.get("version"))
+        fname = "%s-%s%s.tgz" % (chart, ver, suffix)
+        want = prefix + "/" + fname
+        if list(e.get("urls") or []) != [want]:
+            print("entry %s-%s: its url is not %s: refused" % (chart, ver, want), file=sys.stderr)
+            bad = True
+            continue
+        digest = hashlib.sha256()
+        try:
+            with open(os.path.join(mirror, fname), "rb") as fh:
+                for block in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(block)
+        except OSError:
+            print("%s: cannot be read in the mirror: refused" % fname, file=sys.stderr)
+            bad = True
+            continue
+        if e.get("digest") != digest.hexdigest():
+            print("%s: its digest in the index is not the SHA-256 of the mirror file: refused" % fname, file=sys.stderr)
+            bad = True
+            continue
+        key = "%s-%s" % (chart, ver)
+        if key not in have:
+            print(key)
+sys.exit(1 if bad else 0)
+' "$served" "$gen/index.yaml" "$mirror" "$suffix" "${HELM_REPO_BASEURL}/${sub}") || {
+        echo -e "\e[31mPublish\e[0m refused: the index of $sub does not match its staged packages (url or digest): nothing published" >&2
+        rm -f "$served"
+        return 1
+    }
+    rm -f "$served"
+    while IFS= read -r base <&3; do
+        [[ -z "$base" ]] && continue
+        name=${base%"$suffix"}
+        chart=${name%-*}; ver=${name##*-}; major=${ver%%.*}
+        if [[ "$sub" == noschema ]]; then
+            echo -e "\e[31mPublish\e[0m refused: $base would enter noschema, which is frozen: nothing published" >&2
+            bad=1; continue
+        elif [[ "$sub" == "$HELM_REPO_SUBDEV" ]]; then
+            partner=""
+        elif [[ "$sub" == "$HELM_REPO_SUBDEFAULT" ]]; then
+            partner=$major
+        elif [[ "$major" == "$sub" ]]; then
+            partner=$HELM_REPO_SUBDEFAULT
+        else
+            echo -e "\e[31mPublish\e[0m refused: $name cannot be in $sub (a line holds the versions of its major)" >&2
+            bad=1; continue
+        fi
+        ok=0; total=0; states=""; local_diff=0
+        for repo in "$sub" ${partner:+"$partner"}; do
+            for ext in tgz tgz.prov; do
+                key="$repo/$base.$ext"; lfile="$HELM_REPO_LOCALSYNC/$repo/$base.$ext"
+                total=$((total + 1))
+                if [[ ! -f "$lfile" ]]; then states+=" $key:not-in-mirror"; continue; fi
+                awsS3ObjectIdentical "$lfile" "$HELM_REPO_AWSBUCKET" "$key" </dev/null >/dev/null 2>&1; rc=$?
+                case $rc in
+                    0) ok=$((ok + 1));;
+                    3) states+=" $key:absent";;
+                    1) states+=" $key:other-bytes";;
+                    *) states+=" $key:unknown";;
+                esac
+            done
+        done
+        if [[ -n "$partner" ]]; then
+            for ext in tgz tgz.prov; do
+                a="$HELM_REPO_LOCALSYNC/$sub/$base.$ext"; b="$HELM_REPO_LOCALSYNC/$partner/$base.$ext"
+                if [[ -f "$a" && -f "$b" ]] && ! cmp -s -- "$a" "$b"; then local_diff=1; fi
+            done
+        fi
+        if [[ $local_diff -ne 0 ]]; then
+            echo -e "\e[31mPublish\e[0m refused: the local copies of $name in $sub and $partner differ: a pair has the same bytes in both: nothing published" >&2
+            bad=1
+        fi
+        if [[ $ok -ne $total ]]; then
+            echo -e "\e[31mPublish\e[0m refused: $name is not a complete identical pair on the bucket ($ok of $total objects identical:$states). Nothing is uploaded and no index is generated. Release it again at a new version, or the owner runs make sync-push." >&2
+            bad=1
+        fi
+    done 3<<< "$entering"
+    [[ $bad -eq 0 ]] || return 1
+    # the directory of the copy of the index exists before anything goes out: a new line would otherwise fail after the stable push
+    mkdir -p -- "${HELM_REPO_LOCALIDX}/${sub}" || return 1
+    cp -- "$gen/index.yaml" "$out/index.yaml" || return 1
+    if [[ -L "$mirror/artifacthub-repo.yml" || ( -e "$mirror/artifacthub-repo.yml" && ! -f "$mirror/artifacthub-repo.yml" ) ]]; then
+        echo -e "\e[31mPublish\e[0m refused: $mirror/artifacthub-repo.yml is not a regular file: nothing published" >&2
+        return 1
+    fi
+    if [[ -f "$mirror/artifacthub-repo.yml" ]]; then
+        cp -- "$mirror/artifacthub-repo.yml" "$out/artifacthub-repo.yml" || return 1
+    fi
+    echo -e "\e[36mPublish\e[0m every version that $sub adds is complete on the bucket (identical by SHA-256)"
+}
+
+# Publish stable, the line of its MAJOR, and noschema when it is asked for, then push to git. Every repository is checked (phase A, publishEnteringCheck)
+# before anything is uploaded, copied, committed or pushed (HP1 v3, MF1): a refusal of any of them leaves S3 and git as they were.
 function routerPublish {
-    doHelmrepositoryRefresh "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_BASEURL" Publish 36
+    publishWithStage publishRepositories
+}
+
+function publishRepositories {
+    local sub
+    releaseSigningRequired || return 1
+    # A publish merges devel into master and pushes both: only from the work branch. The router has no `set -e`: each step checks its status.
+    releaseOnWorkBranch || return 1
+    awsAccessCheck || return 1
+    for sub in "$HELM_REPO_SUBDEFAULT" "$STABLE_MAINRELEASE"; do
+        publishEnteringCheck "$sub" || { echo -e "\e[36mPublish\e[0m refused: no index was generated, nothing is uploaded or published" >&2; return 1; }
+    done
     # noschema is a frozen legacy repository (18.11.71): it is only regenerated when explicitly asked for
     if [[ "${HELM_REPO_REPUBLISH_NOSCHEMA:-false}" == "true" ]]; then
-        doHelmrepositoryRefresh noschema            noschema                "$HELM_REPO_BASEURL" Publish 36
+        publishEnteringCheck noschema || { echo -e "\e[36mPublish\e[0m refused: noschema is not re-indexed: nothing published" >&2; return 1; }
     fi
-    doHelmrepositoryRefresh "release-$STABLE_MAINRELEASE" "$STABLE_MAINRELEASE" "$HELM_REPO_BASEURL" Publish 36
+    doHelmrepositoryRefresh "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_SUBDEFAULT" "$HELM_REPO_BASEURL" Publish 36 || return 1
+    if [[ "${HELM_REPO_REPUBLISH_NOSCHEMA:-false}" == "true" ]]; then
+        doHelmrepositoryRefresh noschema noschema "$HELM_REPO_BASEURL" Publish 36 || return 1
+    fi
+    doHelmrepositoryRefresh "release-$STABLE_MAINRELEASE" "$STABLE_MAINRELEASE" "$HELM_REPO_BASEURL" Publish 36 || return 1
 }
 
 # Archive recent (non-current) OCP release repos.
 # The list of release numbers is driven by HELM_REPO_ARCHIVE_RELEASES in .tools/config.
 function routerArchive {
+    releaseSigningRequired || return 1
     for release in $HELM_REPO_ARCHIVE_RELEASES; do
-        doHelmrepositoryRefresh "release-${release}" "${release}" "$HELM_REPO_BASEURL" Archive 37
+        doHelmrepositoryRefresh "release-${release}" "${release}" "$HELM_REPO_BASEURL" Archive 37 || return 1
     done
 }
 
 # Archive legacy (OCP <4.14) release repos.
 # The list of release numbers is driven by HELM_REPO_LEGACY_RELEASES in .tools/config.
 function routerArchiveLegacy {
+    releaseSigningRequired || return 1
     for release in $HELM_REPO_LEGACY_RELEASES; do
-        doHelmrepositoryRefresh "release-${release}" "${release}" "$HELM_REPO_BASEURL" Archive 37
+        doHelmrepositoryRefresh "release-${release}" "${release}" "$HELM_REPO_BASEURL" Archive 37 || return 1
     done
 }
 
 # Publish the devel sub-repo only (S3 devel path + docs/repos/devel/index.yaml).
 # Called from devel branch; does not touch stable/noschema/release-XX repos.
 function routerPublishDevel {
+    publishWithStage publishDevelRepository
+}
+
+function publishDevelRepository {
+    releaseSigningRequired || return 1
+    awsAccessCheck || return 1
+    publishEnteringCheck "$HELM_REPO_SUBDEV" || return 1
     doHelmrepositoryRefresh "$HELM_REPO_SUBDEV" "$HELM_REPO_SUBDEV" "$HELM_REPO_BASEURL" Publish 36 no
 }
 
 # A retired chart (RETIRED_CHARTS in .tools/config, space separated names, exact match) stays in the repository, its published packages stay
-# installable, but no release selects it: not release-charts, not release-all, not changed-charts, not an explicit `release CHART=`.
+# installable, but no release selects it: not release-charts, not release-oneshot, not changed-charts, not an explicit `release CHART=`.
 function chartIsRetired {
     local name="${1#./}" retired
     local -a list=()
@@ -531,9 +1049,15 @@ function chartListChanged {
     chartListChangedAll | chartFilterRetired
 }
 
+# The last release tag of the line this branch carries: exactly MAJOR.MINOR.PATCH, MAJOR of STABLE_MAINRELEASE, WHETHER OR NOT this branch contains it: the signed tags sit on
+# the merge commits of stable, which devel never contains, and a tree diff against the tag works all the same. A tag of another line (22.0.1 on a line-21 branch) or a
+# pre-release tag (21.3.9-rc1) is never "the last tag".
+function releaseLastTag {
+    git -C "$PROJECT_PATH" -c column.ui=never tag --list "${STABLE_MAINRELEASE}.*" --sort=-v:refname | grep -E "^${STABLE_MAINRELEASE}\.[0-9]+\.[0-9]+$" | head -1
+}
 function chartListChangedAll {
     local last chart
-    last=$(git -C "$PROJECT_PATH" tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+    last=$(releaseLastTag)
     if [[ -z "$last" ]]; then
         chartList
         return
@@ -545,6 +1069,27 @@ function chartListChangedAll {
     done
 }
 
+# Group of a chart, from its name: core (project, operator, sxapi, unifai), cluster, example, chaos, other. The same rule as
+# .tools/release-status.py. Used by GROUP= on release-charts, which releases one group of charts under one shared version.
+function chartGroup {
+    case "$1" in
+        project|operator|sxapi|unifai) echo core;;
+        cluster-*) echo cluster;;
+        example-*) echo example;;
+        chaos|chaos-*) echo chaos;;
+        *) echo other;;
+    esac
+}
+
+# State of a run, set only by routerReleaseChartsOnly and routerRelease after their checks and reset when this file is loaded: a value in the environment of the caller
+# (make, ./sx-helm) is dropped here, so that nothing outside the checks can select charts, versions, mark a commit as a wave or skip the open-batch check.
+# RELEASE_PLAN = "chart version" lines of the wave, RELEASE_REPACK = the same for the charts to package again, RELEASE_WAVE = a run by waves (its release commits carry the
+# marker line), RELEASE_WAVE_BASE = the base V of that run, RELEASE_BATCH_RUN = a run of several charts (no single-chart close, no open-batch check per chart).
+RELEASE_PLAN=""
+RELEASE_REPACK=""
+RELEASE_WAVE=""
+RELEASE_WAVE_BASE=""
+RELEASE_BATCH_RUN=""
 # Charts a release must handle : the changed ones by default (RELEASE_CHANGED_ONLY in .tools/config), all of them
 # when RELEASE_ALL=true is exported (new OpenShift release, change of the shared tooling).
 function chartListToRelease {
@@ -558,7 +1103,7 @@ function chartListToRelease {
 # Print the charts changed since the latest release tag
 function routerListChanged {
     local last
-    last=$(git -C "$PROJECT_PATH" tag --list '[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+    last=$(releaseLastTag)
     echo "Charts changed since release tag ${last:-<none>} (retired charts left out: ${RETIRED_CHARTS:-none}) :"
     chartListChanged
     # A changed dependency does not reach its dependents by itself (ADR-0006): list the pins that are behind the index
@@ -574,6 +1119,57 @@ function routerListChanged {
 function readmeSetTargetRevision {
     local readme="$1" version="$2"
     sed -i -E "s/^([[:space:]-]*)targetRevision: .*/\\1targetRevision: ${version}/" "$readme"
+}
+
+# A version of a batch (core V, dependents V+1...) must be a version that nothing used: well formed, above .tools/repo-release, not a tag here, on origin or on gitlab
+# (a tag is never reused). Run on the work branch, before the first upload; a remote that cannot be read stops the run (the check fails closed).
+function releaseVersionFree {
+    local version=$1 current remote refs
+    # no leading zero in a number (21.3.010 is not a version: release-status.py refuses a repo-release that holds one, on the verbs that read it)
+    local vre='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+    [[ "$version" =~ $vre ]] || { echo -e "\e[31mRelease\e[0m '$version' is not a version X.Y.Z (no leading zero)" >&2; return 1; }
+    releaseOnWorkBranch || return 1
+    gitBlobEqualsHead .tools/repo-release || { echo -e "\e[31mRelease\e[0m .tools/repo-release differs from HEAD (edited, staged, missing, or hidden from git by an index flag): refused, the committed value is the reference" >&2; return 1; }
+    current=$(git -C "$PROJECT_PATH" show HEAD:.tools/repo-release 2>/dev/null) || { echo -e "\e[31mRelease\e[0m cannot read .tools/repo-release at HEAD: refused" >&2; return 1; }
+    [[ "$current" =~ $vre ]] || { echo -e "\e[31mRelease\e[0m .tools/repo-release does not hold a version X.Y.Z: refused" >&2; return 1; }
+    if [[ "$version" == "$current" || "$(printf '%s\n%s\n' "$current" "$version" | sort -V | tail -1)" != "$version" ]]; then
+        echo -e "\e[31mRelease\e[0m $version is not above .tools/repo-release ($current)" >&2
+        return 1
+    fi
+    if git -C "$PROJECT_PATH" rev-parse -q --verify "refs/tags/$version" >/dev/null; then
+        echo -e "\e[31mRelease\e[0m $version is already a tag, and a tag is never reused" >&2
+        return 1
+    fi
+    for remote in "$GITHUB_REPONAME" "$GITLAB_REPONAME"; do
+        if ! refs=$(git -C "$PROJECT_PATH" ls-remote --tags "$remote" "refs/tags/$version" 2>/dev/null); then
+            echo -e "\e[31mRelease\e[0m cannot read the tags of $remote (a tag is never reused, so it has to be checked): nothing was done" >&2
+            return 1
+        fi
+        if [[ -n "$refs" ]]; then
+            echo -e "\e[31mRelease\e[0m $version is already a tag on $remote, and a tag is never reused" >&2
+            return 1
+        fi
+    done
+}
+
+# Every version of a computed set (V to the highest) is checked, before the first upload of a batch AND before each later wave: a tag can appear in between.
+function releaseVersionsFree {
+    local v
+    for v in "$@"; do releaseVersionFree "$v" || return 1; done
+}
+
+# A batch released BY WAVES is OPEN while .tools/release-batch exists (written in the release commit of its first wave, removed by make release-close in the commit that writes
+# repo-release); release-status.py open-batch checks it against a fresh computation from committed data and exits 2 on any inconsistency, which refuses every release path.
+# A plain release-charts, release-oneshot and a single-chart release REFUSE to run inside an open batch, whatever VERSION they get, and there is no resume exception: they would
+# release again, at other versions, charts that are already released, or move repo-release over the batch (stale pins, a tag over a half released batch). The calls inside a
+# run by waves are not checked again (RELEASE_BATCH_RUN). A failed single-chart release is not an open batch: its release commit has written repo-release.
+function releaseBatchOpenCheck {
+    local open
+    [[ -n "${RELEASE_BATCH_RUN:-}" ]] && return 0
+    open=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" open-batch) || return 1
+    [[ -z "$open" ]] && return 0
+    echo -e "\e[31mRelease\e[0m a batch released by waves is open: $(tr '\n' ';' <<<"$open") (above .tools/repo-release): go on with GROUP=all VERSION=<its base> until it is complete, then make release-close; nothing else releases while it is open" >&2
+    return 1
 }
 
 # Release the selected charts (see chartListToRelease), one after the other. The pins of a chart on the charts of this
@@ -611,7 +1207,43 @@ function releaseAllCharts {
 
 function releaseAllChartsRun {
     local failed=()
-    local chart selected names pkg
+    local chart selected names pkg ver line
+    RELEASE_DONE_COUNT=0    # the charts released or found released by this run: a run that did nothing does not write repo-release
+    if [[ -n "${RELEASE_PLAN:-}${RELEASE_REPACK:-}" ]]; then
+        # a batch released by waves: each chart has its own computed version (V + its wave); VERSION of the environment is the base, not the version of a chart
+        while read -r chart ver; do
+            [[ -z "$chart" ]] && continue
+            routerChartRepackage "$chart" "$ver" && RELEASE_DONE_COUNT=$((RELEASE_DONE_COUNT + 1)) || failed+=("$chart")
+        done <<<"$RELEASE_REPACK"
+        if [[ ${#failed[@]} -gt 0 ]]; then
+            echo -e "\e[31mRelease\e[0m ERROR ${#failed[@]} chart(s) could not be packaged again : ${failed[*]}. Nothing else is released in this run: a wave that starts above an unpublished chart would wedge the batch" >&2
+            return 1
+        fi
+        [[ -n "$RELEASE_PLAN" ]] && echo -e "\e[36mRelease\e[0m $(wc -l <<<"$RELEASE_PLAN") chart(s) of the wave"
+        while read -r chart ver; do
+            [[ -z "$chart" ]] && continue
+            if pkg=$(releaseStrayInMirror "$chart" "$ver"); then
+                # the plan says that this chart has no release commit at this version: a package of that name in the mirror is a stray file (a run that stopped, another source), never a release
+                echo -e "\e[36mRelease\e[0m \e[31mERROR\e[0m $chart has no release commit at $ver, but $pkg is in the mirror: not released, not skipped. The owner looks at that file (a published object is never replaced)" >&2
+                failed+=("$chart")
+                continue
+            fi
+            VERSION="$ver" routerChartRelease "$chart" "auto" "$ver" "$2"
+            chart_rc=$?
+            if [[ $chart_rc -eq 0 ]]; then
+                RELEASE_DONE_COUNT=$((RELEASE_DONE_COUNT + 1))
+            else
+                failed+=("$chart")
+                # status 3: a release commit of this chart exists and could not be undone: nothing else is bumped, committed, packaged or uploaded on top of it
+                [[ $chart_rc -eq 3 ]] && { echo -e "\e[31mRelease\e[0m STOP: a release commit of $chart could not be undone, nothing else is released in this run" >&2; return 3; }
+            fi
+        done <<<"$RELEASE_PLAN"
+        if [[ ${#failed[@]} -gt 0 ]]; then
+            echo -e "\e[31mRelease\e[0m ERROR ${#failed[@]} chart(s) failed : ${failed[*]}" >&2
+            return 1
+        fi
+        return 0
+    fi
     selected=$(chartListToRelease)
     if [[ -z "${selected//[[:space:]]/}" ]]; then
         echo -e "\e[36mRelease\e[0m no chart changed since the last release tag : nothing to release (RELEASE_ALL=true forces a full release)"
@@ -620,13 +1252,20 @@ function releaseAllChartsRun {
     names=$(echo "$selected" | tr -d ' ' | sed 's#^\./##' | sort)
     echo -e "\e[36mRelease\e[0m $(echo "$names" | wc -w) chart(s) selected"
     for chart in $names; do
-        # Resumable : a package of this version already built and uploaded in a previous run is kept
-        pkg="$HELM_REPO_LOCALSYNC/$STABLE_MAINRELEASE/$chart-$1.tgz"
-        if [[ -f "$pkg" ]]; then
-            echo -e "\e[36mRelease\e[0m $chart already released as $1 : skipped"
+        # A plain run never resumes (a batch file or a repo-release above the charts stops it), so a package of this version in the mirror is a stray file, never a release
+        if pkg=$(releaseStrayInMirror "$chart" "$1"); then
+            echo -e "\e[36mRelease\e[0m \e[31mERROR\e[0m $chart: $pkg is in the mirror but the chart has no release commit at $1: not released, not skipped. The owner looks at that file (a published object is never replaced)" >&2
+            failed+=("$chart")
             continue
         fi
-        routerChartRelease "$chart" "auto" "$1" "$2" || failed+=("$chart")
+        routerChartRelease "$chart" "auto" "$1" "$2"
+        chart_rc=$?
+        if [[ $chart_rc -eq 0 ]]; then
+            RELEASE_DONE_COUNT=$((RELEASE_DONE_COUNT + 1))
+        else
+            failed+=("$chart")
+            [[ $chart_rc -eq 3 ]] && { echo -e "\e[31mRelease\e[0m STOP: a release commit of $chart could not be undone, nothing else is released in this run" >&2; return 3; }
+        fi
     done
     if [[ ${#failed[@]} -gt 0 ]]; then
         echo -e "\e[31mRelease\e[0m ERROR ${#failed[@]} chart(s) failed : ${failed[*]}" >&2
@@ -642,12 +1281,69 @@ function releaseAllChartsRun {
 function routerReleaseChartsOnly {
     local next_release="${VERSION:-}"
     local next_description="${DESC:-publish stable update for the full repository}"
-    local current_release
+    local current_release plan state versions line chart ver
     current_release=$(cat "$PROJECT_PATH/.tools/repo-release")
     [[ -z "$next_release" ]] && next_release=$(chartNextVersion "$current_release")
 
+    # A batch released by WAVES (GROUP=all|core|cluster|example|chaos). A pin is strictly below the version of the chart that carries it and resolves on the published
+    # index (ADR-0006), so each chart is released one version above its highest dependency of the same batch, and at V (the base) when it has none: release-status.py plan
+    # computes the versions and the wave from the committed data. A run releases the lowest wave that is not released yet (the charts of the group whose in-batch
+    # dependencies are published), skips what is released, prints what waits. The owner publishes, then runs the same command again, until it says that the batch is complete.
+    local RELEASE_PLAN="" RELEASE_REPACK="" RELEASE_WAVE="" RELEASE_WAVE_BASE=""
+    local default_release=$next_release
+    if [[ -n "${GROUP:-}" ]]; then
+        case "$GROUP" in all|core|cluster|example|chaos) ;; *) echo -e "\e[31mRelease\e[0m GROUP takes all, core, cluster, example or chaos" >&2; return 1;; esac
+        if [[ -z "${VERSION:-}" ]]; then
+            echo -e "\e[31mRelease\e[0m GROUP=$GROUP needs VERSION, the base V of the batch: it is given, never guessed" >&2
+            return 1
+        fi
+        if [[ "$INTERACTIVE" == "true" ]]; then
+            echo -e "\e[31mRelease\e[0m GROUP=$GROUP is refused in interactive mode: a typed version would replace the computed ones" >&2
+            return 1
+        fi
+        releaseOnWorkBranch || return 1
+        # the base is a version nothing used (above repo-release, not a tag here or on a remote) before the plan is computed from it
+        releaseVersionFree "$next_release" || return 1
+        plan=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" plan --version "$next_release" --group "$GROUP" $([[ "${RELEASE_ALL:-}" == "true" ]] && echo "--all")) || return 1
+        versions=$(sed -n 's/^versions: //p' <<<"$plan")
+        # every version of the computed set, before anything is bumped or uploaded, at each run: a tag can appear between two waves
+        releaseVersionsFree $versions || return 1
+        state=$(sed -n 's/^state: //p' <<<"$plan")
+        echo -e "\e[36mRelease\e[0m $(sed -n 's/^batch: //p' <<<"$plan"); versions of the batch: $versions"
+        grep -E '^(wait|unpublished): ' <<<"$plan" | sed 's/^/    /' | head -30
+        # a chart released and not published whose package is not in the mirror (the package or an upload failed) is packaged again, before anything else
+        while read -r chart ver; do
+            [[ -z "$chart" ]] && continue
+            [[ -f "$HELM_REPO_LOCALSYNC/$STABLE_MAINRELEASE/$chart-$ver.tgz" ]] || RELEASE_REPACK+="$chart $ver"$'\n'
+        done <<<"$(sed -n 's/^retry: //p' <<<"$plan")"
+        RELEASE_PLAN=$(sed -n 's/^release: //p' <<<"$plan")
+        if [[ -z "$RELEASE_PLAN" && -z "$RELEASE_REPACK" ]]; then
+            case "$state" in
+                complete)
+                    if [[ "$(sed -n 's/^batch: //p' <<<"$plan")" == "0 chart(s),"* ]]; then
+                        echo -e "\e[36mRelease\e[0m nothing to release: no chart changed since the last release tag (RELEASE_ALL=true releases every chart)"
+                    else
+                        echo -e "\e[36mRelease\e[0m the batch is complete: run make release-close VERSION=$(sed -n 's/^highest: //p' <<<"$plan")"
+                    fi;;
+                other)
+                    echo -e "\e[36mRelease\e[0m nothing left for GROUP=$GROUP: $(sed -n 's/^other: //p' <<<"$plan"); go on with the other groups, or GROUP=all";;
+                *)
+                    echo -e "\e[36mRelease\e[0m nothing to release now: the charts above wait for the dependencies of the wave before them to be published: make publish, then run this command again";;
+            esac
+            return 0
+        fi
+        RELEASE_WAVE=1
+        RELEASE_WAVE_BASE=$next_release
+        local RELEASE_BATCH_RUN=1
+    else
+        releaseBatchOpenCheck || return 1
+        local RELEASE_BATCH_RUN=1
+        # the version that is given or computed is a version that nothing used: above repo-release, not a tag here, on origin or on gitlab
+        releaseVersionFree "$next_release" || return 1
+    fi
+
     if [[ "$INTERACTIVE" != "true" ]]; then
-        echo -e "\e[36mRelease\e[0m all charts (charts-only) to $next_release"
+        echo -e "\e[36mRelease\e[0m ${GROUP:-all} charts (charts-only) from the base $next_release"
     else
         echo -en "\e[36mRelease\e[0m all charts - next version [$next_release] : "
         read -r nextRel
@@ -655,16 +1351,98 @@ function routerReleaseChartsOnly {
         echo -en "\e[36mRelease\e[0m all charts - description [$next_description] : "
         read -r nextDesc
         [[ "$nextDesc" != "" ]] && next_description=$nextDesc
+        # a version typed at the prompt is checked like a given one: above repo-release, not a tag here, on origin or on gitlab
+        if [[ "$next_release" != "$default_release" ]]; then releaseVersionFree "$next_release" || return 1; fi
     fi
 
     releaseAllCharts "$next_release" "$next_description" || {
+        local all_rc=$?
         echo -e "\e[31mRelease\e[0m $WORK_BRANCH not finalized ($PROJECT_PATH/.tools/repo-release unchanged) : fix the failed charts first" >&2
+        [[ $all_rc -eq 3 ]] && return 3   # a release commit that could not be undone: the status goes up to the caller
         return 1
     }
 
+    if [[ -n "${GROUP:-}" ]]; then
+        # a group never writes .tools/repo-release: make release-close does, once the batch is complete
+        echo -e "\e[36mRelease\e[0m wave run done ($(grep -c . <<<"$RELEASE_PLAN$RELEASE_REPACK") chart(s)): .tools/repo-release is unchanged. make publish, then the same command again, until it says that the batch is complete, then make release-close"
+        return 0
+    fi
+    if [[ "${RELEASE_DONE_COUNT:-0}" -eq 0 ]]; then
+        echo -e "\e[36mRelease\e[0m nothing was released: .tools/repo-release stays at $current_release"
+        return 0
+    fi
     echo "$next_release" > "${PROJECT_PATH}/.tools/repo-release"
-    git add "${PROJECT_PATH}/.tools/repo-release" &>/dev/null
-    git commit -m "[release] bump all charts to $next_release" "${PROJECT_PATH}/.tools/repo-release" &>/dev/null
+    if ! { releaseGuard "release" "." .tools/repo-release && gitCommitPaths "[release] bump all charts to $next_release" .tools/repo-release; }; then
+        git -C "$PROJECT_PATH" reset -q HEAD -- .tools/repo-release &>/dev/null
+        printf '%s\n' "$current_release" > "${PROJECT_PATH}/.tools/repo-release"
+        echo -e "\e[31mRelease\e[0m .tools/repo-release could not be committed: it is back at $current_release" >&2
+        return 1
+    fi
+}
+
+# Close a batch released by waves: write the HIGHEST version of the batch in .tools/repo-release and commit that file with the removal of the batch file (the owner approved this rule on 2026-12-18; the
+# signed tag stays the owner's act). Close it AFTER the last make publish. VERSION is the highest version of the batch (the base V plus the highest wave).
+# It accepts EXACTLY the set that release-status.py computes (V = VERSION minus the highest offset) and refuses: a version or a computed version that is not above the current
+# one or is a tag (here or on a remote); a chart above VERSION; a chart of the batch that is not released AND published, or at another version than its computed one; an
+# in-batch pin that is not the version released in the batch for its dependency; a wrong pin (bump-pins --check-offline); another change of the tree; another branch.
+# Env: VERSION (required, X.Y.Z), RELEASE_ALL (the batch is every chart).
+function routerReleaseClose {
+    local version="${VERSION:-}" current chart cv unfinished above=() pins versions
+    if [[ -z "$version" ]]; then
+        echo -e "\e[31mRelease\e[0m release-close needs VERSION, the highest version of the batch" >&2
+        return 1
+    fi
+    releaseVersionFree "$version" || return 1
+    versions=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" versions --highest "$version" $([[ "${RELEASE_ALL:-}" == "true" ]] && echo --all)) || return 1
+    releaseVersionsFree $versions || return 1
+    current=$(cat "$PROJECT_PATH/.tools/repo-release")
+    releaseGuard "release close" "." || return 1
+    for chart in $(chartList | chartFilterRetired); do
+        cv=$(chartReadVersion "${chart#./}")
+        [[ -n "$cv" && "$cv" != "$version" && "$(printf '%s\n%s\n' "$cv" "$version" | sort -V | tail -1)" == "$cv" ]] && above+=("${chart#./}:$cv")
+    done
+    if [[ ${#above[@]} -gt 0 ]]; then
+        echo -e "\e[31mRelease\e[0m release-close refused: these charts are above $version: ${above[*]}" >&2
+        return 1
+    fi
+    unfinished=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" close-blockers --highest "$version" $([[ "${RELEASE_ALL:-}" == "true" ]] && echo --all)) || return 1
+    if [[ -n "$unfinished" ]]; then
+        echo -e "\e[31mRelease\e[0m release-close refused: the batch is not the computed set (release every wave and make publish, then close): $(tr '\n' ';' <<<"$unfinished")" >&2
+        return 1
+    fi
+    if ! pins=$(python3 -I "$PROJECT_LIBPATH/bump-pins.py" --check-offline 2>&1); then
+        echo -e "\e[31mRelease\e[0m release-close refused: a pin is wrong: ${pins:0:600}" >&2
+        return 1
+    fi
+    # the charts of each version of the batch, for the verification before the tag (read before the file is removed)
+    local verify_lines
+    verify_lines=$(git -C "$PROJECT_PATH" show HEAD:.tools/release-batch 2>/dev/null | awk 'NF == 3 && $3 ~ /^[0-9]+$/ && $1 !~ /^(base|highest|scope)$/ {a[$2] = a[$2] " " $1} END {for (v in a) print v ":" a[v]}' | sort -V)
+    echo "$version" > "${PROJECT_PATH}/.tools/repo-release"
+    rm -f -- "${PROJECT_PATH}/.tools/release-batch"
+    close_undo() {   # the two files go back to what they were and nothing stays staged: a failing guard or hook leaves nothing behind
+        git -C "$PROJECT_PATH" reset -q HEAD -- .tools/repo-release .tools/release-batch &>/dev/null
+        printf '%s\n' "$current" > "${PROJECT_PATH}/.tools/repo-release"
+        git -C "$PROJECT_PATH" checkout -q -- .tools/release-batch &>/dev/null
+    }
+    if ! releaseGuard "release close" "." .tools/repo-release .tools/release-batch; then
+        close_undo
+        return 1
+    fi
+    # the batch file is removed in the same commit that writes repo-release, and nothing else is in that commit
+    if ! gitCommitPaths "[release] bump all charts to $version" .tools/repo-release .tools/release-batch; then
+        close_undo
+        return 1
+    fi
+    echo -e "\e[36mRelease\e[0m .tools/repo-release is $version, committed on $WORK_BRANCH: the signed tag is yours (/release-stable)"
+    echo -e "\e[36mRelease\e[0m before the tag, one verification per version of the batch (a version holds only its own charts):"
+    while IFS=: read -r v names; do
+        [[ -n "$v" ]] && echo "    make verify VERSION=$v CHARTS=\"${names# }\""
+    done <<<"$verify_lines"
+}
+
+# Read-only facts about the release state (branch, tree, tags, next free version, charts changed since the last tag by group and state)
+function routerStatus {
+    python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" status ${GROUP:+--group "$GROUP"} ${VERSION:+--version "$VERSION"} $([[ "${RELEASE_ALL:-}" == "true" ]] && echo "--all")
 }
 
 # Full repository release: bump all charts, commit, tag, merge to master+stable, push
@@ -682,6 +1460,9 @@ function routerRelease {
     next_date="$(date +%Y-%m-%d)"
     next_release=$(chartNextVersion "$current_release")
     [[ -n "${VERSION:-}" ]] && next_release="$VERSION"
+    releaseBatchOpenCheck || return 1
+    local RELEASE_BATCH_RUN=1
+    local default_release=$next_release
 
     if [[ "auto" == "$auto_feature" || "$INTERACTIVE" != "true" ]]; then
         echo -e "\e[36mRelease\e[0m \e[1mrepository\e[0m auto-version to $next_release"
@@ -692,18 +1473,27 @@ function routerRelease {
         echo -en "\e[36mRelease\e[0m \e[1mrepository\e[0m Set release description [$next_description] : "
         read -r nextDesc
         [[ "$nextDesc" != "" ]] && next_description="$nextDesc"
+        if [[ "$next_release" != "$default_release" ]]; then releaseVersionFree "$next_release" || return 1; fi
     fi
 
     releaseOnWorkBranch || return 1
     releaseTagPreflight || return 1
     releaseSigningPreflight || return 1
+    # the version that is given or computed is a version that nothing used (after the key checks: they stop a release that cannot be signed before the tags are read)
+    releaseVersionFree "$next_release" || return 1
     releaseGuard "repository release" "." || return 1
     echo -e "\e[36mRelease\e[0m committing release to all charts"
     releaseAllCharts "$next_release" "$next_description" || {
+        local all_rc=$?
         echo -e "\e[31mRelease\e[0m repository release stopped before merge and tag : fix the failed charts first" >&2
+        [[ $all_rc -eq 3 ]] && return 3   # a release commit that could not be undone: the status goes up to the caller
         return 1
     }
 
+    if [[ "${RELEASE_DONE_COUNT:-0}" -eq 0 ]]; then
+        echo -e "\e[36mRelease\e[0m nothing was released: no repo-release, no merge, no tag, no push (.tools/repo-release stays at $current_release)"
+        return 0
+    fi
     echo -e "\e[36mRelease\e[0m update $WORK_BRANCH to $next_release"
     echo "$next_release" > "${PROJECT_PATH}/.tools/repo-release"
     sed -i "s/latest-v$current_release/latest-v$next_release/" "$PROJECT_PATH/README.md"
@@ -767,7 +1557,22 @@ function doHelmrepositoryGenerate {
     local subrepo=${2:-$HELM_REPO_SUBDEFAULT}
     local path="$HELM_REPO_LOCALSYNC/${subrepo}"
     local helmrepourl="${3:-$HELM_REPO_BASEURL}"
-    local served code
+    local action=${4:-Publish}
+    local served code out
+    if [[ "$action" != "Archive" ]]; then
+        # HP1 v3 (MF1): a publish copies, uploads and commits the index that publishEnteringCheck generated and checked in the stage. It is
+        # never generated a second time, so no file added to the mirror in between reaches it.
+        out="${PUBLISH_STAGE:-}/${subrepo}/out"
+        if [[ -z "${PUBLISH_STAGE:-}" || ! -f "$out/index.yaml" ]]; then
+            echo -e "\e[31mGenerate\e[0m no checked index of ${subrepo} in the stage: nothing published" >&2
+            return 1
+        fi
+        echo -e "\e[36mCopy\e[0m checked index of ${subrepo} → ${HELM_REPO_LOCALIDX}/${subrepo}"
+        cp -- "$out/index.yaml" "${HELM_REPO_LOCALIDX}/${subrepo}/index.yaml" || return 1
+        awsS3PublishIndexUpload "$out" "${subrepo}" || return 1
+        return 0
+    fi
+    # Archive: unchanged here (SG1a decides its rule): the index of the mirror is generated and the packages are synced
     # The index users get now (ADR-0009, WP-0002): the new one must keep every version of it, with its digest and its urls. A 404 is only
     # accepted for a repository that has no local index either (a new one); any other answer refuses the publish before anything is uploaded.
     served=$(mktemp) || return 1
@@ -781,18 +1586,14 @@ function doHelmrepositoryGenerate {
         rm -f "$served"
         return 1
     fi
-    local keep_args=()
-    if [[ "$subrepo" == "$HELM_REPO_SUBDEFAULT" ]]; then
-        # The stable index serves the reviewed keep-list only (STABLE_KEEP_* in .tools/config): the packages of the mirror that are not in it
-        # (brought back by a sync-pull, for instance) are not indexed, and the guard accepts the removal of exactly the versions it leaves out
-        stableKeepIndex "$path" "${helmrepourl}/${subrepo}" || { [[ -n "$served" ]] && rm -f "$served"; return 1; }
-        keep_args=(--keep-list "$PROJECT_LIBPATH/stable-keep.txt")
-    else
-        echo -e "\e[36mGenerate\e[0m helm index for ${helmrepourl}/${subrepo} from ${path}"
-        helm repo index --url "${helmrepourl}/${subrepo}" "${path}"
+    echo -e "\e[36mGenerate\e[0m helm index for ${helmrepourl}/${subrepo} from ${path}"
+    if ! helm repo index --url "${helmrepourl}/${subrepo}" "${path}"; then
+        echo -e "\e[31mGenerate\e[0m helm cannot index ${path}: nothing archived" >&2
+        [[ -n "$served" ]] && rm -f "$served"
+        return 1
     fi
     if [[ -n "$served" ]]; then
-        python3 -I "$PROJECT_LIBPATH/index-guard.py" "$served" "${path}/index.yaml" "${keep_args[@]}" ${INDEX_ALLOW_REMOVE:+--allow-remove "$INDEX_ALLOW_REMOVE"} || {
+        python3 -I "$PROJECT_LIBPATH/index-guard.py" "$served" "${path}/index.yaml" ${INDEX_ALLOW_REMOVE:+--allow-remove "$INDEX_ALLOW_REMOVE"} || {
             echo -e "\e[31mGenerate\e[0m the new index of ${subrepo} would lose or change a served version: nothing published (this mirror may be incomplete: run sx-helm syncfroms3)" >&2
             rm -f "$served"
             return 1
@@ -800,14 +1601,14 @@ function doHelmrepositoryGenerate {
         rm -f "$served"
     fi
     echo -e "\e[36mCopy\e[0m ${path}/index.yaml → ${HELM_REPO_LOCALIDX}/${subrepo}"
-    cp "${path}/index.yaml" "${HELM_REPO_LOCALIDX}/${subrepo}/index.yaml"
+    cp "${path}/index.yaml" "${HELM_REPO_LOCALIDX}/${subrepo}/index.yaml" || return 1
     awsS3SyncUpload "${path}" "${subrepo}"
 }
 
 # Check the keep-list of the stable index: committed, unchanged in the working copy, and equal to what the rule gives on the local mirror
 function stableKeepCheck {
     local list="$PROJECT_LIBPATH/stable-keep.txt"
-    if ! git -C "$PROJECT_PATH" ls-files --error-unmatch -- "$list" &>/dev/null || ! git -C "$PROJECT_PATH" diff --quiet HEAD -- "$list"; then
+    if ! gitBlobEqualsHead .tools/stable-keep.txt; then
         echo -e "\e[31mGenerate\e[0m .tools/stable-keep.txt is missing, not committed or changed in the working copy: review and commit it first (make stable-keep)" >&2
         return 1
     fi
@@ -821,29 +1622,28 @@ function routerStableKeep {
         --majors "$STABLE_KEEP_MAJORS" --pins "$PROJECT_PATH" --write "$PROJECT_LIBPATH/stable-keep.txt" || return 1
     git -C "$PROJECT_PATH" diff --stat -- "$PROJECT_LIBPATH/stable-keep.txt"
     echo -e "\e[36mKeep\e[0m review the versions that leave (-) and enter (+) the stable index: git diff .tools/stable-keep.txt, then commit it"
+    stableKeepWarnHalf
 }
 
-# Build $1/index.yaml (url $2) from the packages of the keep-list only: they are linked into a directory next to the mirror (never inside
-# $1, which is uploaded), indexed there, and the index is moved into $1. A version of the list without its package stops the publish.
-function stableKeepIndex {
-    local path=$1 url=$2 staging name status=0
-    stableKeepCheck || return 1
-    staging=$(mktemp -d "$HELM_REPO_LOCALSYNC/.stable-index.XXXXXX") || return 1
+# HP1: a keep-list version that is stable only (no copy in the mirror of the line of its MAJOR) and that the committed stable index does not serve yet
+# enters the stable index as a half pair: named here (a warning, the list is reviewed as it is), and a publish refuses it before any index goes out.
+function stableKeepWarnHalf {
+    local name major served
+    served=$(git -C "$PROJECT_PATH" show "HEAD:docs/repos/stable/index.yaml" 2>/dev/null) || served=""
     while read -r name; do
         [[ -z "$name" || "$name" == \#* ]] && continue
-        if [[ ! -f "$path/$name.tgz" ]]; then
-            echo -e "\e[31mGenerate\e[0m $name is in the keep-list but $path/$name.tgz is missing: run sync-pull first, nothing published" >&2
-            status=1
-            break
+        major=${name##*-}; major=${major%%.*}
+        [[ -f "$HELM_REPO_LOCALSYNC/$major/$name.tgz" ]] && continue
+        if ! python3 -I -c '
+import sys, yaml
+chart, ver = sys.argv[1], sys.argv[2]
+loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+d = yaml.load(sys.stdin.read(), Loader=loader) or {}
+sys.exit(0 if any(str(e.get("version")) == ver for e in ((d.get("entries") or {}).get(chart) or [])) else 1)
+' "${name%-*}" "${name##*-}" <<<"$served"; then
+            echo -e "\e[33mKeep\e[0m WARN $name is stable only (no copy in $HELM_REPO_LOCALSYNC/$major) and the committed stable index does not serve it: a publish refuses it (a half pair)" >&2
         fi
-        ln "$path/$name.tgz" "$staging/$name.tgz" 2>/dev/null || cp -p "$path/$name.tgz" "$staging/$name.tgz" || { status=1; break; }
     done < "$PROJECT_LIBPATH/stable-keep.txt"
-    if [[ $status -eq 0 ]]; then
-        echo -e "\e[36mGenerate\e[0m helm index for $url from the keep-list ($(grep -cv '^#' "$PROJECT_LIBPATH/stable-keep.txt") versions)"
-        helm repo index --url "$url" "$staging" && mv "$staging/index.yaml" "$path/index.yaml" || status=1
-    fi
-    rm -rf -- "$staging"
-    return $status
 }
 
 function doHelmrepositoryRefresh {
@@ -921,9 +1721,11 @@ function routerTestAll {
 # Package all charts
 function routerPackageAll {
     echo -e "\e[34mPackage\e[0m all charts in $PROJECT_CHARTPATH"
+    local chart failed=0
     for chart in $(chartList); do
-        routerChartPackage "$chart"
+        routerChartPackage "$chart" || failed=$((failed + 1))
     done
+    [[ $failed -eq 0 ]] || { echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m $failed chart(s) failed" >&2; return 1; }
 }
 
 
@@ -1011,14 +1813,29 @@ function routerChartTest {
 
 # Generate values.schema.json from a values file using helm-schema-gen
 function routerChartSchemagen {
-    local chart_name=$1
+    local chart_name=${1#./}
     local valuesExample=${2:-values.yaml}
     local chart_dir=$PROJECT_CHARTPATH/$chart_name
     if [[ -r $chart_dir ]]; then
+        # A chart whose schema is written by hand (descriptions, enums) is named in SCHEMA_HANDWRITTEN of .tools/config (exact names)
+        local hand
+        for hand in ${SCHEMA_HANDWRITTEN:-}; do
+            if [[ "$hand" == "$chart_name" ]]; then
+                echo -e "\e[33mSGen\e[0m \e[31mERROR\e[0m the schema of \e[1m$chart_name\e[0m is hand-written (SCHEMA_HANDWRITTEN in .tools/config): it is never regenerated, nothing was changed" >&2
+                return 1
+            fi
+        done
         echo -e "\e[33mSGen\e[0m \e[1m$chart_name\e[0m from $valuesExample"
-        cd "$chart_dir" || exit 1
-        helm schema-gen "$valuesExample" > values.schema.json
-        cd - || exit 1
+        # generated aside and moved in place only when the generator succeeded and wrote something: a missing plugin must not leave an empty schema
+        local tmp status=0
+        tmp=$(mktemp) || return 1
+        (cd "$chart_dir" && helm schema-gen "$valuesExample") > "$tmp" || status=$?
+        if [[ $status -ne 0 || ! -s "$tmp" ]]; then
+            rm -f "$tmp"
+            echo -e "\e[33mSGen\e[0m \e[31mERROR\e[0m helm schema-gen failed for \e[1m$chart_name\e[0m (plugin missing?): the schema was not changed" >&2
+            return 1
+        fi
+        cat "$tmp" > "$chart_dir/values.schema.json" && rm -f "$tmp"
     else
         echo -e "\e[33mSGen\e[0m \e[31mERROR\e[0m chart \e[1m$chart_name\e[0m not found in $chart_dir"
         routerList
@@ -1087,11 +1904,40 @@ function routerChartPackage {
     fi
 }
 
+# Print the first file of the mirror that belongs to the release of chart $1 at version $2 (the package and its provenance file, in stable and in the line) and return 0; return 1
+# when there is none. Such a file before the release commit is a stray file (a run that stopped, another source), never a release.
+function releaseStrayInMirror {
+    local dir ext f
+    for dir in "$HELM_REPO_LOCALSYNC/$HELM_REPO_SUBDEFAULT" "$HELM_REPO_LOCALSYNC/$STABLE_MAINRELEASE"; do
+        for ext in tgz tgz.prov; do
+            f="$dir/$1-$2.$ext"
+            if [[ -e "$f" || -L "$f" ]]; then printf '%s\n' "$f"; return 0; fi
+        done
+    done
+    return 1
+}
+
+# Print the first directory of the mirror (the mirror itself, stable, the line) that is missing, is a symbolic link (the copies would land where the link points, outside the mirror, and
+# a dangling link would be refused: one rule), or cannot be searched, read and written, and return 0; return 1 when all of them can.
+# A release would commit and then fail at the copy, and the version would be spent: nothing in a release creates these directories.
+function releaseMirrorUnusable {
+    local dir
+    for dir in "$HELM_REPO_LOCALSYNC" "$HELM_REPO_LOCALSYNC/$HELM_REPO_SUBDEFAULT" "$HELM_REPO_LOCALSYNC/$STABLE_MAINRELEASE"; do
+        if [[ -L "$dir" ]] || ! [[ -d "$dir" && -r "$dir" && -x "$dir" && -w "$dir" ]]; then printf '%s\n' "$dir"; return 0; fi
+    done
+    return 1
+}
+
 # Bump version, add history row, commit, package, upload .tgz to S3
 # Args: chart_name [auto|-a] [force_version] [force_description]
 # Env:  VERSION (force version), DESC (force description), INTERACTIVE
 function routerChartRelease {
     local chart_name=$1
+    releaseBatchOpenCheck || return 1
+    # A single-chart release closes itself (owner decision of 2026-12-18): it writes .tools/repo-release to its own version in its own release commit. Not inside a run of
+    # several charts (a plain run writes it once at its end, a batch by waves never writes it).
+    local single_close="" old_repo_release=""
+    [[ -z "${RELEASE_BATCH_RUN:-}" ]] && single_close=yes
     # Resolve mode: "auto"/"-a" → non-interactive; anything else → version string or empty
     local auto_feature=""
     local force_version="${VERSION:-}"
@@ -1121,6 +1967,12 @@ function routerChartRelease {
         echo -e "\e[35mRelease\e[0m \e[1m$chart_name\e[0m"
         current_release=$(chartReadVersion "$chart_name")
         next_release=$(chartNextVersion "$current_release")
+        if [[ -n "$single_close" && -z "$force_version" ]]; then
+            # the next version is above the chart AND above the repository version: repo-release is the highest version released
+            old_repo_release=$(cat "$PROJECT_PATH/.tools/repo-release" 2>/dev/null)
+            [[ "$old_repo_release" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ && "$(printf '%s\n%s\n' "$current_release" "$old_repo_release" | sort -V | tail -1)" == "$old_repo_release" ]] \
+                && next_release=$(chartNextVersion "$old_repo_release")
+        fi
         [[ -n "$force_version" ]]     && next_release="$force_version"
         [[ -n "$force_description" ]] && next_description="$force_description"
 
@@ -1142,10 +1994,41 @@ function routerChartRelease {
                 echo -e "\e[35mRelease\e[0m \e[1m$chart_name\e[0m description set to $next_description"
             fi
         fi
+        # the description is the end of the subject of the release commit: at most 300 characters on EVERY path (the router checks DESC, the legacy entry point and the prompt do not), before anything changes
+        if (( ${#next_description} > 300 )); then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m the description is ${#next_description} characters long, the limit is 300: nothing bumped" >&2
+            return 1
+        fi
 
-        local packagename="${chart_name}-${next_release}.tgz"
+        local packagename="${chart_name}-${next_release}.tgz" stray
         releaseOnWorkBranch || return 1
+        # the version of a single-chart release is checked BEFORE anything is bumped or uploaded: above repo-release, not a tag here, on origin or on gitlab (a remote that cannot be read stops it)
+        if [[ -n "$single_close" ]]; then
+            releaseVersionFree "$next_release" || return 1
+            old_repo_release=$(cat "$PROJECT_PATH/.tools/repo-release")
+        fi
         releaseSigningPreflight || return 1
+        # a directory of the mirror that is missing or unusable would fail the copy after the release commit, and the version would be spent: stopped BEFORE the bump
+        if stray=$(releaseMirrorUnusable); then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m $next_release: the mirror directory $stray is missing, is a symbolic link, or cannot be searched, read and written: nothing bumped (the owner creates it with mkdir: make sync-pull does not create the directory of a new line)" >&2
+            return 1
+        fi
+        # a file of this version in the mirror (the package or its provenance file, in stable or in the line) is not the result of a release that has no commit: stopped BEFORE the bump
+        # (releaseStageCopy would find it after the release commit, and the version would be spent)
+        if stray=$(releaseStrayInMirror "$chart_name" "$next_release"); then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m $next_release: $stray is in the mirror, and the chart has no release commit at that version: nothing bumped. The owner looks at that file (a published object is never replaced)" >&2
+            return 1
+        fi
+        # a version that a release commit of this chart set is never used again, whether or not that commit was reverted (a revert leaves it in the history): stopped BEFORE the bump
+        local used_by_release
+        if ! used_by_release=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" version-used --chart "$chart_name" --version "$next_release"); then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m $next_release: the release commits of the chart cannot be read: nothing bumped" >&2
+            return 1
+        fi
+        if [[ -n "$used_by_release" ]]; then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m $next_release: a release commit of the chart already set this version (a failed release, or a release that was reverted: a revert leaves the commit in the history): a version of a release is never used again. Nothing bumped, release the chart at another version (make status prints the next free one)" >&2
+            return 1
+        fi
         local chart_rel="${chart_dir#"$PROJECT_PATH"/}" docs_copy="docs/charts/${chart_name}.md"
         # Ignored files of the chart directory are looked at too (helm package ships them), except what helm itself writes there
         # A release of one chart opens its own run log and prints its summary; inside releaseAllCharts the run log of the run is used
@@ -1153,12 +2036,28 @@ function routerChartRelease {
         [[ -z "${RELEASE_LOG:-}" ]] && own_log=yes
         releaseLogInit "$chart_name-$next_release"
         RELEASE_LOG_CHART=$chart_name
-        IGNORED=yes releaseTimed guard releaseGuard "$chart_name" "$chart_rel $docs_copy" "$chart_rel/Chart.lock" "$chart_rel/charts" || return 1
+        IGNORED=yes releaseTimed guard releaseGuard "$chart_name" "$chart_rel $docs_copy${single_close:+ .tools/repo-release}" "$chart_rel/Chart.lock" "$chart_rel/charts" || return 1
+        # AWS access is checked before anything is bumped or committed (each upload checks it again and returns, it never exits in the middle of a release)
+        awsAccessCheck || { echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m no AWS access: nothing bumped" >&2; return 1; }
+        # the state of a batch released by waves is computed BEFORE anything is bumped, and written with the release commit of the first wave
+        local batch_text=""
+        if [[ -n "${RELEASE_WAVE:-}" ]] && ! git -C "$PROJECT_PATH" cat-file -e HEAD:.tools/release-batch 2>/dev/null; then
+            batch_text=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" batch-file --version "$RELEASE_WAVE_BASE" $([[ "${RELEASE_ALL:-}" == "true" ]] && echo "--all"))                 || { echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m the state of the batch cannot be computed: nothing bumped" >&2; return 1; }
+        fi
         # Pins on the charts of this repository : the latest version already published, strictly below this release (ADR-0006).
         # Nothing is written when one of them cannot be resolved or when the index is unreachable.
         if ! releaseTimed bump-pins python3 -I "$PROJECT_LIBPATH/bump-pins.py" --apply --only "$chart_name" --below "$next_release"; then
             echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m dependency pins cannot be resolved : nothing bumped, publish the missing dependency first" >&2
             return 1
+        fi
+        if [[ -n "${RELEASE_WAVE:-}" ]]; then
+            # In a run by waves every pin on a chart of the same batch must be the version that batch computed for it (bump-pins resolves on the index: a higher published version of the dependency below this one would be taken)
+            local pin_bad
+            if ! pin_bad=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" check-pins --chart "$chart_name" --version "$RELEASE_WAVE_BASE" $([[ "${RELEASE_ALL:-}" == "true" ]] && echo "--all")) || [[ -n "$pin_bad" ]]; then
+                git -C "$PROJECT_PATH" checkout -q -- "$chart_rel/Chart.yaml" &>/dev/null
+                echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m nothing bumped, a pin is not the version computed for its dependency in this batch: ${pin_bad:0:400}" >&2
+                return 1
+            fi
         fi
         echo -e "\e[35mRelease\e[0m bump \e[1m$chart_name\e[0m: $current_release → $next_release"
         # Only the chart own version : the pins were resolved above and must not follow it
@@ -1176,33 +2075,38 @@ function routerChartRelease {
         read -r -a extra_paths <<< "${RELEASE_ALLOW_PATHS:-}"
         local commit_message="[chart/$chart_name] $current_release → $next_release : $next_description"
         [[ ${#extra_paths[@]} -gt 0 ]] && commit_message+=$'\n\n'"Also committed, listed in RELEASE_ALLOW_PATHS: ${extra_paths[*]}"
-        releaseTimed commit gitCommitPaths "$commit_message" \
-            "$chart_rel/Chart.yaml" "$chart_rel/README.md" "$docs_copy" "${extra_paths[@]}" || {
-            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m bump not committed, nothing packaged" >&2
-            return 1
-        }
-        local package_start
-        package_start=$(releaseNow)
-        routerChartPackage "$chart_name" release || {
-            releaseLogStep package-total "$package_start" 1
-            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m not uploaded : the bump commit stays in git, fix the chart and release it again" >&2
-            return 1
-        }
-        releaseLogStep package-total "$package_start" 0
-        echo -e "\e[35mRelease\e[0m move \e[1m$packagename\e[0m → $pkgdestpath"
-        mv "${PROJECT_CHARTPATH}/${packagename}" "${pkgdestpath}/${packagename}"
-        awsS3FileUpload "${pkgdestpath}/${packagename}" "${subrepo}" $HELM_REPO_AWSBUCKET
-        if [[ "$SXHELM_SIGN" == "enabled" ]]; then
-            mv "${PROJECT_CHARTPATH}/${packagename}.prov" "${pkgdestpath}/${packagename}.prov"
-            awsS3FileUpload "${pkgdestpath}/${packagename}.prov" "${subrepo}" $HELM_REPO_AWSBUCKET
+        [[ -n "$single_close" ]] && { printf '%s\n' "$next_release" > "$PROJECT_PATH/.tools/repo-release"; commit_message+=$'\n\n'".tools/repo-release is $next_release (a single-chart release closes itself)"; }
+        # the first release commit of a run by waves carries the state of the batch (.tools/release-batch): the base, the highest version, the computed set
+        if [[ -n "$batch_text" ]]; then
+            printf '%s\n' "$batch_text" > "$PROJECT_PATH/.tools/release-batch"
+            commit_message+=$'\n\n'".tools/release-batch is written: the state of the batch released by waves (removed by make release-close)"
         fi
-        local majorpath="$HELM_REPO_LOCALSYNC/$STABLE_MAINRELEASE"
-        echo -e "\e[35mRelease\e[0m copy \e[1m$packagename\e[0m → $majorpath"
-        cp "${pkgdestpath}/${packagename}" "${majorpath}/${packagename}"
-        awsS3FileUpload "${majorpath}/${packagename}" "$STABLE_MAINRELEASE" $HELM_REPO_AWSBUCKET
-        if [[ "$SXHELM_SIGN" == "enabled" ]]; then
-            cp "${pkgdestpath}/${packagename}.prov" "${majorpath}/${packagename}.prov"
-            awsS3FileUpload "${majorpath}/${packagename}.prov" "$STABLE_MAINRELEASE" $HELM_REPO_AWSBUCKET
+        RELEASE_COMMIT_READBACK=yes RELEASE_COMMIT_CHART="$chart_name" RELEASE_COMMIT_VERSION="$next_release" releaseTimed commit gitCommitPaths "$commit_message" \
+            "$chart_rel/Chart.yaml" "$chart_rel/README.md" "$docs_copy" ${single_close:+.tools/repo-release} ${batch_text:+.tools/release-batch} "${extra_paths[@]}" || {
+            local commit_rc=$?
+            # status 3: the commit exists and could not be undone (it holds the release state): nothing here may restore a file or say that nothing was committed, the owner decides
+            [[ $commit_rc -eq 3 ]] && return 3
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m bump not committed, nothing packaged" >&2
+            echo -e "\e[35mRelease\e[0m the bump is still in the working tree: to release again, first run  git checkout HEAD -- $chart_rel/Chart.yaml $chart_rel/README.md $docs_copy${single_close:+ .tools/repo-release}" >&2
+            if [[ -n "$batch_text" ]]; then
+                git -C "$PROJECT_PATH" reset -q HEAD -- .tools/release-batch &>/dev/null
+                rm -f -- "$PROJECT_PATH/.tools/release-batch"
+            fi
+            if [[ -n "$single_close" ]]; then
+                # nothing was committed: the file goes back to what it was and nothing stays staged
+                git -C "$PROJECT_PATH" reset -q HEAD -- .tools/repo-release &>/dev/null
+                printf '%s\n' "$old_repo_release" > "$PROJECT_PATH/.tools/repo-release"
+            fi
+            return 1
+        }
+        releasePackageUpload "$chart_name" "$next_release" || {
+            # no restore commit: .tools/repo-release stays at the version of the failed run, so that nothing is left half done in git. It names a version that is NOT fully published:
+            # that version is never tagged unless make verify VERSION=<repo-release> CHARTS=<chart> passes first, and the chart is released again at the next version.
+            [[ -n "$single_close" ]] && echo -e "\e[35mRelease\e[0m \e[33mWARN\e[0m .tools/repo-release is $next_release, a version that is not fully published: do not tag it (make verify VERSION=$next_release CHARTS=$chart_name must pass first), release the chart again at a new version" >&2
+            return 1
+        }
+        if [[ -n "$single_close" ]]; then
+            echo -e "\e[35mRelease\e[0m .tools/repo-release is $next_release: after make publish, and before any tag of it: \e[1mmake verify VERSION=$next_release CHARTS=$chart_name\e[0m" >&2
         fi
         if [[ -n "$own_log" ]]; then releaseLogSummary; fi
     else
@@ -1212,12 +2116,195 @@ function routerChartRelease {
     fi
 }
 
+# Package the chart at its CURRENT committed version, stage the copies of the mirror and upload them: the part of a release that follows the release commit.
+# $1 chart, $2 version (the one of Chart.yaml). Returns 1 when the package, a copy or an upload fails (the caller decides what to restore); never touches git.
+function releasePackageUpload {
+    local chart_name=$1 next_release=$2
+    local packagename="${chart_name}-${next_release}.tgz" subrepo=$HELM_REPO_SUBDEFAULT
+    local pkgdestpath="$HELM_REPO_LOCALSYNC/${HELM_REPO_SUBDEFAULT}"
+        local package_start
+        package_start=$(releaseNow)
+        routerChartPackage "$chart_name" release || {
+            releaseLogStep package-total "$package_start" 1
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m not uploaded : the bump commit stays in git, fix the chart and release it again" >&2
+            return 1
+        }
+        releaseLogStep package-total "$package_start" 0
+        # The local copies of the mirror are made first, then uploaded in a fixed order: stable package, stable provenance file, line package,
+        # line provenance file. The first failure stops the chart (a package refused means its provenance file is never sent) and the mirror
+        # is put back equal to the bucket: see releaseUploadReport.
+        local majorpath="$HELM_REPO_LOCALSYNC/$STABLE_MAINRELEASE"
+        local -a up_file=() up_prefix=() up_made=() up_state=()
+        local up_ok=yes
+        # a SIGINT or SIGTERM during the copies and the uploads leaves the mirror as a failure does: the same report and the same cleanup, then the shell stops
+        trap 'releaseUploadAbort "'"$chart_name"'" "'"$(chartNextVersion "$next_release")"'" "'"$packagename"'" INT' INT
+        trap 'releaseUploadAbort "'"$chart_name"'" "'"$(chartNextVersion "$next_release")"'" "'"$packagename"'" TERM' TERM
+        echo -e "\e[35mRelease\e[0m move \e[1m$packagename\e[0m → $pkgdestpath"
+        releaseStageCopy mv "${PROJECT_CHARTPATH}/${packagename}" "${pkgdestpath}/${packagename}" "$subrepo" || up_ok=no
+        if [[ "$up_ok" == yes && "$SXHELM_SIGN" == "enabled" ]]; then
+            releaseStageCopy mv "${PROJECT_CHARTPATH}/${packagename}.prov" "${pkgdestpath}/${packagename}.prov" "$subrepo" || up_ok=no
+        fi
+        if [[ "$up_ok" == yes ]]; then
+            echo -e "\e[35mRelease\e[0m copy \e[1m$packagename\e[0m → $majorpath"
+            releaseStageCopy cp "${pkgdestpath}/${packagename}" "${majorpath}/${packagename}" "$STABLE_MAINRELEASE" || up_ok=no
+        fi
+        if [[ "$up_ok" == yes && "$SXHELM_SIGN" == "enabled" ]]; then
+            releaseStageCopy cp "${pkgdestpath}/${packagename}.prov" "${majorpath}/${packagename}.prov" "$STABLE_MAINRELEASE" || up_ok=no
+        fi
+        [[ "$up_ok" == yes ]] && { releaseUploadAll || up_ok=no; }
+        trap - INT TERM
+        if [[ "$up_ok" != yes ]]; then
+            releaseUploadReport "$chart_name" "$(chartNextVersion "$next_release")" "$packagename"
+            return 1
+        fi
+}
+
+# A chart released by a run by waves (release commit made) whose package did not reach the mirror (the package or an upload failed): package it again, upload it. The release
+# commit stays as it is; nothing is bumped. $1 chart, $2 version: both must be the committed ones.
+function routerChartRepackage {
+    local chart_name=$1 version=$2 current own_log=""
+    current=$(chartReadVersion "$chart_name")
+    if [[ "$current" != "$version" ]]; then
+        echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m is at $current, not at $version: it is not packaged again" >&2
+        return 1
+    fi
+    releaseOnWorkBranch || return 1
+    # "released" is read from a commit subject: the pins of Chart.yaml (check-pins reads the work tree, which releaseGuard has made equal to HEAD) are checked like those of a chart
+    # that is bumped, before anything is signed or uploaded; the pins of a chart outside the batch are only checked as below its version
+    local pin_bad pins_wrong
+    if [[ -n "${RELEASE_WAVE_BASE:-}" ]]; then
+        if ! pin_bad=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" check-pins --chart "$chart_name" --version "$RELEASE_WAVE_BASE" $([[ "${RELEASE_ALL:-}" == "true" ]] && echo "--all")) || [[ -n "$pin_bad" ]]; then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m is not packaged again: a pin is not the version computed for its dependency in this batch: ${pin_bad:0:400}" >&2
+            return 1
+        fi
+    fi
+    if ! pins_wrong=$(python3 -I "$PROJECT_LIBPATH/bump-pins.py" --check-offline 2>&1); then
+        echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$chart_name\e[0m is not packaged again: a pin is wrong: ${pins_wrong:0:400}" >&2
+        return 1
+    fi
+    releaseSigningPreflight || return 1
+    [[ -z "${RELEASE_LOG:-}" ]] && own_log=yes
+    releaseLogInit "$chart_name-$version"
+    RELEASE_LOG_CHART=$chart_name
+    echo -e "\e[35mRelease\e[0m \e[1m$chart_name\e[0m $version released but not in the mirror: package and upload again"
+    releasePackageUpload "$chart_name" "$version" || return 1
+    if [[ -n "$own_log" ]]; then releaseLogSummary; fi
+}
+
+# The local copies of one release, in the order of their upload. They live in arrays of the calling function (up_file, up_prefix, up_made,
+# up_state), so that one place knows what the run made and what reached the bucket.
+# $1 mv|cp, $2 source, $3 destination (a file of the mirror), $4 remote prefix of the destination. A destination that is already in the mirror
+# is never replaced by other bytes (it may be the copy of a published object) and is never removed afterwards: up_made says what this run created.
+function releaseStageCopy {
+    local op=$1 src=$2 dst=$3 prefix=$4 made=no
+    [[ -e "$dst" ]] || made=yes
+    up_file+=("$dst"); up_prefix+=("$prefix"); up_made+=("$made"); up_state+=(pending)
+    if [[ "$made" == no ]]; then
+        if ! cmp -s -- "$src" "$dst"; then
+            echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m $dst already exists in the mirror with other bytes: it is not replaced" >&2
+            return 1
+        fi
+        [[ "$op" == mv ]] && rm -f -- "$src"
+        return 0
+    fi
+    # -n: a file that appears between the test above and the copy is never overwritten; the result is checked, since an old coreutils answers 0 when it skips
+    if ! "$op" -n -- "$src" "$dst" || { [[ "$op" == cp ]] && ! cmp -s -- "$src" "$dst"; } || { [[ "$op" == mv ]] && [[ -e "$src" ]]; }; then
+        echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m $op $src → $dst failed or found another file in the way" >&2
+        return 1
+    fi
+}
+
+# Upload the staged copies in order, the first failure stops. An identical object already in the bucket is a success (awsS3FileUpload skips it).
+function releaseUploadAll {
+    local i
+    for i in "${!up_file[@]}"; do
+        # inflight BEFORE the call: a signal that arrives while the put runs (the trap fires when aws returns, the object may have landed) is reported like a refusal, with the bucket lookup
+        up_state[$i]=inflight
+        if releaseUploadObject "${up_file[$i]}" "${up_prefix[$i]}"; then
+            up_state[$i]=uploaded
+        else
+            up_state[$i]=refused
+            return 1
+        fi
+    done
+}
+
+# After a failed release: remove from the mirror, by their exact path, the copies this run made and that are not in the bucket (the upload
+# failed or was never attempted), so that the mirror stays equal to the bucket and a later publish cannot index a package S3 does not have.
+# A copy that was uploaded stays (it is in the bucket), and so does a file that was in the mirror before the run. The copy of the upload that
+# failed is looked up in the bucket first: a put that failed after the object landed (a timeout) must not cost the mirror a key the bucket has
+# (identical bytes: kept as uploaded; other bytes or absent: removed; cannot tell: kept, and the next publish checks it before any index goes out). The
+# package and its .prov left in the chart directory by this run are removed too (exact names). Then say, for each key, where it is, and which
+# command releases the chart again ($1 chart, $2 the next version: the version of this run is committed and may be half published, a package
+# already in the bucket is never replaced, $3 the package name).
+function releaseUploadReport {
+    local i key where
+    echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m \e[1m$1\e[0m not fully uploaded, state of its ${#up_file[@]} object(s):" >&2
+    for i in "${!up_file[@]}"; do
+        key="${up_prefix[$i]}/$(basename -- "${up_file[$i]}")"
+        case "${up_state[$i]}" in
+            uploaded) echo "  $key: in the bucket and in the mirror" >&2;;
+            *)
+                local what=refused status=1
+                [[ "${up_state[$i]}" == pending ]] && what="not attempted"
+                [[ "${up_state[$i]}" == inflight ]] && what="interrupted during its upload"
+                if [[ "${up_state[$i]}" != pending && -e "${up_file[$i]}" ]]; then
+                    awsS3ObjectIdentical "${up_file[$i]}" "$HELM_REPO_AWSBUCKET" "$key" >/dev/null 2>&1
+                    status=$?
+                fi
+                if [[ "$status" -eq 0 ]]; then
+                    echo "  $key: $what, but the bucket holds these very bytes: kept in the mirror" >&2
+                elif [[ "$status" -eq 2 ]]; then
+                    echo "  $key: $what, the bucket could not be read to tell: kept in the mirror (the owner checks it: make publish creates nothing, and it refuses a version it adds that is not complete on the bucket)" >&2
+                elif [[ "${up_made[$i]}" == yes ]]; then
+                    rm -f -- "${up_file[$i]}"
+                    echo "  $key: $what, removed from the mirror" >&2
+                else
+                    echo "  $key: $what, kept in the mirror (it was there before this run)" >&2
+                fi;;
+        esac
+    done
+    if [[ -n "${3:-}" ]]; then
+        for where in "${PROJECT_CHARTPATH}/$3" "${PROJECT_CHARTPATH}/$3.prov"; do
+            [[ -e "$where" ]] && { rm -f -- "$where"; echo "  removed from the chart directory: $(basename -- "$where")" >&2; }
+        done
+    fi
+    local n_up=0 n_all=${#up_file[@]}
+    for i in "${!up_file[@]}"; do [[ "${up_state[$i]}" == uploaded ]] && n_up=$((n_up + 1)); done
+    [[ $n_up -gt 0 ]] && echo -e "  \e[31mHALF PUBLISHED\e[0m: $n_up of $n_all object(s) of $1 are in the bucket, a version that is never released in full: release the chart again at a new version, and do not tag it" >&2
+    echo "  do not run make publish while a half published version is in the bucket: make publish refuses it while its new index would add it (a version the stable index already serves is not checked again), and the stable index keeps every stable-only version (stable-keep rule 4): the owner decides (CLAUDE.md, Repository version)" >&2
+    if [[ -n "${RELEASE_BATCH_RUN:-}" && -z "${RELEASE_WAVE:-}" ]]; then
+        echo -e "  this chart is part of a run of several charts (no batch file, repo-release not written): a single-chart release is refused above it. The owner decides (CLAUDE.md, Abandoning a batch)" >&2
+    elif [[ -n "${RELEASE_WAVE:-}" ]] || git -C "$PROJECT_PATH" cat-file -e HEAD:.tools/release-batch 2>/dev/null; then
+        echo -e "  the chart is part of an open batch, which refuses a single-chart release: run the same GROUP= command again (it packages and uploads the chart again); if the mirror refuses it (other bytes), the owner abandons the batch (CLAUDE.md, Abandoning a batch)" >&2
+    else
+        echo -e "  release the chart again at a new version: \e[1mmake release CHART=$1 VERSION=$2\e[0m" >&2
+    fi
+}
+
+# SIGINT or SIGTERM while the copies are staged or uploaded (routerChartRelease): report and clean as for a failed upload, then stop with 128 + the signal ($4: INT or TERM)
+function releaseUploadAbort {
+    trap - INT TERM
+    echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m interrupted by SIG$4 while \e[1m$1\e[0m was being uploaded" >&2
+    releaseUploadReport "$1" "$2" "$3"
+    [[ "$4" == INT ]] && exit 130
+    exit 143
+}
+
+# Upload one object of a release ($1 file, $2 remote prefix) and say which one stopped the release when it fails
+function releaseUploadObject {
+    if ! awsS3FileUpload "$1" "$2" "$HELM_REPO_AWSBUCKET"; then
+        echo -e "\e[35mRelease\e[0m \e[31mERROR\e[0m upload of \e[1m$(basename -- "$1")\e[0m to $2 failed: the release stops here, nothing after it is uploaded (the bump commit stays in git)" >&2
+        return 1
+    fi
+}
+
 # Release a single chart then publish all repos
 function routerChartPublish {
     local chart_name=$1
     local chart_dir="$PROJECT_CHARTPATH/$chart_name"
     if [[ -r $chart_dir ]]; then
-        routerChartRelease "$chart_name"
+        routerChartRelease "$chart_name" || { echo -e "\e[36mPublish\e[0m \e[31mERROR\e[0m the release of \e[1m$chart_name\e[0m failed: nothing published" >&2; return 1; }
         echo -e "\e[36mPublish\e[0m \e[1m$chart_name\e[0m"
         routerPublish
     else
@@ -1228,7 +2315,7 @@ function routerChartPublish {
 }
 
 # Delete a chart from disk, git, and optionally S3
-# Env: FORCE_DELETE=yes to skip confirmation prompts, INTERACTIVE
+# Env: FORCE_DELETE=yes to delete the packages of the chart from the bucket too (RELEASE_CONFIRM_S3_DELETE=yes is then required first), INTERACTIVE
 function routerChartDelete {
     local chart_name=$1
     local chart_dir=$PROJECT_CHARTPATH/$chart_name
@@ -1240,6 +2327,11 @@ function routerChartDelete {
         if [[ "--with-repository" == "${2:-}" || "-r" == "${2:-}" || "$remove_repository" == "yes" ]]; then
             echo -e "\e[31mDelete\e[0m including repository packages"
             remove_repository=yes
+            # the gate of the bucket is read BEFORE the tree changes: a refused S3 delete must not leave the chart deleted and committed
+            if [[ "${RELEASE_CONFIRM_S3_DELETE:-}" != "yes" ]]; then
+                echo -e "\e[31mDelete\e[0m refused: set RELEASE_CONFIRM_S3_DELETE=yes to delete the packages of the chart (release owner only): nothing was changed" >&2
+                return 1
+            fi
         elif [[ "$INTERACTIVE" == "true" ]]; then
             echo -en "\e[31mDelete\e[0m also delete from repository? [y/N] : "
             read -r delRep
@@ -1301,7 +2393,7 @@ Global actions:
   history-prune-all    Prune the History table of all chart README files  [--dry-run]
   stable-keep          Regenerate .tools/stable-keep.txt, the versions the stable index serves (review and commit the diff)
   syncfroms3           Download full S3 repo to local .reposync/
-  synctos3             Upload local .reposync/ to S3 (creates the missing keys only, never replaces or deletes)
+  synctos3             Push the package pairs of .reposync/ that the bucket lacks, after checks (plan only without RELEASE_CONFIRM_S3_PUSH=yes; owner)
   version              Print tool, oc and helm versions
 
 Chart actions:
@@ -1319,7 +2411,7 @@ Environment variables:
   INTERACTIVE=false    Skip all interactive prompts (default: true)
   VERSION=x.y.z        Force version in release commands
   DESC="..."           Force description in release commands
-  FORCE_DELETE=yes     Skip delete confirmation
+  FORCE_DELETE=yes     Delete the packages of the chart from the bucket too (with RELEASE_CONFIRM_S3_DELETE=yes)
 
 Examples:
   ./sx-helm list

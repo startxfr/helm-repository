@@ -153,9 +153,9 @@ def generate(chart):
             out += [f"        - group: '{r.get('group', '')}'", f"          kind: '{r.get('kind', '*')}'"]
     else:
         out += ["        - group: '*'", "          kind: '*'"]
-    out += ['      roles:', '      - name: admin', '        description: All privileges to group admin in project',
-            '        policies:', f'        - p, proj:{project}:admin, *, *, */*, allow', '        - g, system:cluster-admins, role:admin',
-            '        groups:', '        - system:cluster-admins', '        - admin', '', '# Applications', 'application:', '  enabled: true', '  list:']
+    out += ['      roles:', '      - name: admin', '        description: All privileges to the group system:cluster-admins in the project',
+            '        policies:', f'        - p, proj:{project}:admin, *, *, {project}/*, allow',
+            '        groups:', '        - system:cluster-admins', '', '# Applications', 'application:', '  enabled: true', '  list:']
     flags = flags_of(chart)
     order = {'app': 1, 'operator': 2, 'project': 3}
     files = sorted(glob.glob(os.path.join(ex, 'application-*.yaml')),

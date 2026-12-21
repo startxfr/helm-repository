@@ -62,4 +62,7 @@ argocd.argoproj.io/hook-delete-policy: HookFailed
 {{- if .rhbk_realms }}{{- if .rhbk_realms.enabled }}
       realms : enabled ({{ len .rhbk_realms.list }} realm import(s))
 {{- end }}{{- end }}
+{{- with .operator }}{{- if .enabled }}{{- with .subscription }}{{- if eq (dig "operator" "installPlanApproval" "Manual" .) "Manual" }}
+    operator : pinned to {{ .version }} at the first install; on an existing cluster with manual approval, the fix (Red Hat critical security update) comes only when the pending InstallPlan for {{ .version }} is approved
+{{- end }}{{- end }}{{- end }}{{- end }}
 {{- end -}}

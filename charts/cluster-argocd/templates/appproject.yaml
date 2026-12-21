@@ -1,14 +1,30 @@
 {{- if .Values.argocd_project }}{{- if .Values.argocd_project.enabled }}
 {{- $defaultns := .Values.project.project.name | default "openshift-gitops" -}}
+{{- /* argocd_project.adminGroups: extra groups bound to the role admin of every AppProject of the list, checked here once. Argo CD writes each group of a role into the
+       RBAC policy of the project as a CSV field (g, <group>, proj:<project>:<role>), and an AppProject applied by a sync is not validated by the API server of Argo CD:
+       a comma or a line break would change or add a policy line. A name is a group, never another subject of that policy: no colon (role:..., proj:..., system:...;
+       system:authenticated would give the role to every user), and never edit, the default role of this Argo CD (rbac.defaultPolicy in templates/argocd.yaml), which
+       every user holds */ -}}
+{{- $adminGroups := .Values.argocd_project.adminGroups | default list -}}
+{{- if not (kindIs "slice" $adminGroups) -}}{{- fail "argocd_project.adminGroups must be a list of group names" -}}{{- end -}}
+{{- range $adminGroups -}}
+{{- if not (kindIs "string" .) -}}{{- fail "argocd_project.adminGroups: every entry must be a string" -}}{{- end -}}
+{{- if or (gt (len .) 253) (not (regexMatch "^[A-Za-z0-9][A-Za-z0-9._@-]*$" .)) -}}{{- fail (printf "argocd_project.adminGroups: %q is not a group name (letters, digits and . _ @ - only, no colon, at most 253 characters)" .) -}}{{- end -}}
+{{- if eq (lower .) "edit" -}}{{- fail (printf "argocd_project.adminGroups: %q is the default role of this Argo CD (rbac.defaultPolicy), which every user holds: refused" .) -}}{{- end -}}
+{{- end -}}
 {{ range .Values.argocd_project.list }}
 {{- $name := .name | default "default" -}}
+{{- /* the name is written into the RBAC policy of the project (proj:<name>:<role>, <name>/<object>) and into the checks of its roles: it must be an AppProject name, a DNS-1123
+       subdomain of at most 253 characters (the API server refuses any other name, but the checks below must not read a name that it would refuse) */ -}}
+{{- if or (not (kindIs "string" $name)) (gt (len $name) 253) (not (regexMatch "^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$" $name)) -}}{{- fail (printf "argocd_project.list: the AppProject name %q is not a DNS-1123 subdomain (lowercase letters, digits, - and ., at most 253 characters)" (toString $name)) -}}{{- end -}}
 {{- $namespace := .namespace | default $defaultns }}
 {{- $wave := .wave | default "-20" }}
 {{- $project := . }}
 {{- /* An AppProject named lasuite, or with guard: true, runs the guard of the La Suite root (cluster-argocd.lasuiteGuard, templates/_lasuite.tpl),
        even when no Application is rendered: it validates application.vars and the perimeter before anything is rendered, and fails the whole render. The name
-       of the template is fixed here, never taken from the values, and its output is discarded */}}
-{{- if or .guard (eq (.name | default "") "lasuite") }}{{ $_ := include "cluster-argocd.lasuiteGuard" (dict "vars" (($.Values.application | default dict).vars | default dict) "Values" $.Values) }}{{- end }}
+       of the template is fixed here, never taken from the values, and its output is the two namespaces it validated, which the destinations are rendered from */}}
+{{- $perimeter := dict }}
+{{- if or .guard (eq (.name | default "") "lasuite") }}{{ $perimeter = fromYaml (include "cluster-argocd.lasuiteGuard" (dict "vars" (($.Values.application | default dict).vars | default dict) "Values" $.Values)) }}{{- end }}
 {{- /* no right trim before the separator: it must start on its own line, after the previous AppProject */}}
 ---
 kind: AppProject
@@ -44,7 +60,10 @@ spec:
   destinations: []
 {{- else }}
   destinations:
-{{- if .destinations }}
+{{- if $perimeter }}
+    {{- /* the La Suite perimeter: the six frozen destinations, then the two namespaces that the guard returned (never application.vars) */}}
+    {{- include "cluster-argocd.lasuiteDestinations" $perimeter | nindent 4 }}
+{{- else if .destinations }}
     {{- /* templated: true runs the destinations through tpl with {vars, Values} (application.vars) */}}
     {{- if .templated }}
     {{- /* each string of each destination is templated on its own, then dumped: a quote in a variable cannot break the YAML */}}
@@ -89,9 +108,49 @@ spec:
 {{- end }}
 {{- end }}
 {{- end }}
-{{- if .roles }}
+{{- $roles := .roles | default list }}
+{{- $guarded := or .guard (eq (toString (.name | default "")) "lasuite") }}
+{{- if not (kindIs "slice" $roles) }}{{- fail (printf "AppProject %s: roles must be a list" $name) }}{{- end }}
+{{- /* the roles of a project are checked as Argo CD would check them through its API (a sync skips that check): a role name, groups of printable ASCII (Argo CD trims Unicode spaces when it reads the CSV) that are CSV safe and are groups,
+       not other subjects, and policies of the role itself on the objects of the project: p, proj:<project>:<role>, <resource>, <action>, <project>/<object>, allow|deny.
+       The AppProject lasuite is left to the La Suite guard, which freezes its roles whole */}}
+{{- if not $guarded }}
+{{- range $roles }}
+{{- if not (kindIs "map" .) }}{{- fail (printf "AppProject %s: every role must be a map" $name) }}{{- end }}
+{{- $role := toString (.name | default "") }}
+{{- if not (regexMatch "^[A-Za-z0-9]([A-Za-z0-9_-]*[A-Za-z0-9])?$" $role) }}{{- fail (printf "AppProject %s: the role name %q is not valid (letters, digits, _ and -)" $name $role) }}{{- end }}
+{{- $groups := .groups | default list }}
+{{- if not (kindIs "slice" $groups) }}{{- fail (printf "AppProject %s, role %s: groups must be a list" $name $role) }}{{- end }}
+{{- range $groups }}
+{{- if not (kindIs "string" .) }}{{- fail (printf "AppProject %s, role %s: every group must be a string" $name $role) }}{{- end }}
+{{- if or (gt (len .) 253) (not (regexMatch "^[\\x21-\\x7e]([\\x20-\\x7e]*[\\x21-\\x7e])?$" .)) (regexMatch "[,\"']" .) }}{{- fail (printf "AppProject %s, role %s: the group %q is not printable ASCII without a comma or a quote, starts or ends with a space, or is longer than 253 characters" $name $role .) }}{{- end }}
+{{- if or (regexMatch "^(?i)(role|proj):" .) (eq (lower .) "edit") }}{{- fail (printf "AppProject %s, role %s: %q is not a group but another subject of the RBAC policy (role:..., proj:..., or edit, the default role that every user holds)" $name $role .) }}{{- end }}
+{{- if or (regexMatch "[*?\\[\\]]" .) (regexMatch "^(?i)system:(authenticated|unauthenticated|serviceaccounts)(:|$)" .) }}{{- fail (printf "AppProject %s, role %s: the group %q holds a wildcard or names every user or every ServiceAccount, refused" $name $role .) }}{{- end }}
+{{- end }}
+{{- $policies := .policies | default list }}
+{{- if not (kindIs "slice" $policies) }}{{- fail (printf "AppProject %s, role %s: policies must be a list" $name $role) }}{{- end }}
+{{- $policyRe := printf "^p, proj:%s:%s, [A-Za-z*-]+, [A-Za-z*-]+(/[A-Za-z0-9.*_-]+)*, %s/[\\x21\\x23-\\x26\\x28-\\x2b\\x2d-\\x7e]*, (allow|deny)$" (regexQuoteMeta $name) (regexQuoteMeta $role) (regexQuoteMeta $name) }}
+{{- range $policies }}
+{{- if not (and (kindIs "string" .) (regexMatch $policyRe .)) }}{{- fail (printf "AppProject %s, role %s: the policy %q is not a policy of this role on the objects of this project (p, proj:%s:%s, <resource>, <action>, %s/<object>, allow|deny)" $name $role (toString .) $name $role $name) }}{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $adminGroups }}
+{{- if $guarded }}{{- fail "argocd_project.adminGroups is not allowed with the AppProject lasuite: its roles are frozen" }}{{- end }}
+{{- $withGroups := list }}
+{{- range $roles }}
+{{- $role := . }}
+{{- if and (kindIs "map" .) (eq (toString (.name | default "")) "admin") }}
+{{- $role = deepCopy . }}
+{{- $_ := set $role "groups" (uniq (concat (.groups | default list) $adminGroups)) }}
+{{- end }}
+{{- $withGroups = append $withGroups $role }}
+{{- end }}
+{{- $roles = $withGroups }}
+{{- end }}
+{{- if $roles }}
   roles:
-    {{- toYaml .roles | nindent 4 }}
+    {{- toYaml $roles | nindent 4 }}
 {{- else }}
   roles: []
 {{- end }}
