@@ -8,6 +8,7 @@ Called as `fake-s3.py aws ...` and `fake-s3.py curl ...` by the two wrappers of 
   FAKE_S3_HEAD_STATUS=403  head-object fails with that status instead of answering
   FAKE_CURL_CODE=500     curl answers that HTTP status whatever the URL
   FAKE_SERVED=<dir>      files served as <url path> by curl (the served indexes); a missing file is a 404
+  FAKE_S3_PUT_FAIL=<text> a put-object whose key contains that text is refused (InternalError)
 """
 import base64
 import hashlib
@@ -71,6 +72,9 @@ def aws(argv):
         return 0
     if args[:2] == ['s3api', 'put-object']:
         bucket, key, body = arg(args, '--bucket'), arg(args, '--key'), arg(args, '--body')
+        if os.environ.get('FAKE_S3_PUT_FAIL') and os.environ['FAKE_S3_PUT_FAIL'] in key:
+            print('An error occurred (InternalError) when calling the PutObject operation: test switch FAKE_S3_PUT_FAIL', file=sys.stderr)
+            return 254
         p = bucket_path(bucket, key)
         if '--if-none-match' in args and os.path.exists(p):
             print('An error occurred (PreconditionFailed) when calling the PutObject operation: At least one of the pre-conditions you specified did not hold', file=sys.stderr)

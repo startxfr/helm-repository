@@ -1314,6 +1314,25 @@ run gitCommitPaths "[chart/chaos-a] 21.3.1 → 21.3.2 : crlf" charts/chaos-a/Cha
 check "[[ $rc -ne 0 && \"\$(G rev-parse HEAD)\" == '$head0' ]] && grep -q 'does not hold what the working tree has' '$W/o_crlf'" "MF1: a CRLF file that core.autocrlf converts is refused, undone (fails closed) (rc=$rc)"
 G config --unset core.autocrlf
 G checkout -q -- charts/chaos-a/Chart.yaml
+# FU2 (F06, F07, F13): the executable bit is compared. A hook that makes a release file executable (update-index --chmod=+x) leaves a commit with 100755 while the
+# working file is not executable: refused and undone. A hook that clears the bit (--chmod=-x) on an executable file: refused and undone. A file that is executable on
+# disk and is committed as 100755 is released (the positive case)
+setup
+printf 'apiVersion: v2\nname: chaos-a\ndescription: test\ntype: application\nversion: 21.3.2\nappVersion: "1"\n' > "$W/repo/charts/chaos-a/Chart.yaml"
+mkdir -p "$W/repo/.git/hooks"; printf '#!/bin/sh\ngit update-index --chmod=+x charts/chaos-a/Chart.yaml\n' > "$W/repo/.git/hooks/pre-commit"; chmod +x "$W/repo/.git/hooks/pre-commit"
+head0=$(G rev-parse HEAD)
+run gitCommitPaths "[chart/chaos-a] 21.3.1 → 21.3.2 : mode up" charts/chaos-a/Chart.yaml > "$W/o_mode1" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(G rev-parse HEAD)\" == '$head0' ]] && grep -q 'does not hold what the working tree has' '$W/o_mode1'" "FU2 mode: a hook that makes a release file executable (update-index --chmod=+x) is refused and undone (rc=$rc)"
+rm -f "$W/repo/.git/hooks/pre-commit"; chmod +x "$W/repo/charts/chaos-a/Chart.yaml"
+run gitCommitPaths "[chart/chaos-a] 21.3.1 → 21.3.2 : executable" charts/chaos-a/Chart.yaml > "$W/o_mode2" 2>&1; rc=$?
+check "[[ $rc -eq 0 && \"\$(G ls-tree HEAD charts/chaos-a/Chart.yaml | cut -c1-6)\" == 100755 ]]" "FU2 mode: a release file that is executable on disk is committed as 100755 and released (rc=$rc)"
+printf 'apiVersion: v2\nname: chaos-a\ndescription: test\ntype: application\nversion: 21.3.3\nappVersion: "1"\n' > "$W/repo/charts/chaos-a/Chart.yaml"
+mkdir -p "$W/repo/.git/hooks"; printf '#!/bin/sh\ngit update-index --chmod=-x charts/chaos-a/Chart.yaml\n' > "$W/repo/.git/hooks/pre-commit"; chmod +x "$W/repo/.git/hooks/pre-commit"
+head1=$(G rev-parse HEAD)
+run gitCommitPaths "[chart/chaos-a] 21.3.2 → 21.3.3 : mode down" charts/chaos-a/Chart.yaml > "$W/o_mode3" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(G rev-parse HEAD)\" == '$head1' ]] && grep -q 'does not hold what the working tree has' '$W/o_mode3'" "FU2 mode: a hook that clears the executable bit of an executable release file is refused and undone (rc=$rc)"
+rm -f "$W/repo/.git/hooks/pre-commit"
+
 # FU1 lows: a git that fails to list the tree (the check of an empty walk) or the tags (the bound of the search of a free version) is exit 2, never a smaller answer
 setup
 FUL=$(python3 -I - "$W/repo" <<'PY'

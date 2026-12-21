@@ -198,7 +198,7 @@ check "[[ $rc -ne 0 ]] && grep -q 'cannot be downloaded to compare' '$W/o4d' && 
 FAKE_S3_HEAD_STATUS=403 run awsS3FileUpload "$(file new-1.0.0.tgz 'x')" stable > "$W/o7" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'cannot tell whether' '$W/o7' && [[ \$(puts) -eq 0 ]] && [[ ! -e $B/stable/new-1.0.0.tgz ]]" "an answer that is not a clean 404 (here 403) refuses the upload"
 
-# 3. a publish syncs packages first, never replaces one, and no index goes out when a package is refused
+# 3. the archive upload (awsS3SyncUpload, not publish, which puts index files only) syncs packages first, never replaces one, and no index goes out when a package is refused
 newrepo; mkdir -p "$W/repo/.reposync/stable"
 printf '%s' 'same size!!!' > "$W/repo/.reposync/stable/demo-1.tgz"; printf 'apiVersion: v1\nentries: {}\n' > "$W/repo/.reposync/stable/index.yaml"; printf '%s' 'brand new' > "$W/repo/.reposync/stable/demo-2.tgz"
 put stable/demo-1.tgz "other bytes!"
@@ -433,8 +433,38 @@ newrepo; index_setup; printf -- '- a\n- b\n' > "$FAKE_SERVED/21/index.yaml"
 run publishWithStage publishEnteringCheck 21 > "$W/g3" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && [[ \$(puts) -eq 0 ]] && [[ \"\$(cat $W/repo/docs/repos/21/index.yaml)\" == 'docs index before' ]]" "M09: a served index answered with a list, not a mapping, refuses the publish, nothing put (rc=$rc)"
 newrepo; index_setup; printf '%s' 'twenty' > "$W/repo/.reposync/21/demo-20.1.1.tgz"; index_of 21 '' demo 21.3.0 21.3.1 20.1.1 > "$W/gen21.yaml"
+# FU-a (M18): the 21.3.1 pair and the 20.1.1 pair are both complete on the bucket and in the mirror: only the 20.x refusal can stop the publish
+put 21/demo-21.3.1.tgz 'entering pkg'; put 21/demo-21.3.1.tgz.prov 'entering prov'
+put stable/demo-21.3.1.tgz 'entering pkg'; put stable/demo-21.3.1.tgz.prov 'entering prov'
+printf '%s' 'twenty prov' > "$W/repo/.reposync/21/demo-20.1.1.tgz.prov"; printf '%s' 'twenty' > "$W/repo/.reposync/stable/demo-20.1.1.tgz"; printf '%s' 'twenty prov' > "$W/repo/.reposync/stable/demo-20.1.1.tgz.prov"
+put 21/demo-20.1.1.tgz 'twenty'; put 21/demo-20.1.1.tgz.prov 'twenty prov'; put stable/demo-20.1.1.tgz 'twenty'; put stable/demo-20.1.1.tgz.prov 'twenty prov'
 run publishWithStage publishEnteringCheck 21 > "$W/g4" 2>&1; rc=$?
-check "[[ $rc -ne 0 ]] && grep -q 'demo-20.1.1 cannot be in 21' '$W/g4' && [[ \$(puts) -eq 0 ]] && [[ \"\$(cat $W/repo/docs/repos/21/index.yaml)\" == 'docs index before' ]]" "M18: a 20.x package in the 21 mirror is refused and nothing is put (rc=$rc)"
+check "[[ $rc -ne 0 ]] && grep -q 'demo-20.1.1 cannot be in 21' '$W/g4' && ! grep -q 'is not a complete identical pair' '$W/g4' && [[ \$(puts) -eq 0 ]] && [[ \"\$(cat $W/repo/docs/repos/21/index.yaml)\" == 'docs index before' ]]" "M18: a 20.x package in the 21 mirror is refused and nothing is put (rc=$rc)"
+
+# FU2 (J41): the put of the index fails (a put-object the fake bucket refuses): the refresh stops there, with no commit, no merge and no push
+newrepo; index_setup
+put 21/demo-21.3.1.tgz 'entering pkg'; put 21/demo-21.3.1.tgz.prov 'entering prov'
+put stable/demo-21.3.1.tgz 'entering pkg'; put stable/demo-21.3.1.tgz.prov 'entering prov'
+head0=$(G rev-parse HEAD)
+FAKE_S3_PUT_FAIL=21/index.yaml run publishWithStage eval 'publishEnteringCheck 21 && doHelmrepositoryRefresh release-21 21 "$HELM_REPO_BASEURL" Publish 36' > "$W/j41" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \"\$(G rev-parse HEAD)\" == '$head0' && ! -s '$W/push.log' ]] && grep -q 'index.yaml not written' '$W/j41'" "FU2 J41: a failed index put stops the refresh: non-zero, no commit, no merge, no push (rc=$rc)"
+
+# FU2 (N11): helm writes an index and then fails: its status is checked. The publish check refuses it; the archive path stops before its copy and its sync
+newrepo; index_setup
+FAKE_HELM_FAIL=1 run publishWithStage publishEnteringCheck 21 > "$W/n11a" 2>&1; rc=$?
+check "[[ $rc -ne 0 && \$(puts) -eq 0 ]] && grep -q 'helm cannot index the staged packages of 21' '$W/n11a' && [[ \"\$(cat $W/repo/docs/repos/21/index.yaml)\" == 'docs index before' ]]" "FU2 N11: a helm that fails after it wrote its index refuses the publish check, nothing put (rc=$rc)"
+newrepo; index_setup
+FAKE_HELM_FAIL=1 run doHelmrepositoryRefresh release-21 21 "https://example.invalid" Archive 37 no > "$W/n11b" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && ! grep -q 's3 sync' '$W/aws.log' && grep -q 'helm cannot index' '$W/n11b' && [[ \"\$(cat $W/repo/docs/repos/21/index.yaml)\" == 'docs index before' ]]" "FU2 N11: the archive path stops when helm fails: no copy of the index, no sync (rc=$rc)"
+
+# FU2 (N16): publishSubAllowed refuses each name that is not a repository of a publish with a non-zero return (the message alone would not stop a publish)
+newrepo
+run publishSubAllowed 22 > "$W/n16a" 2>&1; r1=$?
+run publishSubAllowed "" > "$W/n16b" 2>&1; r2=$?
+run eval 'HELM_REPO_SUBDEV=""; publishSubAllowed devel' > "$W/n16c" 2>&1; r3=$?
+run publishSubAllowed devel > "$W/n16d" 2>&1; r4=$?
+run publishSubAllowed noschema > "$W/n16e" 2>&1; r5=$?
+check "[[ $r1 -ne 0 && $r2 -ne 0 && $r3 -ne 0 && $r4 -eq 0 && $r5 -eq 0 ]] && grep -q 'is not a repository of a publish' '$W/n16a' && grep -q 'is not a repository of a publish' '$W/n16b' && grep -q 'HELM_REPO_SUBDEV must be devel' '$W/n16c'" "FU2 N16: publishSubAllowed refuses an unknown name, the empty name and another HELM_REPO_SUBDEV; devel and noschema pass (rc $r1 $r2 $r3 $r4 $r5)"
 
 # HP1 v3 (S4): HELM_REPO_SUBDEV must be devel: an empty value or another repository would change the rule of the devel publish
 newrepo; index_setup

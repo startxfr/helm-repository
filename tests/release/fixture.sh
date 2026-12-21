@@ -47,6 +47,7 @@ if [[ "\$1 \$2" == "repo index" ]]; then
   sub=\${url##*/}; var=FAKE_HELM_INDEX_\$sub; src=\${!var:-\${FAKE_HELM_INDEX:-}}
   if [[ -n "\$src" ]]; then cp "\$src" "\${@: -1}/index.yaml"; else printf "apiVersion: v1\\nentries: {}\\n" > "\${@: -1}/index.yaml"; fi
 fi
+[[ "\$1 \$2" == "repo index" && -n "\${FAKE_HELM_FAIL:-}" ]] && exit 1
 if [[ "\$1" == "package" ]]; then
   name=\$2; version=\$(sed -n 's/^version: *//p' "\$name/Chart.yaml" | tr -d '"')
   tar czf "\$name-\$version.tgz" "\$name"
