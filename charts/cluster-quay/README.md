@@ -518,3 +518,4 @@ touching anything else.
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.476 | 2026-12-13 | BREAKING: no default superuser password, and each Secret rendered by one ArgoCD wave only |
 | 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
+| 21.3.504 | 2026-12-22 | BREAKING: no default database and Redis password, a missing or empty password fails the render; the credential Secrets are informational copies, see the README for the rotation order |
