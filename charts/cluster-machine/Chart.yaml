@@ -53,6 +53,8 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: changed
+      description: "The vSphere server default of the machineSet template is vcsa.example.local and the client label of the values.yaml example is example, instead of customer names: a vSphere machine set that relied on the old default must set its server"
     - kind: removed
       description: "Customer-specific values files and their README entries are removed from the chart; they stay in the packages published before this release. An Argo CD Application or a helm -f that names one of them must use its own copy of the file"
     - kind: added

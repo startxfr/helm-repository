@@ -78,6 +78,8 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: changed
+      description: "The manual backup example names the storage location that the DataProtectionApplication of the file creates (startx-dp-1, and default-1 in values-demo.yaml, where backups are enabled) instead of a customer one: the demo backup now targets default-1"
     - kind: removed
       description: "Customer-specific values files and their README entries are removed from the chart; they stay in the packages published before this release. An Argo CD Application or a helm -f that names one of them must use its own copy of the file"
     - kind: changed

@@ -52,7 +52,7 @@ helm install cluster-console startx/cluster-console
 
 ## Values files
 
-Every file is a complete console customization (`console` block), used with `helm install cluster-console startx/cluster-console -f <file>`. The files are grouped by `context.scope`; the name of a file identifies the cluster or the customer it was written for.
+Every file is a complete console customization (`console` block), used with `helm install cluster-console startx/cluster-console -f <file>`.
 
 - **startx** : Startx Openshift Console customization (see [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-console/values-startx.yaml)), with the Openshift web terminal (`webTerminal`) :
   `values-startx.yaml`, `values-startx_noinfra.yaml`, `values-devoteam.yaml`

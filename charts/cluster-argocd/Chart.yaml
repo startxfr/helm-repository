@@ -73,6 +73,8 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: changed
+      description: "The repository credentials example of values.yaml and of the schema, and the scope of values-startx-swm.yaml (now startx, so the labels of that file change), no longer name a customer"
     - kind: removed
       description: "Customer-specific values files and their README entries are removed from the chart; they stay in the packages published before this release. An Argo CD Application or a helm -f that names one of them must use its own copy of the file"
     - kind: added

@@ -63,7 +63,7 @@ helm install cluster-argocd startx/cluster-argocd
 - **startx** : [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-startx.yaml), ArgoCD cluster wide service configuration using the startx groups (dev, devops and ops)
 - **startx_noinfra** : [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-startx_noinfra.yaml), same configuration with the example project and application named `startx-argocd-example-app` (instead of `cluster-admin` and `example-application`)
 - **startx-gitops** : [values-startx-gitops.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-startx-gitops.yaml), startx gitops cluster wide configuration (component `gitops`)
-- **startx-swm** : [values-startx-swm.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-startx-swm.yaml), the `values-startx.yaml` configuration for scope `client1`, environment `swm`
+- **startx-swm** : [values-startx-swm.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-startx-swm.yaml), the `values-startx.yaml` configuration for scope `startx`, environment `swm`
 
 ```bash
 helm install cluster-argocd startx/cluster-argocd -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-startx.yaml

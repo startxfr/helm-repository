@@ -114,7 +114,7 @@ spec:
             datastore: {{ .datastore | default "mydatastore" | quote }}
             folder: {{ .folder | default (printf "/%s/vm/%s" .datastore $.Values.cluster.id) | quote }}
             resourcePool: {{ .resourcePool | default (printf "/%s/host/%s/Resources" .datastore .datastore) | quote }}
-            server: {{ .server | default "vcsa.pragmatik.local" | quote }}
+            server: {{ .server | default "vcsa.example.local" | quote }}
           template: {{ .template | default (printf "%s-rhcos" $.Values.cluster.id) | quote }}
           {{- else }}
           apiVersion: awsproviderconfig.openshift.io/v1beta1

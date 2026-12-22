@@ -53,11 +53,13 @@ annotations:
   # Artifacthub changes logs
   artifacthub.io/changes: |
     - kind: changed
+      description: "webtpl/default-providers.html no longer has a branch for a customer identity provider: every provider other than kube:admin gets the same button"
+    - kind: changed
       description: "Align all charts to v21.3.370"
     - kind: security
       description: "BREAKING for the values files that held htpasswd users (startx, startx_noinfra, devoteam, and customer values files since removed): the users, hashes and generation commands are removed because they documented the passwords in clear, and the htpasswd Secret (and its openshift-authentication copy) is no longer rendered, so an upgrade or an ArgoCD sync with prune deletes it and htpasswd logins stop. Each htpasswd backend now sets existingSecret (new key) and uses a Secret you create apart. Step 1 of the upgrade, before the upgrade, on the Secret: oc annotate secret <name>-htpasswd-auth -n openshift-config helm.sh/resource-policy=keep argocd.argoproj.io/sync-options=Prune=false,Delete=false (the copy, when the values file sets manageSubresource: oc annotate secret v4-0-config-user-idp-<N>-file-data -n openshift-authentication with the same two annotations, where N is the position of the backend in auth.authBackend, from 0). Then follow the upgrade order of the README section Htpasswd users, rotate any password that was set from these files, and never roll back past this version (a rollback writes the old Secret back). The check that the Secret is read from openshift-config now covers inline content and externalSecret too"
     - kind: added
       description: "values-example.yaml: generic example with an htpasswd backend from an existing Secret"
     - kind: removed
-      description: "Customer-specific values files and login templates (webtpl), and their README entries, are removed from the chart, and values-devoteam.yaml no longer names a customer: use values-example.yaml or a values file of your own. They stay in the packages up to 21.3.508; an Argo CD Application or a helm -f that names one of them must use its own copy of the file"
+      description: "Customer-specific values files and login templates (webtpl), and their README entries, are removed from the chart, and values-devoteam.yaml no longer names a customer: use values-example.yaml or a values file of your own. They stay in the packages up to 21.3.508; an Argo CD Application or a helm -f that names one of them must use its own copy of the file. With values-devoteam.yaml the three template names and the app labels change (the former customer names become devoteam ones): an upgrade replaces those objects"
   artifacthub.io/containsSecurityUpdates: "true"
