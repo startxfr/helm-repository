@@ -208,7 +208,7 @@ spec:
     repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
     chart: example-catalog
     # pin an exact version in production (ADR-0004)
-    targetRevision: 21.3.501
+    targetRevision: 21.3.505
     helm:
       valueFiles:
         - values.yaml
@@ -256,3 +256,4 @@ spec:
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.476 | 2026-12-13 | BREAKING for the Elasticsearch demo: stop shipping the demo certificate authority and private keys, create the demo Secret apart |
 | 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
+| 21.3.505 | 2026-12-22 | BREAKING for the kubevirt and keycloak demos: no published VM password, SSH key or Keycloak password, and no personal e-mail; demo.keycloak.adminPassword is required when demo.keycloak is enabled |
