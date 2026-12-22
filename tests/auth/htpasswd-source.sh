@@ -52,5 +52,38 @@ f=$(values both "name: t1-htpasswd
 out=$(helm template x "$CHART" -f "$f" 2>&1); rc=$?
 if [[ $rc -ne 0 && "$out" == *"sets existingSecret and htpasswdContent"* ]]; then ok "existingSecret with inline content is refused"; else bad "existingSecret with inline content is accepted (rc=$rc)"; fi
 
+# each combination with existingSecret is refused: manageSubresource, externalSecret and htpasswdComment (the mutants A4 to A6)
+f=$(values manage "name: t1-htpasswd
+      type: htpasswd
+      existingSecret: true
+      manageSubresource: true")
+out=$(helm template x "$CHART" -f "$f" 2>&1); rc=$?
+if [[ $rc -ne 0 && "$out" == *"sets existingSecret and htpasswdContent"* ]]; then ok "existingSecret with manageSubresource is refused"; else bad "existingSecret with manageSubresource is accepted (rc=$rc)"; fi
+
+f=$(values extsec "name: t1-htpasswd
+      type: htpasswd
+      existingSecret: true
+      externalSecret:
+        enabled: true
+        remoteRefs:
+          htpasswd:
+            key: example/htpasswd
+            property: htpasswd")
+out=$(helm template x "$CHART" -f "$f" 2>&1); rc=$?
+if [[ $rc -ne 0 && "$out" == *"sets existingSecret and htpasswdContent"* ]]; then ok "existingSecret with externalSecret is refused"; else bad "existingSecret with externalSecret is accepted (rc=$rc)"; fi
+
+f=$(values comment "name: t1-htpasswd
+      type: htpasswd
+      existingSecret: true
+      htpasswdComment: |
+        free text, no password")
+out=$(helm template x "$CHART" -f "$f" 2>&1); rc=$?
+if [[ $rc -ne 0 && "$out" == *"sets existingSecret and htpasswdContent"* ]]; then ok "existingSecret with htpasswdComment is refused"; else bad "existingSecret with htpasswdComment is accepted (rc=$rc)"; fi
+
+# the openshift-config check covers inline content too (L-b): the Secret would be rendered in another namespace
+printf 'auth:\n  enabled: true\n  namespace: tenant-x\n  authBackend:\n    - name: t1-htpasswd\n      type: htpasswd\n      htpasswdContent: |\n        t:!\n' > "$T/tenant-inline.yaml"
+out=$(helm template x "$CHART" -f "$T/tenant-inline.yaml" 2>&1); rc=$?
+if [[ $rc -ne 0 && "$out" == *"read from openshift-config only"* ]]; then ok "inline content outside openshift-config is refused"; else bad "inline content outside openshift-config is accepted (rc=$rc)"; fi
+
 echo "summary: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

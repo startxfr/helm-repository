@@ -150,16 +150,25 @@ to follow.
 **Never roll back past this change**, in Helm or in Argo CD: a rollback to an earlier revision writes the old Secret back, with
 its old content.
 
-Run the steps for each htpasswd backend (`values-cdf-poc.yaml` has two). Step 1 sets `Prune=false,Delete=false`, not only
-`Prune=false`: the Application has the resources finalizer, so deleting or recreating it deletes the objects it tracks unless
-they carry `Delete=false`.
+Prerequisites: `oc`, logged in as a cluster administrator; `htpasswd` (package `httpd-tools`); `bash` (the `cmp` line of step 5
+uses process substitution).
+
+Run the steps for each htpasswd backend (`values-cdf-poc.yaml` has two). `<N>` is the position of the backend in
+`auth.authBackend`, counting every type of backend, from 0. When the values file sets `manageSubresource`, the copy
+`v4-0-config-user-idp-<N>-file-data` in `openshift-authentication` leaves the render at step 2 too: its step 1 is done together
+with the Secret's, before step 2, and its steps 3 and 4 in the same window as the Secret's, with `-n openshift-authentication`.
+`./users.htpasswd` is deleted only after both.
+
+Step 1 sets `Prune=false,Delete=false`, not only `Prune=false`: the Application has the resources finalizer, so deleting or
+recreating it deletes the objects it tracks unless they carry `Delete=false`.
 
 **This procedure has not been run on a cluster** : it relies on the documented `helm.sh/resource-policy` annotation of Helm,
 on the `Prune` and `Delete` sync options of Argo CD, and on `oc set data`. Run it first on a cluster that can afford a failed
 login, and check each step as written.
 
 1. Protect the Secret, and check the two keys by name. Do not print the annotations: `kubectl.kubernetes.io/last-applied-configuration`
-   holds the old hashes.
+   holds the old hashes. Do the same for the copy, when the values file sets `manageSubresource`, with its own name and
+   `-n openshift-authentication`.
 
    ```bash
    oc annotate secret <name>-htpasswd-auth -n openshift-config \
@@ -167,46 +176,57 @@ login, and check each step as written.
    oc get secret <name>-htpasswd-auth -n openshift-config \
      -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}{"\n"}{.metadata.annotations.argocd\.argoproj\.io/sync-options}{"\n"}'
    # prints keep, then Prune=false,Delete=false
+   oc annotate secret v4-0-config-user-idp-<N>-file-data -n openshift-authentication \
+     helm.sh/resource-policy=keep argocd.argoproj.io/sync-options=Prune=false,Delete=false
+   oc get secret v4-0-config-user-idp-<N>-file-data -n openshift-authentication \
+     -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}{"\n"}{.metadata.annotations.argocd\.argoproj\.io/sync-options}{"\n"}'
+   # prints keep, then Prune=false,Delete=false
    ```
 
-2. Upgrade or sync to the new version. The Secret leaves the desired state and stays, with the protection of step 1.
+2. Upgrade or sync to the new version. The Secret and the copy leave the desired state and stay, with the protection of step 1.
+   Until step 3 the Application shows them as OutOfSync ("requires pruning"): this is expected. Do not sync with force or replace
+   in between.
 
-3. Remove what ties the Secret to the old release and to its old content. Keep the two keys of step 1. A key that is not set
-   makes `oc` report an error for that key, and nothing else is wrong.
+3. Remove what ties each Secret to the old release and to its old content. Keep the two keys of step 1. A key that is not set is
+   ignored: it is not an error.
 
    ```bash
    oc annotate secret <name>-htpasswd-auth -n openshift-config \
      argocd.argoproj.io/tracking-id- meta.helm.sh/release-name- meta.helm.sh/release-namespace- \
      kubectl.kubernetes.io/last-applied-configuration-
    oc label secret <name>-htpasswd-auth -n openshift-config app.kubernetes.io/managed-by- app.kubernetes.io/instance-
+   oc annotate secret v4-0-config-user-idp-<N>-file-data -n openshift-authentication \
+     argocd.argoproj.io/tracking-id- meta.helm.sh/release-name- meta.helm.sh/release-namespace- \
+     kubectl.kubernetes.io/last-applied-configuration-
+   oc label secret v4-0-config-user-idp-<N>-file-data -n openshift-authentication app.kubernetes.io/managed-by- app.kubernetes.io/instance-
    ```
 
 4. Replace the content with the new users. `htpasswd` asks for each password, which is never typed on the command line, and
-   `oc set data` reads the file. Between steps 2 and 4 the Secret keeps its old content, so the old passwords still work until
-   step 4: do steps 3 to 5 in one maintenance window.
+   `oc set data` reads the file. Between steps 2 and 4 the Secret and the copy keep their old content, so the old passwords
+   still work until step 4: do steps 3 to 5 in one maintenance window.
 
    ```bash
    htpasswd -c -B ./users.htpasswd <user>
    htpasswd -B ./users.htpasswd <another-user>
    oc set data secret/<name>-htpasswd-auth -n openshift-config --from-file=htpasswd=./users.htpasswd
+   oc set data secret/v4-0-config-user-idp-<N>-file-data -n openshift-authentication --from-file=htpasswd=./users.htpasswd
    ```
 
-5. Check the content without printing it, then delete the local file.
+5. Check the content without printing it, then delete the local file. The copy is checked the same way, with its own name.
 
    ```bash
    cmp -s <(oc get secret <name>-htpasswd-auth -n openshift-config -o jsonpath='{.data.htpasswd}' | base64 -d) ./users.htpasswd \
      && echo "the Secret holds the new file" || echo "the Secret does not hold the new file"
+   cmp -s <(oc get secret v4-0-config-user-idp-<N>-file-data -n openshift-authentication -o jsonpath='{.data.htpasswd}' | base64 -d) \
+     ./users.htpasswd && echo "the copy holds the new file" || echo "the copy does not hold the new file"
    cut -d: -f1 ./users.htpasswd
    rm ./users.htpasswd
    ```
 
-   The `cut` line prints the user names only: none of the old users may be among them.
+   The `cut` line prints the user names only. Every user has a new password; keep the names that RBAC binds, such as `admin`
+   (cluster-rbac binds `admin` to cluster-admin).
 
 6. Log in with a user of the new file. A user of the old file, with the old password, must fail.
-
-Repeat steps 1 to 5 on the copy `v4-0-config-user-idp-<N>-file-data` in `openshift-authentication` (`-n openshift-authentication`)
-when the values file set `manageSubresource`. Whether the authentication operator rewrites that copy from the Secret of
-`openshift-config` is **not verified** here.
 
 ## External secrets
 
