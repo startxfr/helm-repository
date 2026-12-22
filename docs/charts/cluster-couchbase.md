@@ -65,13 +65,51 @@ helm install cluster-couchbase startx/cluster-couchbase -f https://raw.githubuse
 
 ### Other values files
 
-Values files without a detailed section above (each one is a complete set of values for `helm install cluster-couchbase startx/cluster-couchbase -f <file>`) :
+The three planet files (`values-demo-jupiter.yaml`, `values-demo-mercury.yaml` and `values-demo-venus.yaml`) are not usable as they are: they need your passwords (see Procedures, Passwords). Values files without a detailed section above (each one is a complete set of values for `helm install cluster-couchbase startx/cluster-couchbase -f <file>`) :
 
 - [values-demo-jupiter.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-couchbase/values-demo-jupiter.yaml) : context `startx/default/infra`; against `values-startx.yaml`: differ on 45 keys, by top-level key: `operator` (18), `project` (13), `couchbaseConfig` (6), `clusterRbac` (3), ...
 - [values-demo-mercury.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-couchbase/values-demo-mercury.yaml) : context `startx/default/infra`; against `values-startx.yaml`: differ on 45 keys, by top-level key: `operator` (18), `project` (13), `couchbaseConfig` (6), `clusterRbac` (3), ...
 - [values-demo-venus.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-couchbase/values-demo-venus.yaml) : context `startx/default/infra`; against `values-startx.yaml`: differ on 45 keys, by top-level key: `operator` (18), `project` (13), `couchbaseConfig` (6), `clusterRbac` (3), ...
 - [values-demo.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-couchbase/values-demo.yaml) : context `startx/default/infra`; against `values-startx.yaml`: differ on 12 keys, by top-level key: `project` (4), `operator` (3), `context` (2), `loader` (2), ...
 - [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-couchbase/values-startx_noinfra.yaml) : context `startx/default/infra`; same values as `values-startx.yaml`
+
+## Procedures
+
+### Passwords: set your own
+
+The chart sets no password. Set your own in your values, never in Git (a password in a values file is kept in the Helm release and in the
+ArgoCD manifests):
+
+- `cluster.list[].admin.password`: the administrator of the Couchbase cluster. Required when `admin.username` is set: the render fails
+  without it, and the message names the key.
+- `clusterRbac.users[].password`: the password of each Couchbase user. Required for every user: the render fails without it.
+- `dockercfg.list[].password`: the password of the registry pull secret of the project values. The values files of this chart carry
+  none now; this chart does not check it.
+
+The planet values files need your passwords, and they must be given as a whole: Helm replaces a list when a second file sets it, so a file that holds only the passwords would replace the `cluster.list` and `clusterRbac.users` of the planet. Copy the planet file, keep the copy out of Git, and set the passwords in the copy, for example for `values-demo-venus.yaml`, which has two users:
+
+```bash
+cp values-demo-venus.yaml my-venus.yaml    # kept out of Git
+# in my-venus.yaml: cluster.list[0].admin.password, clusterRbac.users[0].password and clusterRbac.users[1].password
+helm install cluster-couchbase startx/cluster-couchbase -f my-venus.yaml
+```
+
+Keep the password values out of the command line and out of Git.
+
+**Breaking for the installs that used the earlier demo values.** The earlier values files carried a published password for the
+administrator and for the users, and registry credentials with a password in the values of `values-demo.yaml`,
+`values-startx.yaml` and `values-startx_noinfra.yaml`. Those passwords are public, and they stay in the git history and in the
+published packages. To rotate them:
+
+1. choose one password per account: a password for the administrator, set in `cluster.list[].admin.password`, and a password for
+   each user, set in that user's `clusterRbac.users[].password`. Keep them in a copy of the planet values file, outside Git;
+2. change each password on the Couchbase cluster to the value of step 1, in the same maintenance window as the upgrade: in the
+   Couchbase web console (Security, then Users), or through the REST API of the cluster (the users endpoint). Whether the Couchbase
+   operator applies a changed Secret to a user that already exists is **not verified** here;
+3. upgrade, then check that the Secrets `<name>-admin-auth` and `<name>-password` exist, and log in with the new password;
+4. for the registry pull secret, change the password of the registry account, and set your own in `dockercfg.list[].password`.
+
+This procedure has not been run on a cluster.
 
 ## Deploy with ArgoCD
 
@@ -116,3 +154,4 @@ oc apply -k .
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
+| 21.3.507 | 2026-12-22 | BREAKING: no published password for the administrator and the users, a missing or empty one fails the render; the registry pull secret password is empty; rotate the demo passwords on the Couchbase cluster |

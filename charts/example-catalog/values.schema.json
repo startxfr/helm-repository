@@ -240,6 +240,10 @@
                 "keycloak": {
                     "type": "object",
                     "properties": {
+                        "adminPassword": {
+                            "type": "string",
+                            "description": "Password of the demo admin user, required when keycloak is enabled: no default, set it on the command line (it ends up in the Helm release and in the realm resource)"
+                        },
                         "app": {
                             "type": "string"
                         },
@@ -266,6 +270,21 @@
                 "kubevirt": {
                     "type": "object",
                     "properties": {
+                        "cloudInit": {
+                            "type": "object",
+                            "description": "Cloud-init of the demo VMs: the chart sets no key and no user; set your own (see the README, Procedures)",
+                            "properties": {
+                                "sshAuthorizedKeys": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "string"
+                                    }
+                                },
+                                "users": {
+                                    "type": "array"
+                                }
+                            }
+                        },
                         "app": {
                             "type": "string"
                         },

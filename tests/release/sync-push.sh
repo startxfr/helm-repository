@@ -200,6 +200,11 @@ newrepo; mk devel demo-21.3.8 "devel pkg"; gen_index devel demo 21.3.8 > "$W/gen
 FAKE_HELM_INDEX_devel="$W/gen-devel.yaml" run eval "$STUBS"'; routerPublishDevel' > "$W/o" 2>&1; rc=$?
 check "[[ $rc -ne 0 && \$(puts) -eq 0 && ! -s '$W/push.log' ]] && grep -q 'demo-21.3.8 is not a complete identical pair on the bucket (0 of 2' '$W/o'" "M13: publish-devel refuses an incomplete devel version: nothing put, nothing pushed (rc=$rc)"
 
+# FU2 (J46): publish-devel stops at a refusing entering check: the refresh is never reached and nothing is pushed
+newrepo; mk devel demo-21.3.8 "devel pkg"; gen_index devel demo 21.3.8 > "$W/gen-devel.yaml"
+run eval "$STUBS"'; publishEnteringCheck() { return 1; }; doHelmrepositoryRefresh() { echo REFRESH-RAN; return 0; }; routerPublishDevel' > "$W/j46" 2>&1; rc=$?
+check "[[ $rc -ne 0 && ! -s '$W/push.log' ]] && ! grep -q REFRESH-RAN '$W/j46'" "FU2 J46: a refusing entering check stops publish-devel before the refresh, nothing pushed (rc=$rc)"
+
 # HP1 v3: a whole routerPublish with complete entering versions goes through: stable, then the line, each index the one that was checked
 newrepo; mk stable demo-21.3.8 "pkg8"; mk 21 demo-21.3.8 "pkg8"; idx
 for k in stable/demo-21.3.8.tgz stable/demo-21.3.8.tgz.prov 21/demo-21.3.8.tgz 21/demo-21.3.8.tgz.prov; do bucketcopy "$k" "$M/$k"; done

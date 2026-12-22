@@ -32,7 +32,7 @@ fail() { echo "run: $*" >&2; exit 2; }
 # The verbs, one per make target. A verb that is not here stops the run before any parameter is read.
 VERBS=" help list version changed-charts info test lint lint-all test-all schema package package-all release release-charts release-oneshot \
 publish publish-devel publish-chart archive archive-legacy sync-pull sync-push stable-keep delete history-prune history-prune-all static \
-conventions schema-check preflight postflight verify verify-tag render-compare line-check status release-close "
+conventions schema-check preflight postflight verify verify-tag render-compare line-check status release-close tag-stable "
 
 # --- 1. the environment ---------------------------------------------------------------------------------------------------------------------
 # The names of the caller's environment that survive. HOME, USER, LOGNAME, KUBECONFIG and the python variables are set below, never read.
@@ -174,7 +174,7 @@ main() {
     NEED_CHART=""; NEED_VERSION=""; NEED_LINE=""
     case "$VERB" in
         info|test|lint|schema|package|release|publish-chart|delete|history-prune) NEED_CHART=yes;;
-        verify|verify-tag|release-close) NEED_VERSION=yes;;
+        verify|verify-tag|tag-stable|release-close) NEED_VERSION=yes;;
         line-check) NEED_LINE=yes;;
         render-compare) [[ -n "${REF:-}" ]] || fail "REF is required for the verb '$VERB'";;
     esac
@@ -194,7 +194,7 @@ main() {
     # A verb that signs needs signing enabled and the pinned key: a partial load would leave the key empty and the check would fall back to the
     # key of the keyring or of the git config, and docs/pgp_keys.asc holds more than one key.
     case "$VERB" in
-        release|release-charts|release-oneshot|publish-chart|package|package-all|publish|publish-devel|archive|archive-legacy|sync-push)
+        release|release-charts|release-oneshot|publish-chart|package|package-all|publish|publish-devel|archive|archive-legacy|sync-push|tag-stable)
             [[ "$SXHELM_SIGN" == enabled ]] || fail "signing is not enabled in .tools/config (SXHELM_SIGN is '$SXHELM_SIGN'): the verb $VERB signs"
             [[ "${RELEASE_TAG_SIGNKEY:-}" =~ ^[0-9A-Fa-f]{40}$ ]] || fail "RELEASE_TAG_SIGNKEY is not a full fingerprint in .tools/config: the verb $VERB signs"
             ;;
@@ -239,6 +239,7 @@ main() {
         postflight)      bash "$PROJECT_LIBPATH/release-postflight.sh";;
         verify)          bash "$PROJECT_LIBPATH/release-verify.sh" "$VERSION" ${CHARTS};;
         verify-tag)      routerVerifyTag "$VERSION";;
+        tag-stable)      routerTagStable "$VERSION";;
         render-compare)  bash "$PROJECT_LIBPATH/render-compare.sh" "$REF" ${CHARTS};;
         line-check)      python3 -I "$PROJECT_LIBPATH/line-check.py" "$LINE";;
         *)               fail "unknown verb '$VERB' (try: make help)";;

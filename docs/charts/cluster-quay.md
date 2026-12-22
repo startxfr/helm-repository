@@ -308,6 +308,30 @@ CA per cluster, valid `CERTIFICATE_DURATION` days (90 by default) and renewed 7 
 renewal; concatenate the PEMs of the two clusters in `caCert`. Otherwise keep `require` (traffic is encrypted, the
 server is not authenticated).
 
+### Database and Redis credentials
+
+`quay.db.creds` and `quay.redis.creds` make the chart render a Secret that holds a password: the Secret of the database user (its
+root user uses the same password) and the Secret of the Redis user. Both Secrets are **informational copies**: the chart reads neither
+back. Quay takes its database password from `database.quay.password` (or, with crunchy, cloudnativedb and percona, from the cluster
+entry). The chart wires no Redis password into Quay: whether Quay's Redis is configured somewhere else is **not verified** here.
+
+The chart sets no default password. With `creds` set, `password` is required and must not be empty: the schema refuses `creds: {}`,
+a missing or an empty password, also when `redis.enabled` is false, and the template refuses them too. The message names the key
+(`quay.db.creds.password`, `quay.redis.creds.password`) without printing a value. There is no strength check: a short password is
+accepted.
+
+**Breaking for installs that set `creds` without a password.** Their Secrets were rendered with a published default password, which
+is public. If the database user already has its own password, set `quay.db.creds.password` to that password and nothing needs
+rotating. If the database user has the published password, rotate it with these steps (this procedure has not been run on a cluster):
+
+1. choose a new password, and set it in `database.quay.password` (or in the cluster entry, for crunchy, cloudnativedb and percona)
+   and in `quay.db.creds.password`, with the same value;
+2. change the password of the database user, and of its root user, on the database server to that value;
+3. upgrade. Steps 1 to 3 are one maintenance window: between step 2 and step 3, Quay cannot reach its database;
+4. restart the Quay pods, then check that they reach the database;
+5. for Redis, set `quay.redis.creds.password`, and if the Redis user has the published password, change it on the Redis server to
+   that value. The chart wires no Redis password into Quay, so this step does not change what Quay uses.
+
 ### Backups and restore of the databases
 
 Backups, point in time restore, in place restore (Crunchy, Percona) and the alerts watching the backup chain are
@@ -494,3 +518,4 @@ touching anything else.
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.476 | 2026-12-13 | BREAKING: no default superuser password, and each Secret rendered by one ArgoCD wave only |
 | 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
+| 21.3.504 | 2026-12-22 | BREAKING: no default database and Redis password, a missing or empty password fails the render; the credential Secrets are informational copies, see the README for the rotation order |

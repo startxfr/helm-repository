@@ -23,13 +23,7 @@ auth:
   authBackend:
     - name: startx-htpasswd
       type: htpasswd
-      htpasswdComment: |
-        htpasswd -c -b _console/ocp.passwd admin secretdemerde
-      htpasswdContent: |
-        admin:$apr1$NF6RwJ2m$LZptFKgY.K.h7WKPG1X4w.
-        dev:$apr1$nRaTnhFT$hegk25Y8Ln81obQ7ixGy/.
-        devops:$apr1$V.QRjS8L$qsecQFnwOyaZ/coTqDZ9h/
-        ops:$apr1$LHdhpqJk$3qNVW4uqTR7sSnlZBP.9d/
+      existingSecret: true
     - name: pragmatik-ad
       type: ldap
       ldapURL: "ldap://myldap:389/DC=example,DC=local?uid?sub"

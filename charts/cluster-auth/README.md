@@ -44,8 +44,7 @@ Complete configuration of the OCP authentification with the following characteri
   - 1 template login set to **default-login**
   - 1 template errors set to **default-errors**
   - 1 template providers set to **default-providers**
-- 1 auth backend set to **htpasswd** named **default-htpasswd** with
-  - 1 user **dev**
+- no auth backend (`auth.authBackend` is empty, and `auth.enabled` is `false` : nothing is rendered until you enable it)
 
 ```bash
 # base configuration running default configuration
@@ -59,11 +58,7 @@ helm install cluster-auth startx/cluster-auth
     - 1 template login set to **startx-login**
     - 1 template errors set to **startx-errors**
     - 1 template providers set to **startx-providers**
-  - 1 auth backend set to **htpasswd** named **default-htpasswd** with
-    - 1 user **dev**
-    - 1 user **devops**
-    - 1 user **ops**
-    - 1 user **admin**
+  - 1 auth backend set to **htpasswd** named **startx-htpasswd**, using the Secret **startx-htpasswd-htpasswd-auth** that you create apart (`existingSecret: true`, see [Htpasswd users](#htpasswd-users)) : the file holds no user
 
 ```bash
 helm install cluster-auth startx/cluster-auth -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-startx.yaml
@@ -77,14 +72,15 @@ helm install cluster-auth startx/cluster-auth -f https://raw.githubusercontent.c
 
 ### Other values files
 
-Values files without a detailed section above (each one is a complete set of values for `helm install cluster-auth startx/cluster-auth -f <file>`) :
+The counts after `differ on` are the dotted leaf keys whose value differs from `values-startx.yaml`, or that only one of the two files has, grouped by top-level key. Values files without a detailed section above (each one is a complete set of values for `helm install cluster-auth startx/cluster-auth -f <file>`) :
 
-- [values-cdf-poc.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-cdf-poc.yaml) : against `values-startx.yaml`: differ on 14 keys, by top-level key: `auth` (11), `context` (3)
+- [values-example.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-example.yaml) : generic example, 1 htpasswd backend **example-htpasswd** from an existing Secret and the default templates
+- [values-cdf-poc.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-cdf-poc.yaml) : against `values-startx.yaml`: differ on 17 keys, by top-level key: `auth` (14), `context` (3)
 - [values-chd-d1.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-chd-d1.yaml) : against `values-startx.yaml`: differ on 14 keys, by top-level key: `auth` (11), `context` (3)
 - [values-devoteam.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-devoteam.yaml) : against `values-startx.yaml`: differ on 9 keys, by top-level key: `auth` (8), `context` (1)
 - [values-lahsc.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-lahsc.yaml) : against `values-startx.yaml`: differ on 12 keys, by top-level key: `auth` (11), `context` (1)
 - [values-odhf-d1.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-odhf-d1.yaml) : against `values-startx.yaml`: differ on 14 keys, by top-level key: `auth` (11), `context` (3)
-- [values-prgmk.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-prgmk.yaml) : against `values-startx.yaml`: differ on 13 keys, by top-level key: `auth` (11), `context` (2)
+- [values-prgmk.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-prgmk.yaml) : against `values-startx.yaml`: differ on 22 keys, by top-level key: `auth` (20), `context` (2)
 - [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-startx_noinfra.yaml) : context `startx/default/infra`; same values as `values-startx.yaml`
 - [values-ubisoft.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-ubisoft.yaml) : against `values-startx.yaml`: differ on 13 keys, by top-level key: `auth` (11), `context` (2)
 
@@ -113,6 +109,124 @@ A cluster has exactly one `OAuth/cluster` resource. When another chart or tool o
 htpasswd and template Secrets of this chart), set `auth.oauth.enabled: false` in the values of the Application: the
 `OAuth` resource is not rendered, while the Secrets and ConfigMaps of `auth.authBackend` and `auth.templates` still are.
 The default is `true`, which keeps the current behaviour.
+
+## Htpasswd users
+
+The htpasswd file of a backend is a credential. The values files of this chart carry **no** user and no password : each
+htpasswd backend sets `existingSecret: true`, so the chart renders no Secret and the `OAuth` resource references the Secret
+`<name>-htpasswd-auth` (key `htpasswd`) in the namespace `openshift-config`, the only namespace that OpenShift reads the htpasswd file from (`auth.namespace` must be `openshift-config` with `existingSecret`, the render fails otherwise). Create it apart :
+
+```bash
+# generate the file with bcrypt hashes (one line per user, the password is asked, never put it on the command line)
+htpasswd -c -B ./users.htpasswd <user>
+htpasswd -B ./users.htpasswd <another-user>
+oc create secret generic <name>-htpasswd-auth --from-file=htpasswd=./users.htpasswd -n openshift-config
+```
+
+Until the Secret exists the authentication operator reports the identity provider as degraded and no user of this backend
+can log in ; whether the other identity providers keep working is not verified. `existingSecret` does not combine with `htpasswdContent`,
+`externalSecret` or `manageSubresource` (the sub-resource copies the content of the Secret, which the chart cannot read) :
+the render fails with a message naming the backend. To get the file from a secret store instead, use `externalSecret` (next
+section). Putting the content in `htpasswdContent` still works, but it is kept in clear in the Helm release and in the ArgoCD
+manifests : the chart prints a warning in its notes. Prefer `externalSecret` (next section): the file then comes from your secret store and is not typed on a workstation. Who can write this Secret decides who logs in with the users of the file: audit it in `openshift-config`.
+
+### Upgrade a cluster installed with a previous version (breaking for ten values files)
+
+The values files `values-startx`, `values-startx_noinfra`, `values-cdf-poc`, `values-chd-d1`, `values-devoteam`,
+`values-lahsc`, `values-mg`, `values-odhf-d1`, `values-prgmk` and `values-ubisoft` used to hold htpasswd users, and the
+chart rendered the Secret `<name>-htpasswd-auth` in `openshift-config` from them (and, with `manageSubresource`, which
+`values-startx` and `values-startx_noinfra` set, a copy `v4-0-config-user-idp-<N>-file-data` in `openshift-authentication`).
+These Secrets are **no longer rendered** : a `helm upgrade`, or an ArgoCD sync with prune, deletes them and the htpasswd
+logins of the cluster stop at once. The old passwords and hashes were public : rotate them. The old values stay in the git
+history and in every published package (stable and release-21), and the hashes are cheap to crack, so rotate even the
+passwords that were never written down.
+
+**Step 1 is done on every cluster before the release reaches `stable` or the `21.3.x` index.** `values-app-cluster-auth.yaml`
+of cluster-argocd tracks `stable`, and the example Application tracks `21.3.x`: a cluster that runs one of them receives the
+new version with the release, not when its administrator chooses. The shipped Applications sync automatically with prune and
+self-heal, and while the old version is the desired state, self-heal writes the old Secret back: the order below is the order
+to follow.
+
+**Never roll back past this change**, in Helm or in Argo CD: a rollback to an earlier revision writes the old Secret back, with
+its old content.
+
+Prerequisites: `oc`, logged in as a cluster administrator; `htpasswd` (package `httpd-tools`); `bash` (the `cmp` line of step 5
+uses process substitution).
+
+Run the steps for each htpasswd backend (`values-cdf-poc.yaml` has two). `<N>` is the position of the backend in
+`auth.authBackend`, counting every type of backend, from 0. When the values file sets `manageSubresource`, the copy
+`v4-0-config-user-idp-<N>-file-data` in `openshift-authentication` leaves the render at step 2 too: its step 1 is done together
+with the Secret's, before step 2, and its steps 3 and 4 in the same window as the Secret's, with `-n openshift-authentication`.
+`./users.htpasswd` is deleted only after both.
+
+Step 1 sets `Prune=false,Delete=false`, not only `Prune=false`: the Application has the resources finalizer, so deleting or
+recreating it deletes the objects it tracks unless they carry `Delete=false`.
+
+**This procedure has not been run on a cluster** : it relies on the documented `helm.sh/resource-policy` annotation of Helm,
+on the `Prune` and `Delete` sync options of Argo CD, and on `oc set data`. Run it first on a cluster that can afford a failed
+login, and check each step as written.
+
+1. Protect the Secret, and check the two keys by name. Do not print the annotations: `kubectl.kubernetes.io/last-applied-configuration`
+   holds the old hashes. Do the same for the copy, when the values file sets `manageSubresource`, with its own name and
+   `-n openshift-authentication`.
+
+   ```bash
+   oc annotate secret <name>-htpasswd-auth -n openshift-config \
+     helm.sh/resource-policy=keep argocd.argoproj.io/sync-options=Prune=false,Delete=false
+   oc get secret <name>-htpasswd-auth -n openshift-config \
+     -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}{"\n"}{.metadata.annotations.argocd\.argoproj\.io/sync-options}{"\n"}'
+   # prints keep, then Prune=false,Delete=false
+   oc annotate secret v4-0-config-user-idp-<N>-file-data -n openshift-authentication \
+     helm.sh/resource-policy=keep argocd.argoproj.io/sync-options=Prune=false,Delete=false
+   oc get secret v4-0-config-user-idp-<N>-file-data -n openshift-authentication \
+     -o jsonpath='{.metadata.annotations.helm\.sh/resource-policy}{"\n"}{.metadata.annotations.argocd\.argoproj\.io/sync-options}{"\n"}'
+   # prints keep, then Prune=false,Delete=false
+   ```
+
+2. Upgrade or sync to the new version. The Secret and the copy leave the desired state and stay, with the protection of step 1.
+   Until step 3 the Application shows them as OutOfSync ("requires pruning"): this is expected. Do not sync with force or replace
+   in between.
+
+3. Remove what ties each Secret to the old release and to its old content. Keep the two keys of step 1. A key that is not set is
+   ignored: it is not an error.
+
+   ```bash
+   oc annotate secret <name>-htpasswd-auth -n openshift-config \
+     argocd.argoproj.io/tracking-id- meta.helm.sh/release-name- meta.helm.sh/release-namespace- \
+     kubectl.kubernetes.io/last-applied-configuration-
+   oc label secret <name>-htpasswd-auth -n openshift-config app.kubernetes.io/managed-by- app.kubernetes.io/instance-
+   oc annotate secret v4-0-config-user-idp-<N>-file-data -n openshift-authentication \
+     argocd.argoproj.io/tracking-id- meta.helm.sh/release-name- meta.helm.sh/release-namespace- \
+     kubectl.kubernetes.io/last-applied-configuration-
+   oc label secret v4-0-config-user-idp-<N>-file-data -n openshift-authentication app.kubernetes.io/managed-by- app.kubernetes.io/instance-
+   ```
+
+4. Replace the content with the new users. `htpasswd` asks for each password, which is never typed on the command line, and
+   `oc set data` reads the file. Between steps 2 and 4 the Secret and the copy keep their old content, so the old passwords
+   still work until step 4: do steps 3 to 5 in one maintenance window.
+
+   ```bash
+   htpasswd -c -B ./users.htpasswd <user>
+   htpasswd -B ./users.htpasswd <another-user>
+   oc set data secret/<name>-htpasswd-auth -n openshift-config --from-file=htpasswd=./users.htpasswd
+   oc set data secret/v4-0-config-user-idp-<N>-file-data -n openshift-authentication --from-file=htpasswd=./users.htpasswd
+   ```
+
+5. Check the content without printing it, then delete the local file. The copy is checked the same way, with its own name.
+
+   ```bash
+   cmp -s <(oc get secret <name>-htpasswd-auth -n openshift-config -o jsonpath='{.data.htpasswd}' | base64 -d) ./users.htpasswd \
+     && echo "the Secret holds the new file" || echo "the Secret does not hold the new file"
+   cmp -s <(oc get secret v4-0-config-user-idp-<N>-file-data -n openshift-authentication -o jsonpath='{.data.htpasswd}' | base64 -d) \
+     ./users.htpasswd && echo "the copy holds the new file" || echo "the copy does not hold the new file"
+   cut -d: -f1 ./users.htpasswd
+   rm ./users.htpasswd
+   ```
+
+   The `cut` line prints the user names only. Every user has a new password; keep the names that RBAC binds, such as `admin`
+   (cluster-rbac binds `admin` to cluster-admin).
+
+6. Log in with a user of the new file. A user of the old file, with the old password, must fail.
 
 ## External secrets
 

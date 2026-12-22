@@ -73,7 +73,7 @@ helm install example-catalog startx/example-catalog -f https://raw.githubusercon
 - **hugo** : [values-hugo.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-catalog/values-hugo.yaml)
 - **istio-mg** : [values-istio-mg.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-catalog/values-istio-mg.yaml)
 - **istio** : [values-istio.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-catalog/values-istio.yaml)
-- **keycloak** : [values-keycloak.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-catalog/values-keycloak.yaml)
+- **keycloak** : [values-keycloak.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-catalog/values-keycloak.yaml), which needs the admin password on the command line: `--set demo.keycloak.adminPassword=…` (the password ends up in the Helm release and in the realm resource)
 helm install example-catalog startx/example-catalog -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-catalog/values-aap.yaml
 
 - [values-kubevirt.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-catalog/values-kubevirt.yaml) : context `startx/default/dev`; against `values.yaml`: differ on 154 keys, by top-level key: `demo` (144), `context` (5), `demoAnsibleController` (1), `demoAnsibleProject` (1), ...
@@ -152,6 +152,41 @@ The names and the subjects (`O=Logging, OU=OpenShift, CN=system.admin`, `elastic
 certificates the chart used to ship ; the `openssl` commands were run to check that they produce them, the result was not
 tried against the operator.
 
+## Procedures
+
+### Demo VMs and Keycloak credentials
+
+The demo VMs (`demo.kubevirt`) and the demo Keycloak realm (`demo.keycloak`) set no password and no SSH key. The cloud-config of a
+VM creates no user unless you set one: with `demo.kubevirt.cloudInit.users` empty, no key gives a login. A minimal working VM, with a
+named user and your own key, is:
+
+```yaml
+demo:
+  kubevirt:
+    cloudInit:
+      users:
+        - name: demo
+          sudo: ALL=(ALL) NOPASSWD:ALL
+          lock_passwd: true
+          ssh_authorized_keys:
+            - ssh-ed25519 AAAA...your-own-public-key... you@example.org
+```
+
+`demo.kubevirt.cloudInit.sshAuthorizedKeys` is rendered as the top-level `ssh_authorized_keys` of the cloud-config: it applies to the
+default user only, which exists only when `users` contains `default`. Prefer the user block above. The underscore spelling is the
+documented one; the hyphen spelling of the earlier cloud-config is the legacy one.
+
+- `demo.keycloak.adminPassword`: the password of the demo admin user. It is required when `demo.keycloak` is enabled: the render fails
+  without it, and the message names the key. The password ends up in the Helm release and in the realm resource, so give it on the
+  command line (`--set demo.keycloak.adminPassword=…`) or in a private values file kept out of Git.
+
+**Breaking for the installs that used the earlier demo values.** The earlier values carried a published password hash and its clear
+password in a comment, the maintainer's SSH key with `sudo: ALL=(ALL) NOPASSWD:ALL`, and a Keycloak admin with a published password. The
+earlier cloud-config did not parse as YAML (its `users` block sat at the indent of the key item), so cloud-init most probably never
+created the demo user or installed the key. If the user was created (not verified), check the VM, and remove the user and its key. This
+patch fixes the indent as well. The demo users keep `emailVerified` with no email address, which is harmless. This procedure has not been
+run on a cluster.
+
 ## Deploy with ArgoCD
 
 ### Deploy via ArgoCD Application
@@ -173,7 +208,7 @@ spec:
     repoURL: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable
     chart: example-catalog
     # pin an exact version in production (ADR-0004)
-    targetRevision: 21.3.501
+    targetRevision: 21.3.505
     helm:
       valueFiles:
         - values.yaml
@@ -221,3 +256,4 @@ spec:
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.476 | 2026-12-13 | BREAKING for the Elasticsearch demo: stop shipping the demo certificate authority and private keys, create the demo Secret apart |
 | 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
+| 21.3.505 | 2026-12-22 | BREAKING for the kubevirt and keycloak demos: no published VM password, SSH key or Keycloak password, and no personal e-mail; demo.keycloak.adminPassword is required when demo.keycloak is enabled |

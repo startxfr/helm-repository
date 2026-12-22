@@ -85,10 +85,17 @@ demo:
     <<: *context
     enabled: false 
     namespace: demo-kubevirt
+    # Cloud-init of the demo VMs: the chart sets no password and no key. With users empty, no user is created and no key gives a
+    # login: set users (a named user with ssh_authorized_keys, see README, Procedures) before you create the VM
+    cloudInit:
+      sshAuthorizedKeys: []
+      users: []
   keycloak: 
     <<: *context
     enabled: false 
     namespace: demo-keycloak
+    # Password of the demo admin user, required when keycloak is enabled: the chart sets no default
+    adminPassword: ""
   vault: 
     <<: *context
     enabled: false 

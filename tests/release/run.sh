@@ -137,6 +137,8 @@ rc=$(rc_of run_verb package CHART=demo); check "[[ $rc -eq 2 ]] && grep -q 'sign
 for verb in publish publish-devel archive archive-legacy sync-push; do
   rc=$(rc_of run_verb $verb); check "[[ $rc -eq 2 ]] && grep -q 'signing is not enabled' '$W/out'" "the verb $verb, which creates packages on the bucket, refuses a configuration where signing is not enabled (rc=$rc)"
 done
+# FU-2 (V17): tag-stable signs, so the router requires the same configuration as the other signing verbs, before anything runs
+rc=$(rc_of run_verb tag-stable VERSION=1.2.3); check "[[ $rc -eq 2 ]] && grep -q 'signing is not enabled' '$W/out' && [[ ! -s '$W/helm.log' ]]" "the verb tag-stable refuses a configuration where signing is not enabled, at the router (rc=$rc)"
 sed -i 's/^SXHELM_SIGN=.*/SXHELM_SIGN="enabled"/' "$R/.tools/config"
 rc=$(rc_of run_verb package CHART=demo); check "[[ $rc -eq 2 ]] && grep -q 'RELEASE_TAG_SIGNKEY is not a full fingerprint' '$W/out' && [[ ! -s '$W/helm.log' ]]" "a verb that signs refuses an empty pinned key: it would fall back to the key of the keyring or of git (rc=$rc)"
 sed -i 's/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY="ABC"/' "$R/.tools/config"

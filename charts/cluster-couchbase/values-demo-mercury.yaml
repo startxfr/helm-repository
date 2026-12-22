@@ -20,7 +20,7 @@ cluster:
     enabled: true
     admin:
       username: "administrator"
-      password: "administrator123"
+      password: ""
     expose:
       enabled: true
     spec: |
@@ -152,13 +152,13 @@ clusterRbac:
           bucket: purple-bucket
   users: 
     - name: "mercury-admin"
-      password: mercury-admin123
+      password: ""
       cluster: "mercury-cluster"
       fullName: "Mercury ADMIN"
       backend: local
       group: "mercury-admin"
     - name: "purple-app"
-      password: purple-app123
+      password: ""
       cluster: "mercury-cluster"
       fullName: "Purple APPLICATION"
       backend: local
