@@ -1,0 +1,48 @@
+{{- /*
+Tombstone of the La Suite root, which moved to the suite chart. It renders nothing and fails the render when the values hold the shape
+of the old root. The four refusal reasons, exactly as they are coded below:
+- lasuiteMoved is set (the key, whatever its value);
+- an AppProject is named lasuite;
+- an Application is named lasuite-* or has the project lasuite, with or without vars;
+- application.vars holds a La Suite variable (platformNamespace, suiteNamespace, platformName, s3Endpoint, s3SecretName, cnpgSource,
+  s3Region or bucketPrefix), with or without an Application.
+domain and argocdNamespace are generic names: application.vars holding them alone is not refused. The other names of application.vars are
+the templated feature of every Application of this chart, and are not refused.
+So a parent Application that still points here does not render an empty root and prune its children. The refusal does not depend on
+argocd_pins: a tombstone that holds pins still fails.
+*/ -}}
+{{- $reasons := list -}}
+{{- if hasKey .Values "lasuiteMoved" -}}
+{{- $reasons = append $reasons "lasuiteMoved is set" -}}
+{{- end -}}
+{{- $ap := .Values.argocd_project | default dict -}}
+{{- range ($ap.list | default list) -}}
+{{- if kindIs "map" . -}}
+{{- if eq (toString (.name | default "")) "lasuite" -}}
+{{- $reasons = append $reasons "an AppProject is named lasuite" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- $app := .Values.application | default dict -}}
+{{- $laSuiteApp := false -}}
+{{- range ($app.list | default list) -}}
+{{- if kindIs "map" . -}}
+{{- if or (hasPrefix "lasuite-" (toString (.name | default ""))) (eq (toString (.project | default "")) "lasuite") -}}
+{{- $laSuiteApp = true -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $laSuiteApp -}}
+{{- $reasons = append $reasons "an Application is named lasuite-* or has the project lasuite, with or without vars" -}}
+{{- end -}}
+{{- $appVars := $app.vars | default dict -}}
+{{- if kindIs "map" $appVars -}}
+{{- range $k := list "platformNamespace" "suiteNamespace" "platformName" "s3Endpoint" "s3SecretName" "cnpgSource" "s3Region" "bucketPrefix" -}}
+{{- if hasKey $appVars $k -}}
+{{- $reasons = append $reasons (printf "application.vars holds a La Suite variable (%s)" $k) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- if $reasons -}}
+{{- fail (printf "cluster-argocd: the La Suite root moved to the suite chart (charts/suite/values-aoa-lasuite.yaml): point the parent Application at chart suite, see the suite README, section La Suite root. Refused because: %s" (join "; " $reasons)) -}}
+{{- end -}}
