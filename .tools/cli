@@ -1226,11 +1226,11 @@ function chartListChangedAll {
     done
 }
 
-# Group of a chart, from its name: core (project, operator, sxapi, unifai), cluster, example, chaos, other. The same rule as
+# Group of a chart, from its name: core (project, operator, sxapi, suite, unifai), cluster, example, chaos, other. The same rule as
 # .tools/release-status.py. Used by GROUP= on release-charts, which releases one group of charts under one shared version.
 function chartGroup {
     case "$1" in
-        project|operator|sxapi|unifai) echo core;;
+        project|operator|sxapi|suite|unifai) echo core;;
         cluster-*) echo cluster;;
         example-*) echo example;;
         chaos|chaos-*) echo chaos;;

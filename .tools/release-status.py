@@ -18,7 +18,7 @@ check-pins, which reads the work tree Chart.yaml of ONE chart: the file that bum
 external diff, textconv or signature display. A fact that cannot be read, a duplicate or empty key of .tools/config, a dependency cycle, an internal dependency that is
 not a chart, a chart outside the four groups: exit 2, nothing is guessed. Exit codes: 0 ok (the lines are the answer), 2 bad input or an unreadable fact.
 
-A chart has a group, from its name: core (project, operator, sxapi, unifai), cluster (cluster-*), example (example-*), chaos (chaos, chaos-*).
+A chart has a group, from its name: core (project, operator, sxapi, suite, unifai), cluster (cluster-*), example (example-*), chaos (chaos, chaos-*).
 "The last tag" is the highest exact tag MAJOR.MINOR.PATCH of the line of STABLE_MAINRELEASE, WHETHER OR NOT devel contains it (release tags sit on the merge commits of
 stable); a pre-release tag or a tag of another line is ignored. The batch is the charts whose tree differs from that tag and that are not CLOSED (all charts with --all). A chart is closed when its last commit is its release commit and its version is
 not above .tools/repo-release: a single-chart release closes itself, a batch is closed by make release-close, and neither is released again until the chart changes.
@@ -47,7 +47,7 @@ import tempfile
 
 import yaml
 
-CORE = ('project', 'operator', 'sxapi', 'unifai')
+CORE = ('project', 'operator', 'sxapi', 'suite', 'unifai')
 GROUPS = ('core', 'cluster', 'example', 'chaos')
 NAME_RE = re.compile(r'[a-z0-9][a-z0-9-]*')
 V3 = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'    # no leading zero: 21.03.2 and 21.3.02 are not versions

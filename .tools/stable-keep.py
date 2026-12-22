@@ -78,31 +78,47 @@ def dependencies(stable, chart, version, stable_pkgs, mirror_pkgs):
 
 
 PIN_CHART = re.compile(r"""^\s*(?:-\s+)?chart:\s*['"]?(?P<chart>[a-z0-9][a-z0-9-]*)['"]?\s*(?:#.*)?$""")
+# the La Suite root is rendered by chart suite from literal revisions: its Applications are templates, not values. The file must
+# give at least SUITE_ROOT_PINS distinct (chart, version) pins, not counting duplicates or comment lines, so that a change of its shape
+# cannot drop pins silently (fail closed). The root of this tree has 4 distinct pins (certmanager, cloudnativedb and rhbk 21.3.418, opensearch
+# 21.3.471), and the floor is that count: a root with fewer distinct pins stops the list.
+SUITE_ROOT = os.path.join('charts', 'suite', 'templates', 'root-applications.yaml')
+SUITE_ROOT_PINS = 4
 PIN_REV = re.compile(r"""^\s*(?:-\s+)?(?:rev|targetRevision):\s*['"]?(?P<v>\d+\.\d+\.\d+)['"]?\s*(?:#.*)?$""")
 
 
 def pinned(root):
     """(chart, version) pairs pinned by the Applications of the repository: a chart line and, within 3 lines, a revision line."""
     files = sorted(glob.glob(os.path.join(root, 'charts', 'cluster-argocd', 'values*.yaml'))
-                   + glob.glob(os.path.join(root, 'charts', '*', 'examples', 'argocd', '*.yaml')))
+                   + glob.glob(os.path.join(root, 'charts', '*', 'examples', 'argocd', '*.yaml'))
+                   + [os.path.join(root, SUITE_ROOT)])
     if not files:
         fail('--pins: no values file or example found under %s/charts' % root)
     out = set()
+    suite_pairs = set()
     for path in files:
         try:
             with open(path, encoding='utf-8') as f:
                 lines = f.read().splitlines()
         except (OSError, UnicodeDecodeError) as e:
             fail('--pins: cannot read %s: %s' % (path, e))
+        is_suite = path.endswith(os.path.join('suite', 'templates', 'root-applications.yaml'))
         for i, line in enumerate(lines):
+            if line.lstrip().startswith('#'):
+                continue
             m = PIN_CHART.match(line)
             if not m:
                 continue
             for nxt in lines[i + 1:i + 4]:
                 r = PIN_REV.match(nxt)
                 if r:
-                    out.add((m['chart'], r['v']))
+                    pair = (m['chart'], r['v'])
+                    out.add(pair)
+                    if is_suite:
+                        suite_pairs.add(pair)
                     break
+    if len(suite_pairs) < SUITE_ROOT_PINS:
+        fail('--pins: %s gives %d distinct pins, at least %d are expected (the root of La Suite numerique)' % (SUITE_ROOT, len(suite_pairs), SUITE_ROOT_PINS))
     return out
 
 
