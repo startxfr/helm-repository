@@ -6,7 +6,7 @@
   values-files-engine.py <tree> --batch 4 [--apply]      regenerate the generic bullets ("STARTX cluster configuration, see values.yaml ...")
 
 <tree> is a CLEAN copy of the repository. Nothing is written by hand: for each missing file the text says what differs from its base file
-(values-startx.yaml, or the file without `_noinfra`, or values.yaml), computed from the parsed YAML; files of customers (see CUSTOMER)
+(values-startx.yaml, or the file without `_noinfra`, or values.yaml), computed from the parsed YAML; the files of a group (see DIFF_ONLY)
 are described by that difference only. Rewrites the README and syncs docs/charts/<chart>.md when identical before. Idempotent. Needs PyYAML.
 """
 import fnmatch, pathlib, re, sys
@@ -15,7 +15,7 @@ import yaml
 tree = pathlib.Path(sys.argv[1]); apply = "--apply" in sys.argv
 batch = int(sys.argv[sys.argv.index("--batch") + 1])
 BASE = "https://raw.githubusercontent.com/startxfr/helm-repository/master/charts"
-CUSTOMER = re.compile(r"^values-((.*-)?(mg|monaco|ubisoft|prgmk|ppmc|cdf|mccloud|lahsc|devoteam|chd|odhf|ct)(-|\.|$)|(mg|monaco|ubisoft|prgmk|ppmc|cdf|mccloud|lahsc|devoteam|chd|odhf|ct)-)")
+DIFF_ONLY = re.compile(r"^values-devoteam(-|\.|$)")  # the file of the devoteam group: no context prefix in its description
 
 def split(text):
     pre, secs, cur, fence, comment = [], [], None, None, False
@@ -126,7 +126,7 @@ def describe(chart, d, f):
     else:
         dv = load(d / "values.yaml") or {}
         parts.append("against `values.yaml`: " + diff_text(dv, v).replace("same values", "no difference"))
-    if not CUSTOMER.match(f) and ctx.get("cluster") is not None:
+    if not DIFF_ONLY.match(f) and ctx.get("cluster") is not None:
         parts.insert(0, "context `%s/%s/%s`" % (ctx.get("scope"), ctx.get("cluster"), ctx.get("environment")))
     return "%s : %s" % (link(chart, f), "; ".join(parts))
 
