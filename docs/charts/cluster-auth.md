@@ -299,3 +299,4 @@ fails when no store is set or when the required key is not provided.
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
+| 21.3.508 | 2026-12-22 | BREAKING: htpasswd users and hashes are no longer shipped and the htpasswd Secret is no longer rendered; do step 1 of the README upgrade procedure before upgrading, or htpasswd logins stop; each backend sets existingSecret |
