@@ -59,6 +59,8 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: security
+      description: "BREAKING for the demo installs that enable demo.kubevirt or demo.keycloak: the demo VM user had a published password hash, its clear password in a comment, and a maintainer's SSH key with sudo NOPASSWD, and the demo Keycloak admin had a published password and a personal email address. The chart now sets none of them: the VM users and SSH keys come from demo.kubevirt.cloudInit (empty by default: no user is created), and demo.keycloak.adminPassword is required when demo.keycloak is enabled (the render fails without it; the password ends up in the Helm release and in the realm resource). The earlier cloud-config did not parse as YAML, so cloud-init most probably never created the demo user or installed the key: if the user was created (not verified), check the VM and remove the user and its key. This patch also fixes that indent. See the README section Procedures, Demo VMs and Keycloak credentials"
     - kind: changed
       description: "Align all charts to v21.3.370"
     - kind: security
