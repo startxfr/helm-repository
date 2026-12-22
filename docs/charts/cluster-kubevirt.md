@@ -112,6 +112,17 @@ sriov, ovn-k8s-cni-overlay...). The default namespace of a network attachment is
 | nads.list[].annotations  | `{}`    | Additional annotations (ex: `k8s.v1.cni.cncf.io/resourceName` for SR-IOV networks)          |
 | nads.list[].config       |         | CNI configuration (YAML/JSON text or map), stored as the JSON string expected by Multus     |
 
+### VM admin users
+
+The `cloudInit` of a VM in `vms.list` creates an `admin` user with sudo. The chart sets no password: `lock_passwd` is `true` and the
+`passwd` key is absent, so the user logs in with an SSH key (`ssh_authorized_keys`). To log in with a password, put a hash of your own
+in `passwd` (`openssl passwd -6`) and set `lock_passwd: false`. Never write a password in a comment or in a values file kept in Git.
+
+**Breaking for the VMs created from an earlier version.** The values files of earlier versions carried a published password hash, and the
+clear password in a comment, so a VM created from them accepts a public password. Cloud-init runs at the first boot of a VM: a VM created
+from an earlier version keeps that password. Change it on each such VM (`passwd admin`, from the console or over SSH), or recreate the VM.
+This procedure has not been run on a cluster.
+
 ## Values files
 
 - **cdf-poc** : [values-cdf-poc.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-kubevirt/values-cdf-poc.yaml)
