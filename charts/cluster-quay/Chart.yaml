@@ -104,6 +104,8 @@ annotations:
   # Artifacthub changes logs
   artifacthub.io/changes: |
     - kind: security
+      description: "BREAKING for the installs that set quay.db.creds or quay.redis.creds without a password: their Secrets were rendered with a published default password, which is public. The chart sets no default now: a missing or empty password fails the render and names the key. Rotate the database user and its root user, and the Redis user, before the upgrade, and set the same value in the values (README section Database and Redis credentials)"
+    - kind: security
       description: "The admin Secret <app>-adminuser no longer has a default password: values.yaml and the startx values files no longer set the published password mysecret123, and the Secret is rendered only when quay.admin.password is set (a notice says so otherwise). Upgrading from a release that rendered it deletes that informational Secret (nothing reads it): change the Quay super user password if you used the published one, and create the first super user through the API with a password of your own"
     - kind: fixed
       description: "examples/argocd: the project and operator Applications set rhn.enabled and route.enabled to false, so that the pull Secret, the Route and the Service are rendered by the app Application only (they were rendered, and owned, by the three waves)"

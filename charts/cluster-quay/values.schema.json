@@ -1399,6 +1399,48 @@
         "quay": {
             "type": "object",
             "properties": {
+                "db": {
+                    "type": "object",
+                    "description": "Connection Secret of the database user: rendered only with creds, and the password is then required (the chart sets none)",
+                    "properties": {
+                        "creds": {
+                            "type": "object",
+                            "properties": {
+                                "username": {
+                                    "type": "string"
+                                },
+                                "password": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "description": "Password of the database user and of its root user: no default, set it yourself"
+                                }
+                            },
+                            "required": ["password"]
+                        }
+                    }
+                },
+                "redis": {
+                    "type": "object",
+                    "properties": {
+                        "enabled": {
+                            "type": "boolean"
+                        },
+                        "creds": {
+                            "type": "object",
+                            "properties": {
+                                "username": {
+                                    "type": "string"
+                                },
+                                "password": {
+                                    "type": "string",
+                                    "minLength": 1,
+                                    "description": "Password of the Redis user: no default, set it yourself"
+                                }
+                            },
+                            "required": ["password"]
+                        }
+                    }
+                },
                 "admin": {
                     "type": "object",
                     "properties": {

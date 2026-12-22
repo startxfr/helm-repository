@@ -308,6 +308,23 @@ CA per cluster, valid `CERTIFICATE_DURATION` days (90 by default) and renewed 7 
 renewal; concatenate the PEMs of the two clusters in `caCert`. Otherwise keep `require` (traffic is encrypted, the
 server is not authenticated).
 
+### Database and Redis credentials
+
+`quay.db.creds` and `quay.redis.creds` make the chart render a Secret with a password of its own: the Secret of the database user (its
+root user uses the same password) and the Secret of the Redis user. The chart sets no default password. With `creds` set, `password` is
+required and must not be empty: the render fails otherwise, and the message names the key (`quay.db.creds.password`,
+`quay.redis.creds.password`) without printing a value. The chart does not read these Secrets back: the database connection takes its
+password from `database.quay` (or, with crunchy, cloudnativedb and percona, from the cluster entry).
+
+**Breaking for installs that set `creds` without a password.** Their Secrets were rendered with a published default password, which is
+public. Rotate the passwords before the upgrade (this procedure has not been run on a cluster):
+
+1. choose a new password and set it in `database.quay.password` (or in the cluster entry, for crunchy, cloudnativedb and percona) and in
+   `quay.db.creds.password`, with the same value;
+2. change the password of the database user, and of its root user, on the database server to that value;
+3. for Redis, set `quay.redis.creds.password` and change the password of the Redis user to the same value;
+4. upgrade, then check that the Secrets exist by name and that Quay reaches its database.
+
 ### Backups and restore of the databases
 
 Backups, point in time restore, in place restore (Crunchy, Percona) and the alerts watching the backup chain are
