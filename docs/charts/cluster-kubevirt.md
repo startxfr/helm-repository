@@ -112,17 +112,6 @@ sriov, ovn-k8s-cni-overlay...). The default namespace of a network attachment is
 | nads.list[].annotations  | `{}`    | Additional annotations (ex: `k8s.v1.cni.cncf.io/resourceName` for SR-IOV networks)          |
 | nads.list[].config       |         | CNI configuration (YAML/JSON text or map), stored as the JSON string expected by Multus     |
 
-### VM admin users
-
-The `cloudInit` of a VM in `vms.list` creates an `admin` user with sudo. The chart sets no password: `lock_passwd` is `true` and the
-`passwd` key is absent, so the user logs in with an SSH key (`ssh_authorized_keys`). To log in with a password, put a hash of your own
-in `passwd` (`openssl passwd -6`) and set `lock_passwd: false`. Never write a password in a comment or in a values file kept in Git.
-
-**Breaking for the VMs created from an earlier version.** The values files of earlier versions carried a published password hash, and the
-clear password in a comment, so a VM created from them accepts a public password. Cloud-init runs at the first boot of a VM: a VM created
-from an earlier version keeps that password. Change it on each such VM (`passwd admin`, from the console or over SSH), or recreate the VM.
-This procedure has not been run on a cluster.
-
 ## Values files
 
 - **cdf-poc** : [values-cdf-poc.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-kubevirt/values-cdf-poc.yaml)
@@ -133,6 +122,26 @@ This procedure has not been run on a cluster.
 ```bash
 helm install cluster-kubevirt startx/cluster-kubevirt -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-kubevirt/values-cdf-poc.yaml
 ```
+
+## Procedures
+
+### VM admin users
+
+A plain install deploys an example VM (`values.yaml` sets `vms.enabled: true`), so this applies to every install. Its `cloudInit`
+creates an `admin` user with sudo and no password: `lock_passwd` is `true` and the `passwd` key is absent. The values files
+demo, startx, startx_noinfra and cdf-poc carry a placeholder in place of an SSH key, which is not a valid key (the
+default example of values.yaml sets no key): **set `ssh_authorized_keys` to your own public key
+before you create the VM**. With no key and no password the VM has no login.
+
+To log in with a password instead, put a hash of your own in `passwd` (`openssl passwd -6`) and set `lock_passwd: false`. Prefer the
+SSH key: the hash is written into the VM spec and into the Helm release (the cloud-init text is not a secret reference), so it can be
+read there and cracked offline.
+
+**Breaking for the VMs created from an earlier version.** The earlier values files carried a published password hash, with its clear
+password in a comment, and, in the values files demo, startx, startx_noinfra and cdf-poc, a public SSH key with `sudo: ALL=(ALL) NOPASSWD:ALL`. Cloud-init runs at the first boot of a VM: a VM created
+from an earlier version keeps that password and that key. On each such VM, change the password (`passwd admin`, from the console or
+over SSH), remove the old key from the `~/.ssh/authorized_keys` of its users, or recreate the VM. This procedure has not been run on a
+cluster.
 
 ## Deploy with ArgoCD
 

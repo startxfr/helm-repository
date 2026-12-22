@@ -22,5 +22,8 @@ if [[ "$set_pw" -eq 0 ]]; then ok "no passwd key with a value"; else bad "$set_p
 locked=$(grep -rnE '^[[:space:]]*lock_passwd:[[:space:]]*false' "$DIR"/values*.yaml | wc -l)
 if [[ "$locked" -eq 0 ]]; then ok "no values file unlocks a password login"; else bad "$locked values line(s) set lock_passwd to false without a password of their own"; fi
 
+maint_key=$(grep -rlE 'ssh-(rsa|ed25519|ecdsa)[[:space:]]+[A-Za-z0-9+/=]{20,}[[:space:]]+dev@' "$DIR" | wc -l)
+if [[ "$maint_key" -eq 0 ]]; then ok "no SSH key of the maintainer in charts/cluster-kubevirt"; else bad "$maint_key file(s) of charts/cluster-kubevirt hold the maintainer's SSH key"; fi
+
 echo "summary: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]
