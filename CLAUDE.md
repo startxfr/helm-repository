@@ -4,7 +4,7 @@
 
 ## Overview
 
-`github.com/startxfr/helm-repository` — Helm chart repository for Openshift/Kubernetes. Three remotes: `origin` (GitHub), `gitlab` (GitLab), `monaco` (AWS CodeCommit).
+`github.com/startxfr/helm-repository` — Helm chart repository for Openshift/Kubernetes. Three remotes: `origin` (GitHub), `gitlab` (GitLab), `codecommit` (AWS CodeCommit).
 
 | Prefix      | Role                                                                            |
 | ----------- | ------------------------------------------------------------------------------- |
