@@ -134,7 +134,7 @@ DENY = ['make sync-push', 'make delete CHART=x', 'make -C /tmp/x sync-push', './
         '.tools/run "sync-push"', ".tools/run 'delete'", "/abs/.tools/run 'sync-push'", '/abs/.tools/run "delete"', 'sh run sync-push', 'bash -p run delete']
 # TAG1 v3: the spellings of tag-stable and of the /release-stable chain (one line, no backslash) are asked, never denied
 TAG_STABLE_ASK = ['make tag-stable VERSION=1.2.3', 'VERSION=1.2.3 make tag-stable', '/usr/bin/make tag-stable VERSION=1.2.3',
-    'gmake tag-stable VERSION=1.2.3', 'make -s tag-stable VERSION=1.2.3',
+    'gmake tag-stable VERSION=1.2.3', 'make -s tag-stable VERSION=1.2.3', 'make -f Makefile tag-stable VERSION=1.2.3',
     r'''WT=$(mktemp -d "${TMPDIR:-/tmp}/release-stable-1.2.3.XXXXXX") && echo "worktree: $WT" && git worktree add "$WT" stable && git -C "$WT" merge master --no-edit -m "chore: merge master into stable for release 1.2.3" && [ "$(git rev-parse 'refs/heads/stable^{tree}')" = "$(git rev-parse 'refs/heads/master^{tree}')" ] && make tag-stable VERSION=1.2.3 && make verify-tag VERSION=1.2.3 && git push origin stable && git push gitlab stable && git push origin refs/tags/1.2.3 && git push gitlab refs/tags/1.2.3''']
 ASK = TAG_STABLE_ASK + ['make release CHART=x', 'make release-charts', 'make release-all', 'make publish', 'make package CHART=x', 'make archive', 'INTERACTIVE=false VERSION=1.2.3 make release CHART=x',
        './sx-helm cluster-x release', './sx-helm publish', './sx-helm x package', './sx-helm archive',
@@ -287,7 +287,7 @@ FREED = ['git commit -q -m x', 'git merge -q --no-edit devel', 'git am --keep-no
          'helm template x c --output-dir /tmp/x', 'helm template x oci://example.com/c', 'helm repo add x https://example.com/charts',
          'helm template x charts/x --set-file a=/tmp/f']
 
-for label, cmds, want in (('denied', DENY, {'deny'}), ('asked or denied', ASK, {'ask', 'deny'}), ('not allowed', NOT_ALLOWED + FORMER_ALLOW, {'prompt', 'ask', 'deny'}),
+for label, cmds, want in (('denied', DENY, {'deny'}), ('asked or denied', ASK, {'ask', 'deny'}), ('asked only, never denied (tag-stable)', TAG_STABLE_ASK, {'ask'}), ('not allowed', NOT_ALLOWED + FORMER_ALLOW, {'prompt', 'ask', 'deny'}),
                           ('free (read-only make targets, no rule)', FREE, {'prompt'}), ('free (reading and searching, no rule)', FREE_READS, {'prompt'}),
                           ('asked, not denied (reading the router)', READ_ROUTER, {'ask'}),
                           ('residual: asked, not denied (obfuscated spellings)', RESIDUAL_ASK, {'ask'}),

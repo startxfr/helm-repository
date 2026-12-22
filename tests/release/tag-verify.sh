@@ -315,9 +315,9 @@ T2=$(side 21.3.43 "$Cx"); G update-ref refs/heads/stable "$T2"
 mktag 21.3.43 21.3.43 "$T2" commit
 rc=$(rc_of vt 21.3.43); check "[[ $rc -ne 0 ]] && grep -q 'does not contain' '$W/out' && grep -q 'the change of .tools/repo-release to 21.3.43' '$W/out'" "TAG1 v3 (T02): a change of master with a non-chart subject, not contained in the tag, refuses it (rc=$rc)"
 G update-ref refs/heads/master "$M6"; G update-ref refs/heads/stable "$M6"
-: > "$W/repo/.tools/release-batch"
+: > "$W/repo/.tools/release-batch"; G add -f -- .tools/release-batch; G commit -q -m "an open batch"
 rc=$(rc_of tagstable 21.3.44); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.44)\" ]] && grep -q 'an open batch' '$W/out'" "TAG1 tag-stable: an open batch (.tools/release-batch) stops it, nothing is made (rc=$rc)"
-rm -f "$W/repo/.tools/release-batch"
+G rm -q -- .tools/release-batch; G commit -q -m "no open batch"
 
 # 9d. TAG1 v3 (S7): a commit of master whose .tools/repo-release cannot be read refuses the tag; it is never skipped as "not a change". The blob that only Cw
 # holds (its content has a newline, the others have none: the same text, another blob) is deleted from the object store.
@@ -333,6 +333,71 @@ CWB=$(printf '21.3.45\n' | G hash-object --stdin); rm -f "$W/repo/.git/objects/$
 mktag 21.3.45 21.3.45 "$T7" commit
 rc=$(rc_of vt 21.3.45); check "[[ $rc -ne 0 ]] && grep -q 'cannot read .tools/repo-release of' '$W/out'" "TAG1 v3 (S7): an unreadable .tools/repo-release of a commit of master refuses the tag (rc=$rc)"
 G update-ref refs/heads/master "$M6"; G update-ref refs/heads/stable "$M6"
+
+# 9e. TAG1 FU (V02, V05): the chart release walk and the stable ancestor check name refs/heads, never a bare name that a tag or a ref can take
+G update-ref refs/heads/master "$M6"; G update-ref refs/heads/stable "$M6"
+D46=$(side 21.3.46 "$M6" "[docs] set the version"); G update-ref refs/heads/master "$D46"
+C46=$(side 21.3.46 "$D46"); G update-ref refs/heads/master "$C46"
+T46=$(side 21.3.46 "$D46" "[chart/demo] x → 21.3.46 : the tagged copy"); G update-ref refs/heads/stable "$T46"
+G tag master "$T46"
+mktag 21.3.46 21.3.46 "$T46" commit
+rc=$(rc_of vt 21.3.46); check "[[ $rc -ne 0 ]] && grep -q 'the chart release commit of 21.3.46' '$W/out'" "TAG1 FU (V02): a tag named master does not redirect the chart release walk, which refuses a commit of master that the tagged commit does not contain (rc=$rc)"
+G tag -d master >/dev/null
+G update-ref refs/heads/master "$M6"; G update-ref refs/heads/stable "$M6"
+T47=$(side 21.3.47 "$M6" "[chart/demo] x → 21.3.47 : test release"); G update-ref refs/heads/master "$T47"; G update-ref refs/heads/stable "$M6"
+X47=$(side 21.3.48 "$T47" "[docs] a descendant of the tagged commit"); G tag stable "$X47"
+mktag 21.3.47 21.3.47 "$T47" commit
+rc=$(rc_of vt 21.3.47); check "[[ $rc -ne 0 ]] && grep -q 'which is not an ancestor of stable' '$W/out'" "TAG1 FU (V05): a tag named stable does not make the tagged commit an ancestor of the stable branch (rc=$rc)"
+G tag -d stable >/dev/null
+G update-ref refs/heads/master "$M6"; G update-ref refs/heads/stable "$M6"
+
+# 9f. TAG1 FU-2: the unpublished refusal (V06), the replace objects (V18), the subject form (V19), the two belongs checks around the signature (V20, V21),
+# and the open batch read from HEAD like the release paths do (FU-5)
+G update-ref refs/heads/master "$M6"; G update-ref refs/heads/stable "$M6"
+# V06: a chart changed since the last tag, with a release that no served index has: tag-stable refuses before it makes anything
+sed -i 's/^version: 21.3.1$/version: 21.3.2/' "$W/repo/charts/demo/Chart.yaml"; G commit -q -am "[chart/demo] 21.3.1 → 21.3.2 : a release that no index serves"
+rc=$(rc_of tagstable 21.3.50); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.50)\" ]] && grep -q 'a chart is released and not published' '$W/out'" "TAG1 FU (V06): tag-stable refuses while a chart is released and not published, nothing is made (rc=$rc)"
+G reset -q --hard HEAD~1
+# V18: a replace ref on the stable tip does not change what tag-stable reads (S2): the merge check sees the real parents
+X18=$(side 21.3.31 "$M6" "[docs] a side commit"); Z18=$(G commit-tree "$(G rev-parse "$M6^{tree}")" -p "$M6" -p "$X18" -m "merge a side commit into stable"); G update-ref refs/heads/stable "$Z18"
+R18=$(G commit-tree "$(G rev-parse "$M6^{tree}")" -p "$X18" -p "$M6" -m "the replacement"); G replace -f "$Z18" "$R18"
+rc=$(rc_of tagstable 21.3.31); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.31)\" ]] && grep -q 'is not the merge of master just made' '$W/out'" "TAG1 FU (V18): a replace ref on the stable tip does not make its merge of master (S2) (rc=$rc)"
+G replace -d "$Z18" >/dev/null; G update-ref refs/heads/stable "$M6"
+# V19: a subject that names the version without the chart release form is not a chart release commit
+C49=$(side 21.3.49 "$M6" "[chart/demo] x → 21.3.49 : test release"); E49=$(side 21.3.49 "$C49" "[docs] mention → 21.3.49 : not a release"); G update-ref refs/heads/master "$E49"
+T49=$(side 21.3.49 "$C49" "[chart/demo] x → 21.3.49 : the tagged copy"); G update-ref refs/heads/stable "$T49"
+mktag 21.3.49 21.3.49 "$T49" commit
+rc=$(rc_of vt 21.3.49); check "[[ $rc -eq 0 ]]" "TAG1 FU (V19): a subject without the chart release form does not count as a chart release commit (rc=$rc)"
+G update-ref refs/heads/master "$M6"; G update-ref refs/heads/stable "$M6"
+# V20 and V21: the belongs check before the signature, and the removal after the one that follows the signature. A wrapper fails call number k
+with_belongs_fail_at() { local k=$1; shift; eval "$(declare -f releaseTagBelongs | sed '1s/.*/orig_rtb ()/')"; releaseTagBelongs() { TB_N=$(( ${TB_N:-0} + 1 )); if (( TB_N == k )); then echo "forced failure of releaseTagBelongs call $k" >&2; return 1; fi; orig_rtb "$@"; }; with_fake_signer_on "$@"; }
+tagstable_fail_at() { TMPDIR="$W/tmp" run with_belongs_fail_at "$@"; }
+M52=$(side 21.3.52 "$M6" "[chart/demo] x → 21.3.52 : test release"); G update-ref refs/heads/master "$M52"; G update-ref refs/heads/stable "$M52"
+G config gpg.program "$W/fake-sign"
+rc=$(rc_of tagstable_fail_at 1 routerTagStable 21.3.52); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.52)\" ]] && grep -q 'forced failure of releaseTagBelongs call 1' '$W/out' && ! grep -q 'was removed' '$W/out'" "TAG1 FU (V21): a tag whose check before the signature fails is never made (rc=$rc)"
+M53=$(side 21.3.53 "$M52" "[chart/demo] x → 21.3.53 : test release"); G update-ref refs/heads/master "$M53"; G update-ref refs/heads/stable "$M53"
+rc=$(rc_of tagstable_fail_at 2 routerTagStable 21.3.53); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.53)\" ]] && grep -q 'forced failure of releaseTagBelongs call 2' '$W/out' && grep -q 'was removed' '$W/out'" "TAG1 FU (V20): a tag that fails the check after its signature is removed, own and unpushed (rc=$rc)"
+G config --unset gpg.program
+G update-ref refs/heads/master "$M6"; G update-ref refs/heads/stable "$M6"
+# FU-5 (v2, MF1 of the review of v1): the open batch refuses when it is listed at HEAD, present in the work tree, or staged. A batch that is untracked refuses,
+# a batch committed and then deleted from the work tree refuses, a batch that is only staged refuses, and a committed batch whose blob is missing refuses
+: > "$W/repo/.tools/release-batch"
+rc=$(rc_of tagstable 21.3.54); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.54)\" ]] && grep -q 'an open batch' '$W/out'" "TAG1 FU (FU-5): an untracked .tools/release-batch in the work tree refuses tag-stable, nothing is made (rc=$rc)"
+rm -f "$W/repo/.tools/release-batch"
+: > "$W/repo/.tools/release-batch"; G add -f -- .tools/release-batch; rm -f "$W/repo/.tools/release-batch"
+rc=$(rc_of tagstable 21.3.54); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.54)\" ]] && grep -q 'an open batch' '$W/out'" "TAG1 FU (FU-5): a .tools/release-batch that is only staged refuses tag-stable, nothing is made (rc=$rc)"
+G rm -q --cached -- .tools/release-batch >/dev/null 2>&1; rm -f "$W/repo/.tools/release-batch"
+: > "$W/repo/.tools/release-batch"; G add -f -- .tools/release-batch; G commit -q -m "an open batch, still in the work tree"
+rc=$(rc_of tagstable 21.3.54); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.54)\" ]] && grep -q 'an open batch' '$W/out'" "TAG1 FU (FU-5): a committed .tools/release-batch that is still in the work tree refuses tag-stable (rc=$rc)"
+G rm -q -- .tools/release-batch; G commit -q -m "no open batch"
+: > "$W/repo/.tools/release-batch"; G add -f -- .tools/release-batch; G commit -q -m "an open batch"; rm -f "$W/repo/.tools/release-batch"
+rc=$(rc_of tagstable 21.3.54); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.54)\" ]] && grep -q 'an open batch' '$W/out'" "TAG1 FU (FU-5): a committed .tools/release-batch deleted from the work tree still refuses tag-stable (rc=$rc)"
+G rm -q -- .tools/release-batch; G commit -q -m "no open batch"
+with_ls_tree_fail() { git() { if [[ "$*" == *"ls-tree"*"release-batch"* ]]; then return 128; fi; command git "$@"; }; with_fake_signer_on "$@"; }
+rc=$(TMPDIR="$W/tmp" rc_of run with_ls_tree_fail routerTagStable 21.3.54); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.54)\" ]] && grep -q 'cannot read HEAD: nothing is made' '$W/out'" "TAG1 FU (FU-5): an ls-tree of HEAD that fails refuses tag-stable with its own message, nothing is made (rc=$rc)"
+: > "$W/repo/.tools/release-batch"; G add -f -- .tools/release-batch; G commit -q -m "an open batch with a blob to lose"; rm -f "$W/repo/.tools/release-batch"
+BB=$(G rev-parse "HEAD:.tools/release-batch"); rm -f "$W/repo/.git/objects/${BB:0:2}/${BB:2}"
+rc=$(rc_of tagstable 21.3.54); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.54)\" ]] && grep -q 'an open batch' '$W/out'" "TAG1 FU (FU-5): a committed .tools/release-batch whose blob is missing refuses tag-stable (rc=$rc)"
 
 # 10. nothing is left or written
 check "[[ -z \"\$(ls -A '$W/tmp')\" ]]" "no temporary keyring directory is left in TMPDIR"
