@@ -120,8 +120,8 @@ manifests : the chart prints a warning in its notes. Prefer `externalSecret` (ne
 
 ### Upgrade a cluster installed with a previous version (breaking for the values files that held htpasswd users)
 
-The values files `values-startx`, `values-startx_noinfra` and `values-devoteam`, and the customer values files that a later
-release removed from the chart, used to hold htpasswd users, and the
+The values files `values-startx`, `values-startx_noinfra` and `values-devoteam`, and the customer values files removed after 21.3.508
+(they stay in the packages up to 21.3.508), used to hold htpasswd users, and the
 chart rendered the Secret `<name>-htpasswd-auth` in `openshift-config` from them (and, with `manageSubresource`, which
 `values-startx` and `values-startx_noinfra` set, a copy `v4-0-config-user-idp-<N>-file-data` in `openshift-authentication`).
 These Secrets are **no longer rendered** : a `helm upgrade`, or an ArgoCD sync with prune, deletes them and the htpasswd

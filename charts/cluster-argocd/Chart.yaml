@@ -73,6 +73,8 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: removed
+      description: "Customer-specific values files and their README entries are removed from the chart; they stay in the packages published before this release. An Argo CD Application or a helm -f that names one of them must use its own copy of the file"
     - kind: added
       description: "La Suite numerique root: enrolment of the platform and Suite namespaces for lsn-operator v0.11 (lsn-operator ADR-0028): RoleBinding lsn-operator-tenant (Prune=false) in both, label lasuite.startx.fr/tenant-of on the Suite namespace, ignoreDifferences of the Pod Security keys the operator sets on the Suite namespace. A guard (templates/_lasuite.tpl, in every Application of the root and in the AppProject named lasuite, option guard: true for that project only) validates application.vars and freezes the perimeter of the root: one AppProject named lasuite with the stable index as only source, the cluster resource whitelist and the roles of the chart, literal in-cluster destinations (the exact operator namespace lasuite-operator, the fixed namespaces of the operators and lasuite-* names), every Application in it, on the stable index and on the cluster of the instance, argocdNamespace equal to the namespace of the Applications, no other render switch on. Inert under the operator v0.10.0 that the root still installs, but creating the RoleBindings needs the right to bind the ClusterRole (README: check it once the namespace exists). Needs helm 3.14 or newer"
     - kind: changed

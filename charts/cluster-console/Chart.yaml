@@ -67,6 +67,8 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: removed
+      description: "Customer-specific values files and logos (webtpl), and their README entries, are removed from the chart, and values-devoteam.yaml no longer names a customer nor links to its site; they stay in the packages published before this release. An Argo CD Application or a helm -f that names one of them must use its own copy of the file"
     - kind: added
       description: "[cluster-console] console.customize.logos: per-theme masthead logos and favicon (OpenShift 4.19+ logos API), files of the chart (SVG or PNG), inline SVG or base64"
     - kind: added

@@ -84,18 +84,6 @@ Every file is a complete set of values (`machineSet`, `machineAutoscaler`... lis
   identical file for centi, deci, micro, milli, nano, pico, snoai, snobig;
   same without the infra machine sets for centigpu, deca, default, giga, hecto, mega, snobm, snosmall;
   other content for kilo, metal, metal2 (compare the two files).
-- **customer clusters** : `values-mg-*.yaml`, `values-cdf-poc.yaml`, `values-ppmc-s1.yaml`, `values-prgmk-*.yaml`, one cluster each. What each one creates:
-
-  | file | machine sets | autoscaler |
-  | ---- | ------------ | ---------- |
-  | `values-cdf-poc.yaml` | infra 1 x unspecified type, 2 replica(s) | no |
-  | `values-mg-client1.yaml` | infra 3 x m5a.2xlarge, 3 replica(s); app 6 x c5a.xlarge/m5a.2xlarge, 0 replica(s) | no |
-  | `values-mg-client2.yaml` | infra 3 x m5a.2xlarge, 3 replica(s); app 6 x c5a.xlarge/m5a.2xlarge, 0 replica(s) | no |
-  | `values-mg-mgmt1.yaml` | infra 3 x m5a.2xlarge, 3 replica(s); storage 3 x m5a.2xlarge, 0 replica(s); app 3 x c5a.xlarge, 4 replica(s) | no |
-  | `values-mg-pfd.yaml` | infra 3 x m5a.2xlarge, 3 replica(s); worker 12 x m5a.2xlarge/m5a.4xlarge/m5a.xlarge, 10 replica(s) | no |
-  | `values-ppmc-s1.yaml` | set 2 x unspecified type, 4 replica(s) | no |
-  | `values-prgmk-p1.yaml` | set 1 x unspecified type, 1 replica(s) | no |
-  | `values-prgmk-r1.yaml` | set 1 x unspecified type, 1 replica(s) | no |
 
 ```bash
 helm install cluster-machine startx/cluster-machine -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-machine/values-startx-default.yaml

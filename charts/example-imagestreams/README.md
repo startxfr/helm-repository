@@ -114,12 +114,10 @@ helm install example-imagestreams-sxv4 startx/example-imagestreams -f https://ra
 
 ### Other values files
 
-- **cdf-poc** : [values-cdf-poc.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-imagestreams/values-cdf-poc.yaml)
 - **demo** : [values-demo.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-imagestreams/values-demo.yaml)
-- **prgmk** : [values-prgmk.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-imagestreams/values-prgmk.yaml)
 - **startx_noinfra** : [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-imagestreams/values-startx_noinfra.yaml)
 - **sxcm** : [values-sxcm.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-imagestreams/values-sxcm.yaml)
-helm install example-imagestreams startx/example-imagestreams -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-imagestreams/values-cdf-poc.yaml
+helm install example-imagestreams startx/example-imagestreams -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/example-imagestreams/values-startx.yaml
 
 ## Values dictionary
 

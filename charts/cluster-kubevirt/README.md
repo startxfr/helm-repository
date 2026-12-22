@@ -114,13 +114,12 @@ sriov, ovn-k8s-cni-overlay...). The default namespace of a network attachment is
 
 ## Values files
 
-- **cdf-poc** : [values-cdf-poc.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-kubevirt/values-cdf-poc.yaml)
 - **demo** : [values-demo.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-kubevirt/values-demo.yaml)
 - **startx** : [values-startx.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-kubevirt/values-startx.yaml)
 - **startx_noinfra** : [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-kubevirt/values-startx_noinfra.yaml)
 
 ```bash
-helm install cluster-kubevirt startx/cluster-kubevirt -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-kubevirt/values-cdf-poc.yaml
+helm install cluster-kubevirt startx/cluster-kubevirt -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-kubevirt/values-startx.yaml
 ```
 
 ## Procedures
@@ -129,7 +128,7 @@ helm install cluster-kubevirt startx/cluster-kubevirt -f https://raw.githubuserc
 
 A plain install deploys an example VM (`values.yaml` sets `vms.enabled: true`), so this applies to every install. Its `cloudInit`
 creates an `admin` user with sudo and no password: `lock_passwd` is `true` and the `passwd` key is absent. The values files
-demo, startx, startx_noinfra and cdf-poc carry a placeholder in place of an SSH key, which is not a valid key (the
+demo, startx and startx_noinfra carry a placeholder in place of an SSH key, which is not a valid key (the
 default example of values.yaml sets no key): **set `ssh_authorized_keys` to your own public key
 before you create the VM**. With no key and no password the VM has no login.
 
@@ -138,7 +137,7 @@ SSH key: the hash is written into the VM spec and into the Helm release (the clo
 read there and cracked offline.
 
 **Breaking for the VMs created from an earlier version.** The earlier values files carried a published password hash, with its clear
-password in a comment, and, in the values files demo, startx, startx_noinfra and cdf-poc, a public SSH key with `sudo: ALL=(ALL) NOPASSWD:ALL`. Cloud-init runs at the first boot of a VM: a VM created
+password in a comment, and, in the values files demo, startx, startx_noinfra and a customer values file since removed, a public SSH key with `sudo: ALL=(ALL) NOPASSWD:ALL`. Cloud-init runs at the first boot of a VM: a VM created
 from an earlier version keeps that password and that key. On each such VM, change the password (`passwd admin`, from the console or
 over SSH), remove the old key from the `~/.ssh/authorized_keys` of its users, or recreate the VM. This procedure has not been run on a
 cluster.

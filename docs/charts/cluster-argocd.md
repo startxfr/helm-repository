@@ -64,7 +64,6 @@ helm install cluster-argocd startx/cluster-argocd
 - **startx_noinfra** : [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-startx_noinfra.yaml), same configuration with the example project and application named `startx-argocd-example-app` (instead of `cluster-admin` and `example-application`)
 - **startx-gitops** : [values-startx-gitops.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-startx-gitops.yaml), startx gitops cluster wide configuration (component `gitops`)
 - **startx-swm** : [values-startx-swm.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-startx-swm.yaml), the `values-startx.yaml` configuration for scope `client1`, environment `swm`
-- **mg** : [values-mg.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-mg.yaml), the `values-startx.yaml` configuration with the `gov-slow-retain` storage class and the `startx-argocd` project in `openshift-gitops`
 
 ```bash
 helm install cluster-argocd startx/cluster-argocd -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-argocd/values-startx.yaml
