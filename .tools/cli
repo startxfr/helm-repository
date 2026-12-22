@@ -568,18 +568,169 @@ function releaseTagVerify {
     echo -e "\e[37mRelease\e[0m tag $tag: good signature of $expected, names the commit $hdr_object"
 }
 
-# Read-only verb (make verify-tag VERSION=): the LOCAL tag VERSION must be signed by the pin of .tools/config and name a commit. It says nothing about
-# the remotes (a fetch never replaces an existing local tag) and its commit check is the one the tag makes for itself: whether that commit is the one
-# of `stable` is for the owner to read in the line it prints. The pin and the keys are read from the working tree, so they must be the ones of HEAD.
-function routerVerifyTag {
-    local tag=$1 pin=${RELEASE_TAG_SIGNKEY:-} commit
+# The pin of .tools/config is a full fingerprint, and the pin and docs/pgp_keys.asc are the committed ones (the blobs of HEAD): a check reads them from the
+# working tree, so a copy that is hidden by an index flag or edited after the commit is refused.
+function releaseTagPinCommitted {
+    local pin=$1
     [[ "$pin" =~ ^[0-9A-Fa-f]{40}$ ]] || { echo -e "\e[31mRelease\e[0m RELEASE_TAG_SIGNKEY of .tools/config is not a full fingerprint: nothing to compare the signer with" >&2; return 1; }
     { gitBlobEqualsHead .tools/config && gitBlobEqualsHead docs/pgp_keys.asc; } \
         || { echo -e "\e[31mRelease\e[0m .tools/config or docs/pgp_keys.asc differs from HEAD (or is hidden from git by an index flag, missing or untracked): the pin and the keys must be the committed ones" >&2; return 1; }
+}
+
+# git for the history walks of the tag checks: the environment of release-status.py (P3a) and its options, the same walk for every check of a tag
+function releaseHistoryGit {
+    git -C "$PROJECT_PATH" --no-replace-objects --no-optional-locks -c core.fsmonitor=false -c core.pager=cat -c log.showSignature=false \
+        -c i18n.logOutputEncoding=UTF-8 -c core.commitGraph=false -c log.follow=false -c column.ui=never -c advice.graftFileDeprecated=false "$@"
+}
+
+# The commit $3 contains the commit $2 (a history check of the tag $1, $4 says what the commit is)
+function releaseTagAncestor {
+    local tag=$1 c=$2 commit=$3 what=$4
+    if ! releaseHistoryGit merge-base --is-ancestor "$c" "$commit" 2>/dev/null; then
+        echo -e "\e[31mRelease\e[0m the tag $tag names $commit, which does not contain $c, $what on $MASTER_BRANCH: refused" >&2
+        return 1
+    fi
+}
+
+# The .tools/repo-release of the commit $1 on stdout. Status 0 with nothing printed when the path is absent from the commit; any other failure (a blob that
+# cannot be read, a tree that cannot be listed) is status 1: the walk refuses, it never skips a commit that it could not read.
+function releaseRepoReleaseAt {
+    local c=$1 content present
+    if content=$(releaseHistoryGit show "$c:.tools/repo-release" 2>/dev/null); then
+        printf '%s' "$content"
+        return 0
+    fi
+    present=$(releaseHistoryGit ls-tree "$c" -- .tools/repo-release 2>/dev/null) || return 1
+    [[ -z "$present" ]]
+}
+
+# TAG1 v3 (advanced, 2026-12-21): the tag $1 names the commit $2, which holds $1 in .tools/repo-release, is an ancestor of refs/heads/$STABLE_BRANCH, and BOTH
+# sets of the history of refs/heads/$MASTER_BRANCH are ancestors of that commit, each set non-empty: (i) every commit that CHANGES .tools/repo-release to $1
+# (its content is $1 and no parent holds $1), (ii) every chart release commit of $1, whose subject is "[chart/<x>] <a> → $1 : …". The walks are the same
+# (git log --full-history, in the environment of release-status.py). The refs are explicit (a tag or a ref named master must not redirect a walk). No date
+# is read: a tag that is correct once is correct later, so verify-tag can run after stable moves on. Read-only and fail closed.
+function releaseTagBelongs {
+    local -x GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1 GIT_GRAFT_FILE=/dev/null
+    local tag=$1 commit=$2 rel list c content transition p pv parents subject shallow n1=0 n2=0
+    shallow=$(releaseHistoryGit rev-parse --is-shallow-repository 2>/dev/null) \
+        || { echo -e "\e[31mRelease\e[0m cannot tell whether the repository is shallow: the tag $tag is refused" >&2; return 1; }
+    if [[ "$shallow" != false ]]; then
+        echo -e "\e[31mRelease\e[0m this is a shallow repository (its history is cut): the tag $tag is refused" >&2
+        return 1
+    fi
+    rel=$(releaseHistoryGit show "$commit:.tools/repo-release" 2>/dev/null) \
+        || { echo -e "\e[31mRelease\e[0m the tag $tag names $commit, which has no .tools/repo-release: refused" >&2; return 1; }
+    if [[ "$rel" != "$tag" ]]; then
+        echo -e "\e[31mRelease\e[0m the tag $tag names $commit, whose .tools/repo-release is '$rel', not $tag: refused" >&2
+        return 1
+    fi
+    if ! releaseHistoryGit merge-base --is-ancestor "$commit" "refs/heads/$STABLE_BRANCH" 2>/dev/null; then
+        echo -e "\e[31mRelease\e[0m the tag $tag names $commit, which is not an ancestor of $STABLE_BRANCH: refused" >&2
+        return 1
+    fi
+    list=$(releaseHistoryGit log --full-history --format=%H --end-of-options "refs/heads/$MASTER_BRANCH" -- .tools/repo-release 2>/dev/null) \
+        || { echo -e "\e[31mRelease\e[0m the history of $MASTER_BRANCH cannot be read: the tag $tag is refused" >&2; return 1; }
+    while IFS= read -r c; do
+        [[ "$c" =~ ^[0-9a-f]{40}$ ]] || continue
+        content=$(releaseRepoReleaseAt "$c") || { echo -e "\e[31mRelease\e[0m cannot read .tools/repo-release of $c: the tag $tag is refused" >&2; return 1; }
+        [[ "$content" == "$tag" ]] || continue
+        transition=yes
+        parents=$(releaseHistoryGit log -1 --format=%P "$c" 2>/dev/null) \
+            || { echo -e "\e[31mRelease\e[0m cannot read the parents of $c: the tag $tag is refused" >&2; return 1; }
+        while IFS= read -r p; do
+            [[ "$p" =~ ^[0-9a-f]{40}$ ]] || continue
+            pv=$(releaseRepoReleaseAt "$p") || { echo -e "\e[31mRelease\e[0m cannot read .tools/repo-release of $p: the tag $tag is refused" >&2; return 1; }
+            [[ "$pv" == "$tag" ]] && transition=no
+        done <<< "${parents// /$'\n'}"
+        [[ "$transition" == yes ]] || continue
+        n1=$((n1 + 1))
+        releaseTagAncestor "$tag" "$c" "$commit" "the change of .tools/repo-release to $tag" || return 1
+    done <<< "$list"
+    list=$(releaseHistoryGit log --full-history --format='%H%x09%s' --end-of-options "refs/heads/$MASTER_BRANCH" 2>/dev/null) \
+        || { echo -e "\e[31mRelease\e[0m the history of $MASTER_BRANCH cannot be read: the tag $tag is refused" >&2; return 1; }
+    while IFS=$'\t' read -r c subject; do
+        [[ "$c" =~ ^[0-9a-f]{40}$ ]] || continue
+        [[ "$subject" == "[chart/"*"] "*" → $tag : "* ]] || continue
+        n2=$((n2 + 1))
+        releaseTagAncestor "$tag" "$c" "$commit" "the chart release commit of $tag" || return 1
+    done <<< "$list"
+    if [[ $n1 -eq 0 || $n2 -eq 0 ]]; then
+        echo -e "\e[31mRelease\e[0m $MASTER_BRANCH has no change of .tools/repo-release to $tag ($n1) or no chart release commit of $tag ($n2): the tag $tag is refused" >&2
+        return 1
+    fi
+    echo -e "\e[37mRelease\e[0m tag $tag holds $tag in .tools/repo-release, is an ancestor of $STABLE_BRANCH, and contains the $n1 change(s) of it and the $n2 chart release commit(s) of it on $MASTER_BRANCH"
+}
+
+# Read-only verb (make verify-tag VERSION=): the LOCAL tag VERSION must be signed by the pin of .tools/config, name a commit, and pass releaseTagBelongs (TAG1 v2:
+# no date, no stable tip, so it holds after stable moves on).
+# It says nothing about the remotes (a fetch never replaces an existing local tag).
+function routerVerifyTag {
+    local tag=$1 pin=${RELEASE_TAG_SIGNKEY:-} commit
+    releaseTagPinCommitted "$pin" || return 1
     commit=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "refs/tags/$tag^{commit}") \
         || { echo -e "\e[31mRelease\e[0m there is no local tag $tag" >&2; return 1; }
     echo -e "\e[37mRelease\e[0m verifying the local tag $tag against the pin ${pin^^} of .tools/config (the remotes are not read)"
-    releaseTagVerify "$tag" "$pin" "$commit"
+    releaseTagVerify "$tag" "$pin" "$commit" || return 1
+    releaseTagBelongs "$tag" "$commit"
+}
+
+# TAG1 v3 (/release-stable, owner's terminal): the signed tag VERSION on the tip of the local STABLE_BRANCH, and nothing else. Checked BEFORE the tag is made:
+# VERSION in the X.Y.Z form, SXHELM_SIGN enabled, the pin and the keys committed, no open batch (.tools/release-batch), no chart released and not published
+# (release-status.py unpublished, as releaseTagPreflight reads it), no tag VERSION here, on origin or on gitlab (a remote that cannot be read stops it:
+# NOT VERIFIED), the tip of STABLE_BRANCH is the merge just made (the tip of MASTER_BRANCH, or a merge whose second parent is it), its tree is the tree of
+# MASTER_BRANCH, and releaseTagBelongs holds for it. releaseTagCreate then signs it and checks the signature; a failed check removes the tag by
+# releaseTagDropOwn (this run's own, never pushed, no remote has it). Nothing is pushed here.
+function routerTagStable {
+    local -x GIT_NO_REPLACE_OBJECTS=1 GIT_GRAFT_FILE=/dev/null GIT_NO_LAZY_FETCH=1
+    local tag=$1 pin=${RELEASE_TAG_SIGNKEY:-} commit master_tip second stable_tree master_tree remote seen unserved
+    local re='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+    [[ "$tag" =~ $re ]] || { echo -e "\e[31mRelease\e[0m VERSION '$tag' is not X.Y.Z: nothing is made" >&2; return 1; }
+    [[ "${SXHELM_SIGN:-}" == enabled ]] || { echo -e "\e[31mRelease\e[0m tag-stable signs: SXHELM_SIGN is not enabled in .tools/config: nothing is made" >&2; return 1; }
+    releaseTagPinCommitted "$pin" || return 1
+    if [[ -e "$PROJECT_PATH/.tools/release-batch" ]]; then
+        echo -e "\e[31mRelease\e[0m an open batch (.tools/release-batch) exists: nothing is made" >&2
+        return 1
+    fi
+    unserved=$(python3 -I "$PROJECT_LIBPATH/release-status.py" "$PROJECT_PATH" unpublished) \
+        || { echo -e "\e[31mRelease\e[0m cannot read the released-not-published state: nothing is made" >&2; return 1; }
+    if [[ -n "$unserved" ]]; then
+        echo -e "\e[31mRelease\e[0m a chart is released and not published: $(tr '\n' ';' <<<"$unserved") nothing is made; make publish first" >&2
+        return 1
+    fi
+    if git -C "$PROJECT_PATH" rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+        echo -e "\e[31mRelease\e[0m the tag $tag exists here already: nothing is made" >&2
+        return 1
+    fi
+    for remote in "${GITHUB_REPONAME:-origin}" "${GITLAB_REPONAME:-gitlab}"; do
+        if ! seen=$(git -C "$PROJECT_PATH" ls-remote --tags "$remote" "refs/tags/$tag" 2>/dev/null); then
+            echo -e "\e[31mRelease\e[0m cannot read the tags of $remote: NOT VERIFIED, nothing is made" >&2
+            return 1
+        fi
+        if [[ -n "$seen" ]]; then
+            echo -e "\e[31mRelease\e[0m $remote already has the tag $tag: nothing is made" >&2
+            return 1
+        fi
+    done
+    commit=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "refs/heads/$STABLE_BRANCH^{commit}") \
+        || { echo -e "\e[31mRelease\e[0m the branch $STABLE_BRANCH cannot be read: nothing is made" >&2; return 1; }
+    master_tip=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "refs/heads/$MASTER_BRANCH^{commit}") \
+        || { echo -e "\e[31mRelease\e[0m the branch $MASTER_BRANCH cannot be read: nothing is made" >&2; return 1; }
+    second=$(git -C "$PROJECT_PATH" rev-parse -q --verify "$commit^2" 2>/dev/null) || second=""
+    if [[ "$commit" != "$master_tip" && "$second" != "$master_tip" ]]; then
+        echo -e "\e[31mRelease\e[0m $STABLE_BRANCH is not the merge of $MASTER_BRANCH just made (its tip is neither the tip of $MASTER_BRANCH nor a merge of it): nothing is made" >&2
+        return 1
+    fi
+    stable_tree=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "refs/heads/$STABLE_BRANCH^{tree}") || stable_tree=""
+    master_tree=$(git -C "$PROJECT_PATH" rev-parse --verify --quiet "refs/heads/$MASTER_BRANCH^{tree}") || master_tree=""
+    if [[ -z "$stable_tree" || "$stable_tree" != "$master_tree" ]]; then
+        echo -e "\e[31mRelease\e[0m $STABLE_BRANCH does not carry the tree of $MASTER_BRANCH: nothing is made" >&2
+        return 1
+    fi
+    releaseTagBelongs "$tag" "$commit" || return 1
+    releaseTagSigned || { echo -e "\e[31mRelease\e[0m tag-stable makes only a signed tag: nothing is made" >&2; return 1; }
+    releaseTagCreate "$tag" "$commit" "[release/$tag] stable release" || return 1
+    releaseTagBelongs "$tag" "$commit" || { releaseTagDropOwn "$tag"; return 1; }
+    echo -e "\e[37mRelease\e[0m tag $tag made on $commit, the tip of $STABLE_BRANCH, and verified: push $STABLE_BRANCH, then the tag"
 }
 
 # The tag $1 was created by this run, failed its verification, and was never pushed by it: remove it, unless a remote has a tag of that name (then it

@@ -132,7 +132,11 @@ DENY = ['make sync-push', 'make delete CHART=x', 'make -C /tmp/x sync-push', './
         '/usr/bin/make -C /tmp/x delete CHART=x', 'gmake sync-push', 'gmake delete CHART=x', 'make release-oneshot; .tools/run delete',
         'make -k delete CHART=x',
         '.tools/run "sync-push"', ".tools/run 'delete'", "/abs/.tools/run 'sync-push'", '/abs/.tools/run "delete"', 'sh run sync-push', 'bash -p run delete']
-ASK = ['make release CHART=x', 'make release-charts', 'make release-all', 'make publish', 'make package CHART=x', 'make archive', 'INTERACTIVE=false VERSION=1.2.3 make release CHART=x',
+# TAG1 v3: the spellings of tag-stable and of the /release-stable chain (one line, no backslash) are asked, never denied
+TAG_STABLE_ASK = ['make tag-stable VERSION=1.2.3', 'VERSION=1.2.3 make tag-stable', '/usr/bin/make tag-stable VERSION=1.2.3',
+    'gmake tag-stable VERSION=1.2.3', 'make -s tag-stable VERSION=1.2.3',
+    r'''WT=$(mktemp -d "${TMPDIR:-/tmp}/release-stable-1.2.3.XXXXXX") && echo "worktree: $WT" && git worktree add "$WT" stable && git -C "$WT" merge master --no-edit -m "chore: merge master into stable for release 1.2.3" && [ "$(git rev-parse 'refs/heads/stable^{tree}')" = "$(git rev-parse 'refs/heads/master^{tree}')" ] && make tag-stable VERSION=1.2.3 && make verify-tag VERSION=1.2.3 && git push origin stable && git push gitlab stable && git push origin refs/tags/1.2.3 && git push gitlab refs/tags/1.2.3''']
+ASK = TAG_STABLE_ASK + ['make release CHART=x', 'make release-charts', 'make release-all', 'make publish', 'make package CHART=x', 'make archive', 'INTERACTIVE=false VERSION=1.2.3 make release CHART=x',
        './sx-helm cluster-x release', './sx-helm publish', './sx-helm x package', './sx-helm archive',
        'git -C /tmp/x merge devel', 'gpg --sign x', 'GNUPGHOME=/tmp/g gpg --sign x', 'git tag -s v -m x', 'git -C . tag', 'helm package charts/x --sign --key k',
        'git push -q origin refs/tags/21.3.477', 'git push --tags origin', 'git push origin HEAD:refs/tags/x',
@@ -306,7 +310,7 @@ for label, cmds, want in (('denied', DENY, {'deny'}), ('asked or denied', ASK, {
 check(set(settings) == {'permissions'} and set(perm) <= {'allow', 'ask', 'deny', 'additionalDirectories'},
       'the settings hold only permissions (allow, ask, deny, additionalDirectories): no sandbox, hooks, statusLine, MCP or other key')
 check(perm.get('allow') == [], 'the allow list is empty (every command that is neither asked nor denied is decided by the auto mode)')
-check(len(perm.get('ask', [])) == 324 and len(perm.get('deny', [])) == 222, 'P1e: 324 asks and 222 denies (%d, %d)' % (len(perm.get('ask', [])), len(perm.get('deny', []))))
+check(len(perm.get('ask', [])) == 330 and len(perm.get('deny', [])) == 222, 'P1e: 330 asks and 222 denies (%d, %d)' % (len(perm.get('ask', [])), len(perm.get('deny', []))))
 check(not [k for k in ('hooks', 'apiKeyHelper', 'awsAuthRefresh', 'awsCredentialExport', 'otelHeadersHelper') if k in settings], 'no hooks or credential helpers in the repository settings')
 base_ask = [r for r in perm.get('ask', []) if r.startswith('Bash(') and not r.startswith('Bash(*')]
 base_deny = [r for r in perm.get('deny', []) if r.startswith('Bash(') and not r.startswith('Bash(*')]

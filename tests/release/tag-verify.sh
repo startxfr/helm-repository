@@ -201,7 +201,10 @@ done
 # 9. the read-only verb
 sed_pin() { sed -i "s/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY=\"$1\"/" "$W/repo/.tools/config"; }
 vt() { TMPDIR="$W/tmp" run with_fake routerVerifyTag "$@"; }
-rc=$(rc_of vt 21.3.2); check "[[ $rc -eq 0 ]] && grep -q 'names the commit $COMMIT' '$W/out' && grep -q 'against the pin $PIN' '$W/out' && grep -q 'remotes are not read' '$W/out'" "verify-tag accepts a local tag of the pinned key, says which pin and that the remotes are not read (rc=$rc)"
+# TAG1: the accepted case needs a commit that holds its own version in .tools/repo-release, and master and stable at it
+printf '21.3.2\n' > "$W/repo/.tools/repo-release"; G add -- .tools/repo-release; G commit -q -m "[chart/demo] 21.3.1 → 21.3.2 : test release"; V2=$(G rev-parse HEAD)
+G update-ref refs/heads/master "$V2"; G update-ref refs/heads/stable "$V2"; mktag 21.3.2 21.3.2 "$V2" commit
+rc=$(rc_of vt 21.3.2); check "[[ $rc -eq 0 ]] && grep -q 'names the commit $V2' '$W/out' && grep -q 'against the pin $PIN' '$W/out' && grep -q 'remotes are not read' '$W/out' && grep -q 'holds 21.3.2 in .tools/repo-release' '$W/out'" "verify-tag accepts a local tag of the pinned key, says which pin and that the remotes are not read (rc=$rc)"
 rc=$(rc_of vt 9.9.9); check "[[ $rc -ne 0 ]] && grep -q 'no local tag 9.9.9' '$W/out'" "verify-tag refuses a tag that is not in the repository (rc=$rc)"
 mktag 21.3.10 21.3.10 "$OTHERCOMMIT" commit; G update-ref refs/tags/21.3.11 "$(G rev-parse refs/tags/21.3.10)"
 rc=$(rc_of vt 21.3.11); check "[[ $rc -ne 0 ]] && grep -q 'does not name this tag' '$W/out'" "verify-tag refuses a signed tag object that was re-pointed under another name (rc=$rc)"
@@ -218,6 +221,118 @@ sed_pin ""; G commit -q -am "no pin"; rc=$(rc_of vt 21.3.2); check "[[ $rc -ne 0
 G reset -q --hard HEAD~1
 rc=$(rc_of vt 21.3.2); check "[[ $rc -eq 0 ]]" "and accepts again once the pin is back (rc=$rc)"
 rc=$(rc_of vt "$REAL_TAG"); check "[[ $rc -ne 0 && ! -e '$PWN' ]]" "verify-tag on a tag whose commit is not in the repository stops (rc=$rc)"
+
+# 9b. TAG1 v2 (advanced): verify-tag checks what holds over time: the commit holds its version in .tools/repo-release, and both sets of master (the changes of
+# .tools/repo-release to the version, and the chart release commits "[chart/<x>] a → version : …") are ancestors of it. The stable tip is NOT checked here:
+# tag-stable checks it before it makes the tag. The side commits below carry a chart release subject, as a release commit does.
+side() { local idx=$W/side.idx blob tree; rm -f "$idx"; GIT_INDEX_FILE=$idx G read-tree "$2" && blob=$(printf '%s\n' "$1" | G hash-object -w --stdin) && GIT_INDEX_FILE=$idx G update-index --add --cacheinfo "100644,$blob,.tools/repo-release" && tree=$(GIT_INDEX_FILE=$idx G write-tree) && rm -f "$idx" && G commit-tree "$tree" -p "$2" -m "${3:-[chart/demo] x → $1 : test release}"; }
+M5=$(side 21.3.5 "$V2"); G update-ref refs/heads/master "$M5"
+# today's case in miniature: a tag on an older commit that verifies by signature, named for a version that master sets later
+mktag 21.3.5 21.3.5 "$V2" commit
+rc=$(rc_of vt 21.3.5); check "[[ $rc -ne 0 ]] && grep -q 'not 21.3.5: refused' '$W/out' && ! grep -q 'holds 21.3.5' '$W/out'" "TAG1 v2: a tag on an older commit that verifies by signature is refused when its commit holds another version (rc=$rc)"
+S3=$(side 21.3.3 "$V2"); M3=$(side 21.3.3 "$M5"); G update-ref refs/heads/master "$M3"
+G update-ref refs/heads/stable "$S3"; mktag 21.3.3 21.3.3 "$S3" commit
+rc=$(rc_of vt 21.3.3); check "[[ $rc -ne 0 ]] && grep -q 'does not contain' '$W/out' && grep -q 'to 21.3.3 on master' '$W/out'" "TAG1 v2: a tag on a commit that holds its version but not the change of .tools/repo-release to it is refused (rc=$rc)"
+G update-ref refs/heads/stable "$M3"; mktag 21.3.3 21.3.3 "$M3" commit
+rc=$(rc_of vt 21.3.3); check "[[ $rc -eq 0 ]] && grep -q 'holds 21.3.3 in .tools/repo-release' '$W/out' && grep -q 'contains the 1 change(s)' '$W/out'" "TAG1 v2: a commit that holds its version and contains its changes and release commits is accepted (rc=$rc)"
+# Q2: stable moves on: verify-tag still accepts the correct tag (the stable tip is not a verify-tag check)
+M6=$(side 21.3.31 "$M3"); G update-ref refs/heads/master "$M6"; G update-ref refs/heads/stable "$M6"
+mktag 21.3.2 21.3.2 "$V2" commit
+rc=$(rc_of vt 21.3.2); check "[[ $rc -eq 0 ]] && grep -q 'holds 21.3.2 in .tools/repo-release' '$W/out'" "TAG1 v2: verify-tag accepts the correct tag 21.3.2 after stable and master moved on (rc=$rc)"
+S9=$(side 21.3.9 "$V2"); G update-ref refs/heads/stable "$S9"; mktag 21.3.9 21.3.9 "$S9" commit
+rc=$(rc_of vt 21.3.9); check "[[ $rc -ne 0 ]] && grep -q 'has no change of .tools/repo-release to 21.3.9 (0)' '$W/out'" "TAG1 v2: a version that no change of master sets is refused (rc=$rc)"
+G update-ref refs/heads/stable "$M6"
+
+# tag-stable: the signed tag on the tip of stable, the merge just made, under the checks of verify-tag and the stable checks before the tag
+with_fake_signer_on() { SXHELM_SIGN=enabled; releaseSigningFingerprint() { echo "$PIN"; }; with_fake_signer "$@"; }
+tagstable() { TMPDIR="$W/tmp" run with_fake_signer_on routerTagStable "$@"; }
+G config gpg.program "$W/fake-sign"
+: > "$W/push.log"
+rc=$(rc_of tagstable 21.3.31); check "[[ $rc -eq 0 ]] && [[ \"\$(G rev-parse '21.3.31^{commit}')\" == '$M6' ]] && grep -q 'made on $M6, the tip of stable' '$W/out' && [[ ! -s '$W/push.log' ]]" "TAG1 tag-stable: the signed tag is made on the tip of stable, and nothing is pushed (rc=$rc)"
+rc=$(rc_of vt 21.3.31); check "[[ $rc -eq 0 ]]" "TAG1 tag-stable: the tag it made is accepted by verify-tag (rc=$rc)"
+rc=$(rc_of tagstable 21.3.31); check "[[ $rc -ne 0 && \"\$(G rev-parse '21.3.31^{commit}')\" == '$M6' ]] && grep -q 'exists here already' '$W/out'" "TAG1 tag-stable: an existing tag is never replaced (rc=$rc)"
+# stable is not the merge just made: its tip has the tree of master, but no second parent is master
+NOMERGE=$(G commit-tree "$(G rev-parse "$M6^{tree}")" -p "$V2" -m "[chart/demo] x → 21.3.32 : no merge"); G update-ref refs/heads/stable "$NOMERGE"; G update-ref refs/heads/master "$M6"
+rc=$(rc_of tagstable 21.3.32); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.32)\" ]] && grep -q 'is not the merge of master just made' '$W/out'" "TAG1 tag-stable: a stable tip with the tree of master that is not a merge of it makes no tag (rc=$rc)"
+# stable is a merge of master, but its tree is not the tree of master
+BADMERGE=$(G commit-tree "$(G rev-parse "$M3^{tree}")" -p "$M3" -p "$M6" -m "merge with another tree"); G update-ref refs/heads/stable "$BADMERGE"; G update-ref refs/heads/master "$M6"
+rc=$(rc_of tagstable 21.3.32); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.32)\" ]] && grep -q 'does not carry the tree of master' '$W/out'" "TAG1 tag-stable: a merge of master with another tree makes no tag (rc=$rc)"
+G update-ref refs/heads/stable "$M6"
+M7=$(side 21.3.33 "$M6"); G update-ref refs/heads/master "$M7"; G update-ref refs/heads/stable "$M7"
+rc=$(FAKE_GPGV_MODE=bad rc_of tagstable 21.3.33); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.33)\" ]] && grep -q 'was removed' '$W/out'" "TAG1 tag-stable: a tag that fails its signature check is removed, own and unpushed (rc=$rc)"
+rc=$(RELEASE_UNSIGNED_TAG=yes rc_of tagstable 21.3.33); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.33)\" ]] && grep -q 'makes only a signed tag' '$W/out'" "TAG1 tag-stable: an unsigned tag is refused, nothing is made (rc=$rc)"
+rc=$(TMPDIR="$W/tmp" rc_of run routerTagStable 21.3.33); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.33)\" ]] && grep -q 'SXHELM_SIGN is not enabled' '$W/out'" "TAG1 tag-stable: SXHELM_SIGN must be enabled in .tools/config, nothing is made (rc=$rc)"
+G remote set-url origin "$W/does-not-exist"
+rc=$(rc_of tagstable 21.3.33); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.33)\" ]] && grep -q 'cannot read the tags of origin: NOT VERIFIED' '$W/out'" "TAG1 tag-stable: a remote that cannot be read stops before the tag is made (rc=$rc)"
+G remote set-url origin "$W/remote-origin"
+M34=$(side 21.3.34 "$M7"); G update-ref refs/heads/master "$M34"; G update-ref refs/heads/stable "$M34"
+G tag -a -m x 21.3.34 "$M34"; "$REALGIT" -C "$W/repo" push -q "$W/remote-origin" refs/tags/21.3.34 2>/dev/null; G tag -d 21.3.34 >/dev/null
+rc=$(rc_of tagstable 21.3.34); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.34)\" ]] && grep -q 'origin already has the tag 21.3.34' '$W/out'" "TAG1 tag-stable: a tag that origin already has is never made again (rc=$rc)"
+M35=$(side 21.3.35 "$M34"); G update-ref refs/heads/master "$M35"; G update-ref refs/heads/stable "$M35"
+sed -i "s/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY=\"$OTHER\"/" "$W/repo/.tools/config"
+rc=$(rc_of tagstable 21.3.35); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.35)\" ]] && grep -q 'the pin and the keys must be the committed ones' '$W/out'" "TAG1 tag-stable: a pin that is not the committed one (.tools/config edited) makes no tag (rc=$rc)"
+G checkout -q -- .tools/config
+M36=$(side 21.3.36 "$M35"); G update-ref refs/heads/master "$M36"; G update-ref refs/heads/stable "$M36"
+rc=$(rc_of tagstable 21.3.36); check "[[ $rc -eq 0 ]]" "TAG1 tag-stable: after the failed tries the tag is made once the checks pass (rc=$rc)"
+G config --unset gpg.program
+# the chart release commit of the version that the tag does not contain: refused by (ii) alone
+Y=$(side 21.3.3 "$M3"); G update-ref refs/heads/master "$Y"
+T=$(G commit-tree "$(G rev-parse "$M3^{tree}")" -p "$M3" -m "[chart/demo] x → 21.3.3 : another commit on the same change"); G update-ref refs/heads/stable "$T"; mktag 21.3.3 21.3.3 "$T" commit
+rc=$(rc_of vt 21.3.3); check "[[ $rc -ne 0 ]] && grep -q 'does not contain' '$W/out' && grep -q 'the chart release commit of 21.3.3' '$W/out'" "TAG1 v2: a tag that does not contain a chart release commit of its version is refused (rc=$rc)"
+G update-ref refs/heads/master "$M6"; G update-ref refs/heads/stable "$M6"; G update-ref -d refs/tags/21.3.31 >/dev/null 2>&1; G update-ref -d refs/tags/21.3.33 >/dev/null 2>&1
+
+# 9c. TAG1 v3: the walks name refs/heads/master (a tag or a ref named master does not redirect them), a shallow repository is refused, the tag must be an
+# ancestor of stable, a set that is empty on one side is refused, and an open batch stops tag-stable
+G update-ref refs/heads/stable "$M6"; G update-ref refs/heads/master "$M6"
+X=$(side 21.3.40 "$V2"); Z=$(G commit-tree "$(G rev-parse "$M6^{tree}")" -p "$M6" -p "$X" -m "merge a side commit into stable"); G update-ref refs/heads/stable "$Z"
+mktag 21.3.40 21.3.40 "$X" commit
+rc=$(rc_of vt 21.3.40); check "[[ $rc -ne 0 ]] && grep -q 'has no change of .tools/repo-release to 21.3.40 (0)' '$W/out'" "TAG1 v3: a side commit that holds the version, reachable from stable only, is refused (rc=$rc)"
+G tag master "$X"
+rc=$(rc_of vt 21.3.40); check "[[ $rc -ne 0 ]] && grep -q 'has no change of .tools/repo-release to 21.3.40 (0)' '$W/out'" "TAG1 v3 (MF1): with refs/tags/master on that commit, verify-tag still refuses (rc=$rc)"
+G tag -d master >/dev/null; G update-ref refs/master "$X"
+rc=$(rc_of vt 21.3.40); check "[[ $rc -ne 0 ]] && grep -q 'has no change of .tools/repo-release to 21.3.40 (0)' '$W/out'" "TAG1 v3 (MF1): with refs/master on that commit, verify-tag still refuses (rc=$rc)"
+G update-ref -d refs/master
+mktag 21.3.2 21.3.2 "$V2" commit
+rc=$(rc_of vt 21.3.2); check "[[ $rc -eq 0 ]]" "TAG1 v3: the baseline, the tag of 21.3.2 on its commit, is accepted (rc=$rc)"
+echo "$(G rev-parse HEAD)" > "$W/repo/.git/shallow"
+rc=$(rc_of vt 21.3.2); check "[[ $rc -ne 0 ]] && grep -q 'this is a shallow repository' '$W/out'" "TAG1 v3: a shallow repository is refused, the same tag passes without it (rc=$rc)"
+rm -f "$W/repo/.git/shallow"
+G update-ref refs/heads/stable "$V2"
+mktag 21.3.3 21.3.3 "$M3" commit
+rc=$(rc_of vt 21.3.3); check "[[ $rc -ne 0 ]] && grep -q 'is not an ancestor of stable' '$W/out'" "TAG1 v3: a tag on a commit that stable does not contain is refused (rc=$rc)"
+G update-ref refs/heads/stable "$Z"
+D=$(side 21.3.41 "$M6" "[docs] set the version"); G update-ref refs/heads/master "$D"
+T4=$(side 21.3.41 "$D" "[docs] the same change, later"); G update-ref refs/heads/stable "$T4"
+mktag 21.3.41 21.3.41 "$T4" commit
+rc=$(rc_of vt 21.3.41); check "[[ $rc -ne 0 ]] && grep -q 'to 21.3.41 (1) or no chart release commit of 21.3.41 (0)' '$W/out'" "TAG1 v3 (T04): a change of master without a chart release commit is refused (rc=$rc)"
+C5=$(side 21.1.1 "$M6" "[chart/demo] x → 21.3.42 : test release"); G update-ref refs/heads/master "$C5"
+T5=$(side 21.3.42 "$C5"); G update-ref refs/heads/stable "$T5"
+mktag 21.3.42 21.3.42 "$T5" commit
+rc=$(rc_of vt 21.3.42); check "[[ $rc -ne 0 ]] && grep -q 'to 21.3.42 (0) or no chart release commit of 21.3.42 (1)' '$W/out'" "TAG1 v3 (T05): a chart release commit without a change of repo-release is refused (rc=$rc)"
+Cx=$(side 21.3.43 "$M6"); D2=$(side 21.3.43 "$M6" "[docs] set 21.3.43 too")
+M2=$(G commit-tree "$(G rev-parse "$Cx^{tree}")" -p "$D2" -p "$Cx" -m "merge"); G update-ref refs/heads/master "$M2"
+T2=$(side 21.3.43 "$Cx"); G update-ref refs/heads/stable "$T2"
+mktag 21.3.43 21.3.43 "$T2" commit
+rc=$(rc_of vt 21.3.43); check "[[ $rc -ne 0 ]] && grep -q 'does not contain' '$W/out' && grep -q 'the change of .tools/repo-release to 21.3.43' '$W/out'" "TAG1 v3 (T02): a change of master with a non-chart subject, not contained in the tag, refuses it (rc=$rc)"
+G update-ref refs/heads/master "$M6"; G update-ref refs/heads/stable "$M6"
+: > "$W/repo/.tools/release-batch"
+rc=$(rc_of tagstable 21.3.44); check "[[ $rc -ne 0 && -z \"\$(G tag -l 21.3.44)\" ]] && grep -q 'an open batch' '$W/out'" "TAG1 tag-stable: an open batch (.tools/release-batch) stops it, nothing is made (rc=$rc)"
+rm -f "$W/repo/.tools/release-batch"
+
+# 9d. TAG1 v3 (S7): a commit of master whose .tools/repo-release cannot be read refuses the tag; it is never skipped as "not a change". The blob that only Cw
+# holds (its content has a newline, the others have none: the same text, another blob) is deleted from the object store.
+sidenl() { local idx=$W/side.idx blob tree; rm -f "$idx"; GIT_INDEX_FILE=$idx G read-tree "$2" && blob=$(printf '%s' "$1" | G hash-object -w --stdin) && GIT_INDEX_FILE=$idx G update-index --add --cacheinfo "100644,$blob,.tools/repo-release" && tree=$(GIT_INDEX_FILE=$idx G write-tree) && rm -f "$idx" && G commit-tree "$tree" -p "$2" -m "${3:-[chart/demo] x → $1 : test release}"; }
+G update-ref refs/heads/stable "$M6"; G update-ref refs/heads/master "$M6"
+Cz=$(sidenl 21.3.45 "$M6" "[chart/demo] x → 21.3.45 : test release")
+Dw=$(sidenl 21.3.45 "$Cz" "[docs] the same version")
+Cw=$(side 21.3.45 "$M6" "[docs] a change whose blob is deleted")
+Mg=$(G commit-tree "$(G rev-parse "$Dw^{tree}")" -p "$Cw" -p "$Dw" -m "merge")
+G update-ref refs/heads/master "$Mg"
+T7=$(sidenl 21.3.45 "$Dw" "[chart/demo] x → 21.3.45 : test release"); G update-ref refs/heads/stable "$T7"
+CWB=$(printf '21.3.45\n' | G hash-object --stdin); rm -f "$W/repo/.git/objects/${CWB:0:2}/${CWB:2}"
+mktag 21.3.45 21.3.45 "$T7" commit
+rc=$(rc_of vt 21.3.45); check "[[ $rc -ne 0 ]] && grep -q 'cannot read .tools/repo-release of' '$W/out'" "TAG1 v3 (S7): an unreadable .tools/repo-release of a commit of master refuses the tag (rc=$rc)"
+G update-ref refs/heads/master "$M6"; G update-ref refs/heads/stable "$M6"
 
 # 10. nothing is left or written
 check "[[ -z \"\$(ls -A '$W/tmp')\" ]]" "no temporary keyring directory is left in TMPDIR"

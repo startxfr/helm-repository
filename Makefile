@@ -77,7 +77,7 @@ override need = $(if $($(1)),,$(error $(1)= is required for 'make $(firstword $(
         archive archive-legacy \
         sync-pull sync-push stable-keep \
         history-prune history-prune-all \
-        preflight postflight verify verify-tag line-check \
+        preflight postflight verify verify-tag tag-stable line-check \
         delete
 
 
@@ -129,7 +129,8 @@ help:
 	@echo "    make preflight                      Read-only checks before a release"
 	@echo "    make postflight                     Read-only checks of the consumer pins after a publish"
 	@echo "    make verify VERSION=x.y.z [CHARTS='a b']   Read-only verification of a published release"
-	@echo "    make verify-tag VERSION=x.y.z       Read-only check that the local tag is signed by the pinned key and names its commit"
+	@echo "    make verify-tag VERSION=x.y.z       Read-only check that the local tag is signed by the pinned key, holds its version and contains the changes of master that set it"
+	@echo "    make tag-stable VERSION=x.y.z       /release-stable only: the signed tag on the tip of stable (verified; removed when a check fails); pushes nothing"
 	@echo "    make line-check LINE=21             Read-only check of devel-21, master-21, stable-21: tooling and protection on GitHub and GitLab"
 	@echo ""
 	@echo "  Repository"
@@ -272,6 +273,10 @@ verify:
 verify-tag:
 	@$(call need,VERSION)
 	@$(RUN) verify-tag
+
+tag-stable:
+	@$(call need,VERSION)
+	@$(RUN) tag-stable
 
 line-check:
 	@$(call need,LINE)
