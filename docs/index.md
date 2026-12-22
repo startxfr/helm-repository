@@ -100,6 +100,7 @@ Helm chart prefixed with `cluster-` are Cluster chart. Cluster charts configure 
 | **[cluster-argocd](charts/cluster-argocd.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-argocd) | configure ArgoCD using the openshift gitops operator at the cluster level |
 | **[cluster-kafka](charts/cluster-kafka.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-kafka) | configure Kafka at the cluster level |
 | **[cluster-lasuite](charts/cluster-lasuite.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-lasuite) | install the La Suite numerique operator and declare its platform and suites |
+| **[suite](charts/suite.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/suite) | install the La Suite numerique operator, its platform and suites, and the La Suite root (AppProject lasuite and its 15 Applications) |
 | **[cluster-odf](charts/cluster-odf.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-odf) | configure Openshift Data Foundation storage at the cluster level |
 | **[cluster-ods](charts/cluster-ods.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-ods) | configure OpenDataScience at the cluster level |
 | **[cluster-percona](charts/cluster-percona.md)** | [source](https://github.com/startxfr/helm-repository/tree/master/charts/cluster-percona) | configure highly available PostgreSQL clusters with the Percona Operator for PostgreSQL |

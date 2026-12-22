@@ -1,0 +1,68 @@
+{{- /*
+The AppProject lasuite of the La Suite root: a template of this chart, so its perimeter is written here, not in a values file. The six
+destinations are fixed; the two namespaces of root.vars are added as exact destinations on the cluster of the instance, and nothing else
+is reachable. Validated by suite.root.validate (templates/_root.tpl) before it renders.
+*/ -}}
+{{- include "suite.root.validate" . -}}
+{{- if .Values.root.enabled -}}
+{{- $vars := .Values.root.vars -}}
+---
+kind: AppProject
+apiVersion: argoproj.io/v1alpha1
+metadata:
+  name: "lasuite"
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-argocd_project"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "-20"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: "La Suite numerique: operators, platform and suite"
+  sourceRepos:
+    - "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+  destinations:
+    - namespace: "rhcertmanager-operator"
+      server: "https://kubernetes.default.svc"
+    - namespace: "default-cloudnativedb"
+      server: "https://kubernetes.default.svc"
+    - namespace: "opensearch-operator"
+      server: "https://kubernetes.default.svc"
+    - namespace: "openshift-cluster-node-tuning-operator"
+      server: "https://kubernetes.default.svc"
+    - namespace: "openshift-marketplace"
+      server: "https://kubernetes.default.svc"
+    - namespace: "lasuite-operator"
+      server: "https://kubernetes.default.svc"
+    - namespace: {{ $vars.platformNamespace | quote }}
+      server: "https://kubernetes.default.svc"
+    - namespace: {{ $vars.suiteNamespace | quote }}
+      server: "https://kubernetes.default.svc"
+  clusterResourceWhitelist:
+    - group: ""
+      kind: Namespace
+    - group: security.openshift.io
+      kind: SecurityContextConstraints
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRole
+    - group: rbac.authorization.k8s.io
+      kind: ClusterRoleBinding
+    - group: apiextensions.k8s.io
+      kind: CustomResourceDefinition
+    - group: admissionregistration.k8s.io
+      kind: ValidatingWebhookConfiguration
+    - group: lasuite.startx.fr
+      kind: SuitePlatform
+  roles:
+    - name: admin
+      description: All privileges to the group system:cluster-admins in the project
+      policies:
+        - "p, proj:lasuite:admin, *, *, */*, allow"
+        - "g, system:cluster-admins, role:admin"
+      groups:
+        - system:cluster-admins
+{{- end -}}
