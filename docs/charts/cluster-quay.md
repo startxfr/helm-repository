@@ -310,20 +310,27 @@ server is not authenticated).
 
 ### Database and Redis credentials
 
-`quay.db.creds` and `quay.redis.creds` make the chart render a Secret with a password of its own: the Secret of the database user (its
-root user uses the same password) and the Secret of the Redis user. The chart sets no default password. With `creds` set, `password` is
-required and must not be empty: the render fails otherwise, and the message names the key (`quay.db.creds.password`,
-`quay.redis.creds.password`) without printing a value. The chart does not read these Secrets back: the database connection takes its
-password from `database.quay` (or, with crunchy, cloudnativedb and percona, from the cluster entry).
+`quay.db.creds` and `quay.redis.creds` make the chart render a Secret that holds a password: the Secret of the database user (its
+root user uses the same password) and the Secret of the Redis user. Both Secrets are **informational copies**: the chart reads neither
+back. Quay takes its database password from `database.quay.password` (or, with crunchy, cloudnativedb and percona, from the cluster
+entry). The chart wires no Redis password into Quay: whether Quay's Redis is configured somewhere else is **not verified** here.
 
-**Breaking for installs that set `creds` without a password.** Their Secrets were rendered with a published default password, which is
-public. Rotate the passwords before the upgrade (this procedure has not been run on a cluster):
+The chart sets no default password. With `creds` set, `password` is required and must not be empty: the schema refuses `creds: {}`,
+a missing or an empty password, also when `redis.enabled` is false, and the template refuses them too. The message names the key
+(`quay.db.creds.password`, `quay.redis.creds.password`) without printing a value. There is no strength check: a short password is
+accepted.
 
-1. choose a new password and set it in `database.quay.password` (or in the cluster entry, for crunchy, cloudnativedb and percona) and in
-   `quay.db.creds.password`, with the same value;
+**Breaking for installs that set `creds` without a password.** Their Secrets were rendered with a published default password, which
+is public. If the database user already has its own password, set `quay.db.creds.password` to that password and nothing needs
+rotating. If the database user has the published password, rotate it with these steps (this procedure has not been run on a cluster):
+
+1. choose a new password, and set it in `database.quay.password` (or in the cluster entry, for crunchy, cloudnativedb and percona)
+   and in `quay.db.creds.password`, with the same value;
 2. change the password of the database user, and of its root user, on the database server to that value;
-3. for Redis, set `quay.redis.creds.password` and change the password of the Redis user to the same value;
-4. upgrade, then check that the Secrets exist by name and that Quay reaches its database.
+3. upgrade. Steps 1 to 3 are one maintenance window: between step 2 and step 3, Quay cannot reach its database;
+4. restart the Quay pods, then check that they reach the database;
+5. for Redis, set `quay.redis.creds.password`, and if the Redis user has the published password, change it on the Redis server to
+   that value. The chart wires no Redis password into Quay, so this step does not change what Quay uses.
 
 ### Backups and restore of the databases
 
