@@ -64,25 +64,13 @@ helm install cluster-auth startx/cluster-auth
 helm install cluster-auth startx/cluster-auth -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-startx.yaml
 ```
 
-- **startx-mg** : Startx gitops cluster wide service configuration using startx group (dev, devops and ops) (see [values-mg.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-mg.yaml))
-
-```bash
-helm install cluster-auth startx/cluster-auth -f https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-mg.yaml
-```
-
 ### Other values files
 
 The counts after `differ on` are the dotted leaf keys whose value differs from `values-startx.yaml`, or that only one of the two files has, grouped by top-level key. Values files without a detailed section above (each one is a complete set of values for `helm install cluster-auth startx/cluster-auth -f <file>`) :
 
 - [values-example.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-example.yaml) : generic example, 1 htpasswd backend **example-htpasswd** from an existing Secret and the default templates
-- [values-cdf-poc.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-cdf-poc.yaml) : against `values-startx.yaml`: differ on 17 keys, by top-level key: `auth` (14), `context` (3)
-- [values-chd-d1.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-chd-d1.yaml) : against `values-startx.yaml`: differ on 14 keys, by top-level key: `auth` (11), `context` (3)
 - [values-devoteam.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-devoteam.yaml) : against `values-startx.yaml`: differ on 9 keys, by top-level key: `auth` (8), `context` (1)
-- [values-lahsc.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-lahsc.yaml) : against `values-startx.yaml`: differ on 12 keys, by top-level key: `auth` (11), `context` (1)
-- [values-odhf-d1.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-odhf-d1.yaml) : against `values-startx.yaml`: differ on 14 keys, by top-level key: `auth` (11), `context` (3)
-- [values-prgmk.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-prgmk.yaml) : against `values-startx.yaml`: differ on 22 keys, by top-level key: `auth` (20), `context` (2)
 - [values-startx_noinfra.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-startx_noinfra.yaml) : context `startx/default/infra`; same values as `values-startx.yaml`
-- [values-ubisoft.yaml](https://raw.githubusercontent.com/startxfr/helm-repository/master/charts/cluster-auth/values-ubisoft.yaml) : against `values-startx.yaml`: differ on 13 keys, by top-level key: `auth` (11), `context` (2)
 
 ## Deploy with ArgoCD
 
@@ -130,10 +118,10 @@ the render fails with a message naming the backend. To get the file from a secre
 section). Putting the content in `htpasswdContent` still works, but it is kept in clear in the Helm release and in the ArgoCD
 manifests : the chart prints a warning in its notes. Prefer `externalSecret` (next section): the file then comes from your secret store and is not typed on a workstation. Who can write this Secret decides who logs in with the users of the file: audit it in `openshift-config`.
 
-### Upgrade a cluster installed with a previous version (breaking for ten values files)
+### Upgrade a cluster installed with a previous version (breaking for the values files that held htpasswd users)
 
-The values files `values-startx`, `values-startx_noinfra`, `values-cdf-poc`, `values-chd-d1`, `values-devoteam`,
-`values-lahsc`, `values-mg`, `values-odhf-d1`, `values-prgmk` and `values-ubisoft` used to hold htpasswd users, and the
+The values files `values-startx`, `values-startx_noinfra` and `values-devoteam`, and the customer values files that a later
+release removed from the chart, used to hold htpasswd users, and the
 chart rendered the Secret `<name>-htpasswd-auth` in `openshift-config` from them (and, with `manageSubresource`, which
 `values-startx` and `values-startx_noinfra` set, a copy `v4-0-config-user-idp-<N>-file-data` in `openshift-authentication`).
 These Secrets are **no longer rendered** : a `helm upgrade`, or an ArgoCD sync with prune, deletes them and the htpasswd
@@ -153,7 +141,7 @@ its old content.
 Prerequisites: `oc`, logged in as a cluster administrator; `htpasswd` (package `httpd-tools`); `bash` (the `cmp` line of step 5
 uses process substitution).
 
-Run the steps for each htpasswd backend (`values-cdf-poc.yaml` has two). `<N>` is the position of the backend in
+Run the steps for each htpasswd backend (a values file can have several). `<N>` is the position of the backend in
 `auth.authBackend`, counting every type of backend, from 0. When the values file sets `manageSubresource`, the copy
 `v4-0-config-user-idp-<N>-file-data` in `openshift-authentication` leaves the render at step 2 too: its step 1 is done together
 with the Secret's, before step 2, and its steps 3 and 4 in the same window as the Secret's, with `-n openshift-authentication`.
