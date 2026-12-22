@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Test (no cluster, needs lua and python3 with PyYAML) of the Lua health checks of charts/cluster-lasuite/examples/argocd-health.yaml:
+# Test (no cluster, needs lua and python3 with PyYAML) of the Lua health checks of charts/suite/examples/argocd-health.yaml:
 # every check runs in a sandbox with the base library only (no string, math, table: what Argo CD gives a custom check without
 # useOpenLibs) on sample objects, and its status is compared with the expected one.
-# Usage: tests/lasuite/argocd-health.sh [health file]
+# Usage: tests/suite/argocd-health.sh [health file]
 set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-FILE=${1:-$ROOT/charts/cluster-lasuite/examples/argocd-health.yaml}
+FILE=${1:-$ROOT/charts/suite/examples/argocd-health.yaml}
 command -v lua >/dev/null 2>&1 || { echo "skip: lua is not installed"; exit 0; }
 exec python3 -I - "$FILE" <<'PY'
 import subprocess, sys, tempfile, os

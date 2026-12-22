@@ -166,7 +166,7 @@ oc patch argocd openshift-gitops -n openshift-gitops --type merge --patch-file e
 ```
 
 `--patch-file` replaces `spec.resourceHealthChecks` and sets annotation tracking: merge the lists if the ArgoCD resource already has some. The `cluster-argocd` chart sets the same list with `argocd.resourceHealthChecks`
-and `argocd.resourceTrackingMethod`. `tests/lasuite/argocd-health.sh` runs the checks on sample objects with a Lua interpreter and no library but the base one.
+and `argocd.resourceTrackingMethod`. `tests/suite/argocd-health.sh` runs the checks on sample objects with a Lua interpreter and no library but the base one.
 
 ## La Suite root
 
