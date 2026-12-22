@@ -188,3 +188,4 @@ oc apply -k .
 | 21.3.467 | 2026-12-11 | Align all charts to v21.3.467 |
 | 21.3.470 | 2026-12-11 | Rebuild every chart for v21.3.470, no content change |
 | 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
+| 21.3.506 | 2026-12-22 | BREAKING: no published password hash or maintainer SSH key for the example VM admin user, lock_passwd is true; set your own SSH key, existing VMs keep the old ones until changed |
