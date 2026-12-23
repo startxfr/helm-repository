@@ -2,6 +2,8 @@
 
 [![Artifacthub](https://img.shields.io/badge/ArtifactHub-STARTX_cluster--lasuite-8A2BE2.svg)](https://artifacthub.io/packages/search?ts_query_web=cluster+lasuite+startx)
 
+> **Superseded**: chart [suite](https://helm-repository.readthedocs.io/en/latest/charts/suite) replaces this chart. New installs use `suite`. This chart stays published for the existing La Suite roots until they move to `suite`; then it is retired.
+
 This helm chart is used to install the operator of [La Suite numerique](https://lasuite.numerique.gouv.fr) (lsn-operator v0.10.0: Docs, Drive and Messages, and an opt-in file scanner) at the cluster level
 and, optionally, to declare its `SuitePlatform` and its `Suite`.
 
@@ -21,7 +23,7 @@ more information on how to use these resources.
 - The S3 Secret of a `Suite` (`credentialsSecretRef`, default name `lasuite-s3`) is created outside Git, in the namespace of the `Suite`. This chart only refers to its name.
 - **Known gaps on OKD.** The Red Hat build of Keycloak operator (`rhbk-operator`) is only in the `redhat-operators` catalog, which OKD does not have: the managed Keycloak of a `SuitePlatform` has no operator to run it there.
   The community Keycloak operator (`community-operators`) is allowed by the values of `cluster-rhbk` (package, channel and catalog are values) and lsn-operator accepts either operator, but this combination is **untested**
-  (to be checked by lsn-socle, work package WP-0002, v0.12). CloudNativePG comes from `community-operators` on OKD, not from `certified-operators`: set `cnpgSource` (root) or `operator.subscription.operator.source.name` of `cluster-cloudnativedb` accordingly.
+  (to be checked by the La Suite platform team). CloudNativePG comes from `community-operators` on OKD, not from `certified-operators`: set `cnpgSource` (root) or `operator.subscription.operator.source.name` of `cluster-cloudnativedb` accordingly.
 - With Argo CD: manage only the operator install and the `SuitePlatform` and `Suite` resources, use **annotation** tracking (`argocd.resourceTrackingMethod: annotation`)
   and never name an Application after an app resource (`docs`, `drive`, `messages`, `filescanner`, `<suite>-valkey-*`): the operator creates everything below the custom resources, and the app charts
   set `app.kubernetes.io/instance` to the app name, which is the default tracking label of Argo CD, so a label tracked Application of the same name would claim and prune the objects of the operator.
