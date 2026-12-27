@@ -10,7 +10,13 @@
 {{- $wave := .wave | default "10" -}}
 {{- /* templated: true runs destinationNamespace and helm through tpl with {vars, Values}; unset, the strings are rendered as they are */ -}}
 {{- $ctx := dict "vars" ($.Values.application.vars | default dict) "Values" $.Values -}}
+{{- /* an Application of the AppProject lasuite always runs the guard of the La Suite root, whatever its helm string holds, and with the AppProject disabled too */ -}}
+{{- if eq $project "lasuite" }}{{- $_ := include "cluster-argocd.lasuiteGuard" $ctx }}{{- end }}
 {{- if .templated }}{{- $destinationNamespace = tpl $destinationNamespace $ctx -}}{{- end }}
+{{- /* the helm string, once; for the AppProject lasuite its EFFECT is checked: what is rendered holds the key values, a string, and nothing else (a trim marker or a line break that the guard did not see cannot add a key) */ -}}
+{{- $helmOut := "" -}}
+{{- if .helm }}{{- if .templated }}{{- $helmOut = tpl .helm $ctx -}}{{- else }}{{- $helmOut = .helm -}}{{- end }}{{- end }}
+{{- if and $helmOut (eq $project "lasuite") }}{{- $hp := get (fromYaml (printf "helm:%s" ($helmOut | nindent 2))) "helm" -}}{{- if or (not (kindIs "map" $hp)) (regexMatch "(?m)^(---|\\.\\.\\.)" $helmOut) (ne (len $hp) 1) (not (hasKey $hp "values")) (not (kindIs "string" (get $hp "values"))) -}}{{- fail (printf "application %s: the helm of an Application of the AppProject lasuite must render the key values, a string, and nothing else" $name) -}}{{- end }}{{- /* and what is rendered is the parsed object: the lines of the string that the guard counted are not the lines that are spliced */ -}}{{- $helmOut = dict "values" (get $hp "values") | toYaml -}}{{- end }}
 kind: Application
 apiVersion: argoproj.io/v1alpha1
 metadata:
@@ -18,7 +24,7 @@ metadata:
   namespace: {{ $namespace | quote }}
   labels:
     {{- include "cluster-argocd.labels" $ | nindent 4 }}
-    app.kubernetes.io/name: "{{- $name -}}-application"
+    app.kubernetes.io/name: {{ printf "%s-application" $name | quote }}
   annotations:
     {{- include "cluster-argocd.annotations" $ | nindent 4 }}
     argocd.argoproj.io/sync-wave: {{ $wave | quote }}
@@ -49,19 +55,24 @@ spec:
     {{- end }}
     {{- if .helm }}
     helm:
-      {{- if .templated }}
-      {{- tpl .helm $ctx | nindent 6 }}
-      {{- else }}
-      {{- .helm | nindent 6 }}
-      {{- end }}
+      {{- $helmOut | nindent 6 }}
     {{- end }}
   {{- if .syncPolicy }}
   syncPolicy:
+    {{- /* the AppProject lasuite renders the parsed object: the lines are exactly the ones that the guard judged */}}
+    {{- if eq $project "lasuite" }}
+    {{- fromYaml .syncPolicy | toYaml | nindent 4 }}
+    {{- else }}
     {{- .syncPolicy | nindent 4 }}
+    {{- end }}
   {{- end }}
   {{- if .ignoreDifferences }}
   ignoreDifferences:
+    {{- if eq $project "lasuite" }}
+    {{- fromYamlArray .ignoreDifferences | toYaml | nindent 4 }}
+    {{- else }}
     {{- .ignoreDifferences | nindent 4 }}
+    {{- end }}
   {{- end }}
 {{- end }}
 {{- end }}{{- end }}

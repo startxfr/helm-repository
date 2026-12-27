@@ -29,7 +29,7 @@ for c in "${charts[@]}"; do
   forced=()
   if [[ -z "${NO_FORCED:-}" ]]; then
     # keys switched on: top level mappings with `enabled: false` in BOTH versions of the chart, minus FORCED_SKIP
-    mapfile -t forced < <(python3 - "$tmp/old/charts/$c/values.yaml" "$tmp/new/charts/$c/values.yaml" "$c" "${FORCED_SKIP:-}" <<'PY'
+    mapfile -t forced < <(python3 -I - "$tmp/old/charts/$c/values.yaml" "$tmp/new/charts/$c/values.yaml" "$c" "${FORCED_SKIP:-}" <<'PY'
 import sys, yaml
 def off(p):
     try: v = yaml.safe_load(open(p)) or {}

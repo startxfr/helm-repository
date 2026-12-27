@@ -35,13 +35,11 @@ argocd_project:
           kind: '*'
       roles: 
       - name: admin
-        description: All privileges to group admin in project
+        description: All privileges to the group system:cluster-admins in the project
         policies:
-        - p, proj:startx-argocd:admin, *, *, */*, allow
-        - g, system:cluster-admins, role:admin
+        - p, proj:startx-argocd:admin, *, *, startx-argocd/*, allow
         groups:
         - system:cluster-admins
-        - admin
 application:
   enabled: false
   list: 

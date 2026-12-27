@@ -7,6 +7,7 @@
 set -uo pipefail
 export LC_ALL=C
 export FIXTURE_REAL_GPG=yes FIXTURE_S3=yes
+export FIXTURE_REMOTES=yes
 source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
 # never stop an agent that is not the temporary one: the keyring of the owner must stay untouched
 cleanup() { [[ "${GNUPGHOME:-}" == "$W"/* ]] && gpgconf --kill all >/dev/null 2>&1; rm -rf "$W"; }
@@ -20,9 +21,12 @@ fpr_of() { gpg --batch --with-colons --fingerprint --list-secret-keys "$1" 2>/de
 gen "Release Owner <owner@example.com>"; gen "Other Maintainer <other@example.com>"
 OWNER=$(fpr_of owner@example.com); OTHER=$(fpr_of other@example.com)
 check "[[ \"$OWNER\" =~ ^[0-9A-F]{40}\$ && \"$OTHER\" =~ ^[0-9A-F]{40}\$ && \"$OWNER\" != \"$OTHER\" ]]" "two distinct throw-away keys were generated in the temporary keyring"
+# the tag is verified by gpgv against the docs/pgp_keys.asc of the repository (releaseTagVerify): it holds the two throw-away public keys
+gpg --batch --armor --export "$OWNER" "$OTHER" > "$W/keys.asc"; export FIXTURE_PGP_KEYS="$W/keys.asc"
 
 release() { RELEASE_ALL=true VERSION=21.3.2 DESC="full" run routerRelease release auto; }
 pin() { sed -i "s/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY=\"$1\"/" "$W/repo/.tools/config"; G commit -q -am "pin the tag key"; }
+rc_of_tag() { run "$@" > "$W/outv" 2>&1; echo $?; }
 validsig() { G verify-tag --raw "$1" 2>&1 | awk '/VALIDSIG/ {print $NF}' | tail -1; }
 
 # 1. key named by git user.signingkey (no pin): the tag is signed by the owner, verifies, and the fingerprint is printed first
@@ -39,6 +43,12 @@ mkrepo; reset_logs; pin "$OWNER"
 release > "$W/out2" 2>&1; rc=$?
 check "[[ $rc -eq 0 ]] && [[ \"\$(validsig 21.3.2)\" == \"$OWNER\" ]]" "a fingerprint pinned in .tools/config signs the tag (rc=$rc)"
 
+# 2b. the read-only verb checks the same tag; a tag whose text was changed after the signature (same signature block) is refused
+rc=$(rc_of_tag routerVerifyTag 21.3.2); check "[[ $rc -eq 0 ]] && grep -q 'good signature of $OWNER' '$W/outv'" "verify-tag accepts the tag that the release made (rc=$rc)"
+raw=$(G cat-file tag 21.3.2); tampered=${raw/$'\n\n'/$'\n\nTAMPERED '}
+G update-ref refs/tags/21.3.2 "$(printf '%s\n' "$tampered" | G hash-object -t tag -w --stdin)"
+rc=$(rc_of_tag routerVerifyTag 21.3.2); check "[[ $rc -ne 0 ]] && grep -q 'no single good signature' '$W/outv'" "a tag whose text was changed after it was signed is refused (rc=$rc)"
+
 # 3. a tag signed by ANOTHER key of the same keyring is refused: a wrapper makes gpg sign with the other key whatever git asks
 mkrepo; reset_logs; pin "$OWNER"
 cat > "$W/bin/gpg" <<S
@@ -52,7 +62,24 @@ S
 chmod +x "$W/bin/gpg"
 release > "$W/out3" 2>&1; rc=$?
 rm -f "$W/bin/gpg"
-check "[[ $rc -ne 0 ]] && grep -q 'signed by $OTHER, not by $OWNER' '$W/out3' && [[ -z \"\$(G tag -l 21.3.2)\" ]] && [[ \$(calls '$W/push.log') -eq 0 ]]" "a tag signed by another key of the keyring is refused, deleted and not pushed"
+check "[[ $rc -ne 0 ]] && grep -q 'signed by $OTHER, not by $OWNER' '$W/out3' && [[ -z \"\$(G tag -l 21.3.2)\" ]] && grep -q 'the local tag 21.3.2 was removed' '$W/out3' && [[ \$(calls '$W/push.log') -eq 0 ]]" "3a. readable remotes without that tag: a tag signed by another key of the keyring is refused, deleted and not pushed"
+
+# 3b. the same wrong signature while a remote cannot be read at that moment (the wrapper breaks the gitlab remote when it signs, after the checks
+# of the start): the tag is refused and never pushed, but it is LEFT IN PLACE with the printed message, nothing is decided from a doubt
+# (owner decision of 2026-12-18: releaseTagDropOwn removes only a tag that every remote could be read and none has)
+mkrepo; reset_logs; pin "$OWNER"
+cat > "$W/bin/gpg" <<S
+#!/usr/bin/env bash
+args=()
+[[ " \$* " == *" -bsau "* ]] && swap=yes || swap=no
+[[ "\$swap" == yes ]] && "$REALGIT" -C "$W/repo" remote set-url gitlab "$W/no-such-remote.git"
+for a in "\$@"; do [[ "\$swap" == yes && "\$a" == "$OWNER" ]] && a="$OTHER"; args+=("\$a"); done
+exec "$REALGPG" "\${args[@]}"
+S
+chmod +x "$W/bin/gpg"
+release > "$W/out3b" 2>&1; rc=$?
+rm -f "$W/bin/gpg"
+check "[[ $rc -ne 0 ]] && grep -q 'signed by $OTHER, not by $OWNER' '$W/out3b' && grep -q 'cannot read the tags of gitlab: the local tag 21.3.2 is left in place' '$W/out3b' && [[ -n \"\$(G tag -l 21.3.2)\" ]] && [[ \$(calls '$W/push.log') -eq 0 ]]" "3b. a remote that cannot be read: the same tag is refused, LEFT IN PLACE with the message, and not pushed"
 
 # 4. stops before anything is bumped: unknown key, no key at all, a pin that is not a fingerprint
 mkrepo; reset_logs; G config user.signingkey "0123456789ABCDEF0123456789ABCDEF01234567"

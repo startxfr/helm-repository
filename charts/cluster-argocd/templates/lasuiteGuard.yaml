@@ -1,0 +1,20 @@
+{{- /*
+Renders nothing. It runs the guard of the La Suite root (templates/_lasuite.tpl) whenever the values are the ones of that root, so that the guard also runs when
+argocd_project.enabled and application.enabled are both false (the root would then render nothing, and its parent Application would prune every child). The root
+is recognised by one of: application.vars set (whatever the switches, the project names and the helm text say), an AppProject named lasuite, or an Application whose name
+starts with lasuite-. The guard always runs for the root. The guard requires application.enabled and argocd_project.enabled
+to be true, and the set of the 15 Applications of the root.
+*/ -}}
+{{- $isLaSuite := false -}}
+{{- range ((.Values.argocd_project | default dict).list | default list) -}}
+{{- if eq (toString (.name | default "")) "lasuite" -}}{{- $isLaSuite = true -}}{{- end -}}
+{{- end -}}
+{{- range ((.Values.application | default dict).list | default list) -}}
+{{- if hasPrefix "lasuite-" (toString (.name | default "")) -}}{{- $isLaSuite = true -}}{{- end -}}
+{{- end -}}
+{{- $vars := ((.Values.application | default dict).vars | default dict) -}}
+{{- if $vars -}}{{- $isLaSuite = true -}}{{- end -}}
+{{- range $k := list "platformNamespace" "suiteNamespace" "platformName" -}}
+{{- if hasKey $vars $k -}}{{- $isLaSuite = true -}}{{- end -}}
+{{- end -}}
+{{- if $isLaSuite -}}{{- $_ := include "cluster-argocd.lasuiteGuard" (dict "vars" $vars "Values" $.Values) -}}{{- end -}}

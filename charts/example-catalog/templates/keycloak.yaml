@@ -35,12 +35,11 @@ spec:
       - username: "admin"
         firstName: "User"
         lastName: "ADMIN"
-        email: "cl+admin@startx.fr"
         enabled: True
         emailVerified: True
         credentials:
           - type: "password"
-            value: "secretdemerde"
+            value: {{ required "demo.keycloak.adminPassword is required when demo.keycloak is enabled: the chart sets no default password" .adminPassword | quote }}
         realmRoles:
           - "offline_access"
           - "uma_authorization"
@@ -95,7 +94,6 @@ spec:
       app: "{{- $namespace -}}"
   user:
     username: "{{- $scope -}}_user"
-    email: cl+{{- $scope -}}@startx.fr
     firstName: Demo
     lastName: USER
     enabled: true
@@ -120,7 +118,6 @@ spec:
       app: "{{- $namespace -}}"
   user:
     username: "{{- $scope -}}_admin"
-    email: cl+{{- $scope -}}_admin@startx.fr
     firstName: Demo
     lastName: ADMIN
     enabled: true

@@ -33,6 +33,9 @@ app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
 {{-  if eq .type "htpasswd" -}}
      identity : {{ .name | default "default-htpasswd" }}_auth
          type : HTPasswd
+{{- if .htpasswdContent }}
+      warning : htpasswdContent is kept in clear in the Helm release and in the ArgoCD manifests, use existingSecret or externalSecret instead
+{{- end }}
 {{- else if eq .type "ldap" -}}
      identity : {{ .name | default "default-ldap" }}_auth
          type : LDAP

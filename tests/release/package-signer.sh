@@ -7,6 +7,7 @@
 set -uo pipefail
 export LC_ALL=C
 export FIXTURE_REAL_GPG=yes FIXTURE_REAL_HELM=yes FIXTURE_S3=yes
+export FIXTURE_REMOTES=yes
 source "$(dirname "${BASH_SOURCE[0]}")/fixture.sh"
 cleanup() { [[ "${GNUPGHOME:-}" == "$W"/* ]] && gpgconf --kill all >/dev/null 2>&1; rm -rf "$W"; }
 trap cleanup EXIT
@@ -34,6 +35,9 @@ setup() { # ring uid pin docs-fingerprints...
 }
 release() { run routerChartRelease demo auto 21.3.2 "signed"; }
 bumped() { [[ "$(G rev-list --count HEAD)" -gt 2 ]]; }
+# mkrepo writes r in its remote loop: a setup that names its ring r keeps it (the signing setup had its ring name overwritten by that loop)
+keepscope() { local r=keep; mkrepo; [[ "$r" == keep ]]; }
+check keepscope "mkrepo keeps the ring name r of its caller (the remote loop writes r)"
 
 # 1. several keys in the keyring, only one has the user id and it is the pinned one: the package is signed by it and verified
 setup several owner@example.com "$OWNER" "$OWNER" "$OTHER"

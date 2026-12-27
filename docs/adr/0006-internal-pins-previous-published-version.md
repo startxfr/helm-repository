@@ -36,7 +36,7 @@ pass) the whole chain stopped, and a complete rebuild from a clean checkout was 
   version: level 0 as `21.4.0`, publish, level 1 as `21.4.1` (its pins resolve to `21.4.0`), publish, level 2 as
   `21.4.2` (pins on `21.4.0`/`21.4.1`), publish. The index of the repository must list a round before the next round
   starts, otherwise the tool refuses (nothing published to pin); the publication between rounds (`make publish`) merges
-  `devel` into `master` and pushes both each time. The literal commands are in `/new-major-release`.
+  `devel` into `master` and pushes both each time. The literal commands are in `/new-major-line`.
   Charts of different levels then carry different versions until the next full release (ADR-0001 already allows it).
 - The index is the one served by the dependency `repository` (`.../21/index.yaml`). When it cannot be downloaded the
   tool stops with exit code 2 and changes nothing: it never falls back to the versions of the local tree.

@@ -6,7 +6,7 @@ description: Helm chart used to configure ArgoCD using the openshift gitops oper
 # Helm chart application
 type: application
 # Version of this helm chart (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release guidelines)
-version: 21.3.501
+version: 21.3.502
 # Version name of the CRW operator (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release history)
 appVersion: "1.22.6"
 # Icon of this helm-chart
@@ -39,12 +39,12 @@ maintainers:
 dependencies:
   - name: project
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.475"
+    version: "21.3.501"
     alias: project
     condition: project.enabled
   - name: operator
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.470"
+    version: "21.3.501"
     alias: operator
     condition: operator.enabled
 
@@ -77,6 +77,8 @@ annotations:
       description: "La Suite numerique root: enrolment of the platform and Suite namespaces for lsn-operator v0.11 (lsn-operator ADR-0028): RoleBinding lsn-operator-tenant (Prune=false) in both, label lasuite.startx.fr/tenant-of on the Suite namespace, ignoreDifferences of the Pod Security keys the operator sets on the Suite namespace. A guard (templates/_lasuite.tpl, in every Application of the root and in the AppProject named lasuite, option guard: true for that project only) validates application.vars and freezes the perimeter of the root: one AppProject named lasuite with the stable index as only source, the cluster resource whitelist and the roles of the chart, literal in-cluster destinations (the exact operator namespace lasuite-operator, the fixed namespaces of the operators and lasuite-* names), every Application in it, on the stable index and on the cluster of the instance, argocdNamespace equal to the namespace of the Applications, no other render switch on. Inert under the operator v0.10.0 that the root still installs, but creating the RoleBindings needs the right to bind the ClusterRole (README: check it once the namespace exists). Needs helm 3.14 or newer"
     - kind: changed
       description: "La Suite numerique root: the render now fails on an undeclared name in application.vars, on a value that is not a string or holds a character other than printable ASCII, a quote, a brace or a backslash, on an s3Endpoint that is not https with a DNS name of at least three labels (an IP address, a numeric host, a local or cluster name or port 0 is refused), on a cnpgSource other than certified-operators or community-operators, on a platform or Suite namespace that is not ordinary and inside the destinations of the AppProject, on destinations that are not exact or lasuite-* names, on an AppProject that has another key, another source, whitelist or role than the chart, on a second AppProject, on an Application of another project, repository or cluster, on a render switch that is on, and when argocdNamespace is not the namespace of the Applications. Any AppProject named lasuite now runs this guard: a compatibility change for anyone who has a project of that name in another root of this chart, which must be renamed. The project role admin of the AppProject lasuite is given to the group system:cluster-admins only: the bare OpenShift group admin is removed. Every Application must be a Helm repository source with an exact chart version (source.chart and source.rev, no source.path) on the stable index, and all 15 use FailOnSharedResource. argocdNamespace cannot be one of the five fixed namespaces of the root (rhcertmanager-operator, default-cloudnativedb, opensearch-operator, openshift-cluster-node-tuning-operator, openshift-marketplace), cert-manager*, cnpg-system, olm, operators, openshift-operators or openshift-gitops-operator. s3SecretName must be an RFC 1123 name, bucketPrefix and s3Region are length capped. The operator namespace is the fixed lasuite-operator, no longer a variable, and must be created by an administrator before the first sync, as must the other namespaces of the root (README: a user allowed to create projects can create them first and Argo CD adopts them). The AppProject destinations are literal, no longer taken from application.vars, and the destination openshift-gitops and the source wildcard of the bucket are removed. The six namespaces of the root carry Prune=false and Delete=false (an Application deleted with the cascade no longer deletes them). An empty cnpgSource falls back to certified-operators. Pass application.vars from a values file or valuesObject, never as an Argo CD parameter"
+    - kind: changed
+      description: "La Suite numerique root: the guard also refuses an Application that is not what the file writes (a name that is not a DNS label, a chart other than the five, a rev with a leading zero, a helm string with a key other than values or a template action other than .vars.NAME, a destinationNamespace outside the namespaces of the root, a syncPolicy without CreateNamespace=false and FailOnSharedResource=true or with an option or a key outside a closed list, an ignoreDifferences other than the shipped entries, any line break other than LF in them), renders the syncPolicy and the ignoreDifferences from the parsed object, refuses an s3Endpoint with a path and an argocdNamespace that starts with openshift other than openshift-gitops; each of the 15 Applications is frozen whole by a sha256 table in the chart (chart, rev, destination, wave, helm text, sync policy: only application.vars and the order stay free, and none of the 15 can be dropped or switched off with application.enabled); the guard always runs when application.vars is set, so application.vars is the variables of this root only; s3Endpoint is now a required variable with no placeholder default, so a values author cannot add a values key such as a ClusterRoleBinding to cluster-admin through a project subchart, nor move a text onto another chart; every Application of the AppProject lasuite now runs the guard and needs a syncPolicy and a destinationNamespace; the s3Endpoint also refuses a query, a fragment, *.localdomain and *.home.arpa"
     - kind: changed
       description: "The default OpenShift GitOps operator moves to the gitops-1.22 channel, v1.22.6 (appVersion 1.22.6)"
     - kind: added

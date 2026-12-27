@@ -1,0 +1,18 @@
+# Generic example for cluster-auth: one htpasswd identity provider whose Secret already exists in the namespace openshift-config,
+# and the default login, errors and providers templates. Create the Secret apart (see the README, section "Htpasswd users"),
+# for example with: oc create secret generic example-htpasswd-htpasswd-auth --from-file=htpasswd=<file> -n openshift-config
+# see values.yaml for explanation on each params
+context:
+  scope: example
+  cluster: default
+  environment: infra
+  component: auth
+  app: example-auth
+  version: "4.21.19"
+auth:
+  enabled: true
+  namespace: openshift-config
+  authBackend:
+    - name: example-htpasswd
+      type: htpasswd
+      existingSecret: true

@@ -6,7 +6,7 @@ description: Helm chart used to configure Couchbase cluster using Couchbase Auto
 # Helm chart application
 type: application
 # Version of this helm chart (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release guidelines)
-version: 21.3.501
+version: 21.3.507
 # Version name of the couchbase operator (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release history)
 appVersion: "2.9.2"
 # Icon of this helm-chart
@@ -41,12 +41,12 @@ maintainers:
 dependencies:
   - name: project
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.475"
+    version: "21.3.501"
     alias: project
     condition: project.enabled
   - name: operator
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.470"
+    version: "21.3.501"
     alias: operator
     condition: operator.enabled
 
@@ -75,6 +75,8 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: security
+      description: "BREAKING: the chart no longer sets a password. The administrator of the cluster (cluster.list[].admin.password, required when admin.username is set) and the users (clusterRbac.users[].password, required for each user) have no default and no published password now: a missing or empty password fails the render and names the key, and a username without a password now fails the render (it used to render no Secret silently). The registry password is empty in the values files and is not checked by this chart. The demo values carried published passwords, which are public in git and in the packages: rotate them, set your own values, and change the password on the Couchbase cluster in the same maintenance window as the upgrade (README section Procedures, Passwords)"
     - kind: changed
       description: "Align all charts to v21.3.370"
-  artifacthub.io/containsSecurityUpdates: "false"
+  artifacthub.io/containsSecurityUpdates: "true"

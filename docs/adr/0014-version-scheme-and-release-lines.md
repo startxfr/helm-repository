@@ -85,7 +85,7 @@ Facts used here (Red Hat documentation, read on 2026-12-13 through a web search;
    | Skill | Use |
    | ----- | --- |
    | `release-chart` | patch release of one chart |
-   | `release-class` | patch release of one class of charts: cluster, chaos (with the umbrella), example, core (project, operator, sxapi, unifai); `CLASS=` in the Makefile and the cli, with the pin rounds when project or operator are in the class |
+   | `release-type` | patch release of a batch of charts by waves, named `release-type` and `GROUP=` (owner decision of 2026-12-18: the first draft of this table used another name and another parameter): `GROUP=all`, `core`, `cluster`, `example` or `chaos` (core is project, operator, sxapi, unifai; cluster, chaos with the umbrella, example); each chart is released one version above its highest dependency released in the same batch, and at V (the base) when it has none, because a pin is strictly below the version of its chart (ADR-0006); a publication between two waves; the open batch is the committed file `.tools/release-batch`, written in the release commit of the first wave and removed by `make release-close` in the commit that writes `.tools/repo-release`; `make release-close` accepts exactly the computed set and writes the highest version of the batch in `.tools/repo-release`, a group never does, and a single-chart release writes its own version in its release commit (rules approved by the owner on 2026-12-18) |
    | `release-all` | patch release of every chart |
    | `new-minor-wave` | a new MINOR in a line, in rounds by level |
    | `new-major-line` | opens line 22 or 500, with the maintenance branches (5) and the `kubeVersion` minimum (6); replaces `new-major-release`, which describes a CI that no longer exists |

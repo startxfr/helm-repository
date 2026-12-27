@@ -134,6 +134,15 @@ argocd_export:
 argocd_project:
   # enable deployment of argocd_project
   enabled: false
+  # Extra groups bound to the role admin of every AppProject of the list (default: none). The role admin of the generated projects holds
+  # every right of Argo CD on the project (applications, logs, exec...), and these projects allow every destination and every cluster
+  # resource: a group listed here is close to cluster-admin through Argo CD. Add a group only after checking who can join it
+  # (oc get group <name>). A name holds letters, digits and the characters . _ @ - only (no colon, comma, space or quote), at most
+  # 253 characters, and is never edit (the default role of this Argo CD, which every user holds). Not allowed with the AppProject lasuite
+  # BREAKING (from this version): the generated projects no longer give the role admin to the group admin; a member of admin who is
+  # not in system:cluster-admins loses its Argo CD rights on them: check oc get group admin and argocd-rbac-cm, and list here a group
+  # that must keep them
+  adminGroups: []
   # List of argocd_project to configure
   list: []
     #   # Name of the argocd_project configuration
@@ -190,12 +199,10 @@ argocd_project:
     #     # Role short name
     #   - name: default
     #     # Role description
-    #     description: Read-only privileges to group default in .{{- $name -}} project
-    #     # Role policy
+    #     description: Read-only privileges to group default in the project
+    #     # Role policies: the subject is always proj:<project>:<role>, the object <project>/<application>
     #     policies:
-    #     - g, default, role:readonly
-    #     - p, role:default, *, get, .*/*, allow
-    #     - p, proj:default:admin, *, *, */*, allow
+    #     - p, proj:default:default, applications, get, default/*, allow
     #     # Role goup mapping
     #     groups:
     #     - default

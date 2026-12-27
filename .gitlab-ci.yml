@@ -4,7 +4,7 @@
 # Branch behaviour (release, publish and propagate are MANUAL since 2026-11: a push to master or stable must never
 # start a full release by itself, see docs/adr/0001 and 0004; release and publish are done from a maintainer session):
 #   devel          → validate (test-all: helm template + lint on every chart)
-#   master/stable  → release-all (version bump, commit [skip ci], S3 upload)
+#   master/stable  → release-oneshot (version bump, commit [skip ci], S3 upload, merge to stable, tag, push)
 #                    publish (Helm index regeneration + S3 sync)
 #                    propagate (auto-merge to master-4.x / stable-4.x branches;
 #                               creates a MR on conflict instead of failing)
@@ -43,7 +43,7 @@ default:
     # Helm (latest stable)
     - curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
 
-    # Git identity for commits created by make release-all
+    # Git identity for commits created by make release-oneshot
     - git config --global user.name "GitLab CI"
     - git config --global user.email "ci@startx.fr"
 
@@ -86,7 +86,7 @@ validate:
 release:
   stage: release
   script:
-    # Inject [skip ci] into every commit created by make release-all so the
+    # Inject [skip ci] into every commit created by make release-oneshot so the
     # pushed commit does not trigger a new CI pipeline.
     - |
       cat > .git/hooks/prepare-commit-msg << 'ENDHOOK'
@@ -95,7 +95,7 @@ release:
       sed -i "1s/$/ [skip ci]/" "$1"
       ENDHOOK
       chmod +x .git/hooks/prepare-commit-msg
-    - make release-all
+    - make release-oneshot
   rules:
     - if: '$CI_COMMIT_BRANCH == "master"'
       when: manual

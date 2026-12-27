@@ -6,7 +6,7 @@ description: Helm chart used to configure a Red Hat Quay registry at the cluster
 # Helm chart application
 type: application
 # Version of this helm chart (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release guidelines)
-version: 21.3.501
+version: 21.3.504
 # Version name of the quay operator (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release history)
 appVersion: "3.18.0"
 # Icon of this helm-chart
@@ -43,32 +43,32 @@ maintainers:
 dependencies:
   - name: project
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.475"
+    version: "21.3.501"
     alias: project
     condition: project.enabled
   - name: operator
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.470"
+    version: "21.3.501"
     alias: operator
     condition: operator.enabled
   - name: operator
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.470"
+    version: "21.3.501"
     alias: operatorsec
     condition: operatorsec.enabled
   - name: cluster-crunchy
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.470"
+    version: "21.3.501"
     alias: crunchy
     condition: crunchy.enabled
   - name: cluster-cloudnativedb
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.470"
+    version: "21.3.501"
     alias: cloudnativedb
     condition: cloudnativedb.enabled
   - name: cluster-percona
     repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
-    version: "21.3.470"
+    version: "21.3.501"
     alias: percona
     condition: percona.enabled
 
@@ -103,6 +103,8 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: security
+      description: "BREAKING for the installs that set quay.db.creds or quay.redis.creds without a password: their Secrets were rendered with a published default password, which is public. The chart sets no default now: a missing or empty password fails the render and names the key, and the schema also refuses creds without a password when redis is disabled. The two Secrets are informational copies: Quay reads database.quay.password. If the database user has its own password, set quay.db.creds.password to it and rotate nothing; otherwise rotate the database user and its root user in one maintenance window with the upgrade (README section Database and Redis credentials)"
     - kind: security
       description: "The admin Secret <app>-adminuser no longer has a default password: values.yaml and the startx values files no longer set the published password mysecret123, and the Secret is rendered only when quay.admin.password is set (a notice says so otherwise). Upgrading from a release that rendered it deletes that informational Secret (nothing reads it): change the Quay super user password if you used the published one, and create the first super user through the API with a password of your own"
     - kind: fixed

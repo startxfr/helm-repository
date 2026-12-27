@@ -119,9 +119,8 @@ vms:
         users:
           - name: admin
             primary_group: root
-            lock_passwd: false
-            # demo user password is : admin123
-            passwd: $6$rounds=4096$EsonsH3w1NVzaDem$w4CMlcvte6Ef.nJA95euy12/YvA.h2JWKuNbB9kXNfzQH.YpfpuKxPEBby2cvTHdjFpD0xFbHx9S.sm58jmwQ0
+            lock_passwd: true
+            # no password is set: to log in with a password, put a hash of your own (openssl passwd -6) in passwd, and set lock_passwd to false
             sudo: ALL=(ALL) NOPASSWD:ALL
             # ssh_authorized_keys:
             #   - ssh-rsa XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX

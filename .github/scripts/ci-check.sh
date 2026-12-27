@@ -3,7 +3,9 @@
 # a laptop, in GitHub Actions (.github/workflows/ci.yml) and later in GitLab CI.
 #
 # Usage:
-#   .github/scripts/ci-check.sh static                   JSON schemas, docs/charts copies, misspellings, internal pins < chart version
+#   .github/scripts/ci-check.sh static                   JSON schemas, docs/charts copies, misspellings, internal pins < chart version,
+#                                                        no http:// repository in the dependencies of a chart
+#                                                        every GitHub Action of .github/workflows pinned by a full commit SHA, its tag in a comment
 #   .github/scripts/ci-check.sh charts ["pattern ..."]   helm lint + helm template of the matching charts (default: all)
 #   .github/scripts/ci-check.sh argocd                   render and lint the values-app files and check the ArgoCD examples
 #   .github/scripts/ci-check.sh schema                   values.yaml keys missing from values.schema.json (blocking;
@@ -44,7 +46,7 @@ log() { printf '%s\n' "$*"; }
 check_schemas() {
     local f bad=0
     for f in charts/*/values.schema.json; do
-        python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" 2>/dev/null || { log "FAIL schema is not valid JSON: $f"; bad=1; }
+        python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" 2>/dev/null || { log "FAIL schema is not valid JSON: $f"; bad=1; }
     done
     [[ $bad -eq 0 ]] && log "ok   every values.schema.json is valid JSON"
     return $bad
@@ -101,12 +103,40 @@ check_spelling() {
     log "ok   no misspelling in the lines added since $base"
 }
 
+# Offline: no dependency of a chart is fetched over plain http:// (charts/*/Chart.yaml dependencies[], .github/scripts/dependency-repos.py)
+check_dependency_repos() {
+    local out
+    if out=$(python3 -I .github/scripts/dependency-repos.py charts 2>&1); then log "ok   no http:// repository in the dependencies of the charts"; return 0; fi
+    log "FAIL dependencies of the charts fetched over plain http:"; head -40 <<<"$out"; return 1
+}
+
+# Offline: every action of the workflows is pinned by a full commit SHA (40 lowercase hex) with its tag in a trailing comment:
+#   uses: owner/repo[/path]@<sha> # vX.Y.Z. A uses: line of another form (a tag, a branch, a local or docker action) is a failure, and no uses: line at all is a failure.
+check_actions_pinned() {
+    local f line n=0 bad=0
+    for f in .github/workflows/*.yml .github/workflows/*.yaml; do
+        [[ -f "$f" ]] || continue
+        while IFS= read -r line; do
+            n=$((n + 1))
+            if [[ ! "$line" =~ ^[[:space:]]*(-[[:space:]]+)?uses:[[:space:]]+[A-Za-z0-9._/-]+@[0-9a-f]{40}[[:space:]]+#[[:space:]]v[0-9]+\.[0-9]+\.[0-9]+[[:space:]]*$ ]]; then
+                log "FAIL $f: an action is not pinned by a full commit SHA with its tag in a comment: $line"
+                bad=1
+            fi
+        done < <(grep -E '^[[:space:]]*(-[[:space:]]+)?uses:' "$f")
+    done
+    [[ $n -gt 0 ]] || { log "FAIL no uses: line in .github/workflows (nothing to check)"; return 1; }
+    [[ $bad -eq 0 ]] || return 1
+    log "ok   $n uses: line(s) of .github/workflows pinned by a full commit SHA, tag in a comment"
+}
+
 static() {
     local rc=0
     check_schemas || rc=1
     check_docs || rc=1
     check_spelling || rc=1
     check_pins || rc=1
+    check_dependency_repos || rc=1
+    check_actions_pinned || rc=1
     return $rc
 }
 
@@ -181,7 +211,7 @@ check_argocd() {
     for f in charts/cluster-argocd/values-app-*.yaml; do
         name=${f##*/}
         if ! helm template argocd-ci "$tmp/cluster-argocd" -f "$f" >"$tmp/out.yaml" 2>"$tmp/err.log"; then
-            log "FAIL $name: helm template failed: $(tail -1 "$tmp/err.log")"; rc=1; continue
+            log "FAIL $name: helm template failed: $(grep -m1 '^Error' "$tmp/err.log" | cut -c1-300 || true)"; rc=1; continue
         fi
         # helm lint is stricter than helm template (a duplicate document separator is refused by lint only)
         if ! helm lint "$tmp/cluster-argocd" -f "$f" >"$tmp/lint.log" 2>&1; then
@@ -203,9 +233,16 @@ check_argocd() {
         done <"$tmp/apps.tsv"
         [[ $n -gt 0 ]] || { log "FAIL $name: no Application is rendered"; rc=1; }
     done
-    # the root of La Suite numerique (it has defaults for its variables) must lint too
-    if ! helm lint "$tmp/cluster-argocd" -f charts/cluster-argocd/values-aoa-lasuite.yaml >"$tmp/lint.log" 2>&1; then
+    # the root of La Suite numerique must lint and render. helm lint reports a refusal of its guard (a stale table of the frozen entries, a moved pin, a missing
+    # variable) as an INFO line and exits 0, so the "Fail:" lines of the lint are refused too, and the root is rendered. s3Endpoint has no default: a test value is given
+    root_vars=(--set-string application.vars.s3Endpoint=https://s3.example.test)
+    if ! helm lint "$tmp/cluster-argocd" -f charts/cluster-argocd/values-aoa-lasuite.yaml "${root_vars[@]}" >"$tmp/lint.log" 2>&1; then
         log "FAIL values-aoa-lasuite.yaml: helm lint failed: $(grep -m1 'ERROR' "$tmp/lint.log")"; rc=1
+    elif grep -q 'Fail:' "$tmp/lint.log"; then
+        log "FAIL values-aoa-lasuite.yaml: helm lint ran the guard of the root and it refused (exit code 0, INFO line): $(grep -m1 'Fail:' "$tmp/lint.log" | cut -c1-300)"; rc=1
+    fi
+    if ! helm template lasuite-ci "$tmp/cluster-argocd" -f charts/cluster-argocd/values-aoa-lasuite.yaml "${root_vars[@]}" >/dev/null 2>"$tmp/err.log"; then
+        log "FAIL values-aoa-lasuite.yaml: helm template failed: $(grep -m1 '^Error' "$tmp/err.log" | cut -c1-300 || true)"; rc=1
     fi
     for f in charts/*/examples/argocd/*.yaml; do
         if ! yq e '.' "$f" >/dev/null 2>"$tmp/err.log"; then log "FAIL $f does not parse: $(head -1 "$tmp/err.log")"; rc=1; continue; fi
@@ -215,7 +252,7 @@ check_argocd() {
         done < <(yq e 'select(.kind == "Application" and ((.spec.source.chart // "") != "")) | .spec.source.targetRevision' "$f" 2>/dev/null)
     done
     # every values file named in a valueFiles list (examples and values-app files) must exist in the chart the Application reads
-    python3 - >"$tmp/valuefiles.log" <<'PY' || rc=1
+    python3 -I - >"$tmp/valuefiles.log" <<'PY' || rc=1
 import glob, os, sys
 import yaml
 bad = 0
@@ -239,7 +276,7 @@ PY
     [[ -s "$tmp/valuefiles.log" ]] && cat "$tmp/valuefiles.log"
     # every ArgoCD example must be a well formed Application, AppProject or Kustomization: the keys the Argo CD CRDs require and nothing
     # misplaced (a lost line break once glued a finalizer to the spec: the Application had no spec and the examples still parsed)
-    python3 - >"$tmp/structure.log" <<'PY' || rc=1
+    python3 -I - >"$tmp/structure.log" <<'PY' || rc=1
 import glob, os, re, sys
 import yaml
 bad = 0

@@ -99,7 +99,25 @@
                     "type": "boolean"
                 },
                 "list": {
-                    "type": "array"
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "admin": {
+                                "type": "object",
+                                "properties": {
+                                    "username": {
+                                        "type": "string"
+                                    },
+                                    "password": {
+                                        "type": "string",
+                                        "minLength": 1,
+                                        "description": "Password of the administrator: no default, no strength check, set it yourself (required when admin.username is set)"
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -113,7 +131,20 @@
                     "type": "array"
                 },
                 "users": {
-                    "type": "array"
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "name": {
+                                "type": "string"
+                            },
+                            "password": {
+                                "type": "string",
+                                "minLength": 1,
+                                "description": "Password of the user: no default, no strength check, set it yourself"
+                            }
+                        }
+                    }
                 }
             }
         },
