@@ -252,3 +252,4 @@ starts at its first release, above 21.3.508.
 | 21.3.473 | 2026-12-13 | Security: lsn-operator v0.10.0 (results of its security audit, with the known limits that remain until v0.11: see its release notes), catalog pinned by digest, startingCSV lsn-operator.v0.10.0 |
 | 21.3.474 | 2026-12-13 | Default Suite 2027.1.0-alpha.12 (signed from main); move existing Suites before an operator from v0.11 |
 | 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
+| 21.3.509 | 2026-12-28 | First release of chart suite: the La Suite root and its 15 Applications, the continuation of cluster-lasuite; the parents of the root move here from cluster-argocd |
