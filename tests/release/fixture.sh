@@ -105,7 +105,7 @@ mkrepo() {
   # a new repository is a new bucket: a release uploads packages that a published object of an earlier test (other bytes, same name) would refuse
   if [[ -n "${FAKE_S3_DIR:-}" ]]; then rm -rf "$FAKE_S3_DIR"; mkdir -p "$FAKE_S3_DIR/sx-helm-repository-prod"; fi
   rm -rf "$W/repo"; mkdir -p "$W/repo/.tools" "$W/repo/charts/demo/templates" "$W/repo/charts/other" "$W/repo/docs/charts" "$W/repo/docs/repos/stable" "$W/repo/.reposync/stable" "$W/repo/.reposync/21"
-  for f in cli cli-s3 config bump-pins.py history-prune.py index-guard.py release-status.py vendor-verify.py; do cp "$ROOT/.tools/$f" "$W/repo/.tools/$f"; done
+  for f in cli cli-s3 config bump-pins.py history-prune.py index-guard.py release-status.py vendor-verify.py dependency-repos.py; do cp "$ROOT/.tools/$f" "$W/repo/.tools/$f"; done
   # the tests build their own keys: no package signing and no pinned key unless a test asks for them
   sed -i 's/^SXHELM_SIGN=.*/SXHELM_SIGN="disabled"/; s/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY=""/' "$W/repo/.tools/config"
   echo 21.3.1 > "$W/repo/.tools/repo-release"

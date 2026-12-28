@@ -19,7 +19,7 @@ TMPDIR="$W/tmp" run routerChartRelease demo auto 21.3.2 "first" > "$W/o1" 2>&1; 
 L=$(logs | head -1)
 check "[[ $rc -eq 0 && \$(logs | wc -l) -eq 1 ]]" "a release of one chart creates one run log in TMPDIR (rc=$rc)"
 check "grep -q 'run log: $L' '$W/o1' && grep -q 'time per step' '$W/o1'" "the release names its run log and prints the time per step"
-for step in guard bump-pins commit dependency-refresh package package-total 'aws s3 ls' 'aws s3api put-object'; do
+for step in guard bump-pins commit dependency-update package package-total 'aws s3 ls' 'aws s3api put-object'; do
   check "awk -F'\t' -v s='$step' '\$2 == \"demo\" && \$3 == s && \$4 ~ /^[0-9]+\$/ && \$5 == \"0\"' '$L' | grepq -q ." "the run log has the step '$step' of demo, with a duration and its status 0"
 done
 check "awk -F'\t' '\$2 == \"demo\" && \$3 == \"aws s3api head-object\" && \$5 != \"0\"' '$L' | grepq -q ." "a head-object of an object that does not exist yet is logged with its real, non-zero status"
@@ -54,7 +54,7 @@ RELEASE_ALL=true TMPDIR="$W/tmp" run batch_all 21.3.2 "all" > "$W/o5" 2>&1; rc=$
 L=$(logs | head -1)
 check "[[ $rc -eq 0 && \$(logs | wc -l) -eq 1 && \$(grep -c 'time per step' '$W/o5') -eq 1 ]]" "a multi-chart release writes one run log and one summary (rc=$rc)"
 check "awk -F'\t' '\$3 == \"commit\"' '$L' | cut -f2 | sort -u | tr '\n' ' ' | grepq -qx 'demo other '" "the run log names the chart of each step"
-check "awk -F'\t' '\$2 == \"-\" && \$3 == \"repo-update\"' '$L' | grepq -q ." "the helm repo update of the run is logged once, outside any chart"
+check "! awk -F'\t' '\$3 == \"repo-update\"' '$L' | grepq -q ." "a run makes no helm repo update: none is logged (DL3, cache first)"
 
 echo "summary: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

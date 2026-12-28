@@ -1344,19 +1344,13 @@ function releaseAllCharts {
     else
         unset BUMP_PINS_CACHE BUMP_PINS_RUN
     fi
-    # One `helm repo update` for the whole run, then `helm dependency update --skip-refresh` per chart (routerChartPackage). A pin is
-    # always a version published BEFORE the run (ADR-0006), so the indexes cached at the start are enough for the repositories that
-    # `helm repo update` manages. The /21 repository of this bucket is "unmanaged" (not added with `helm repo add`): `helm repo update`
-    # does not refresh it, and helm downloads its index.yaml again at each dependency update, with or without --skip-refresh (measured with
-    # helm 3.21.1: two dependencies of one repository give two index downloads with --skip-refresh and four with a refresh), so the flag saves
-    # no index download for /21. A failing repository is not fatal here: the
-    # chart that needs it falls back to the normal dependency update, which fails alone if the repository is really unreachable.
-    # A resumed run goes through this function again and refreshes again.
+    # Cache first (DL3): no `helm repo update` at the start of the run. Each chart resolves its dependencies from the cached indexes
+    # (`helm dependency update --skip-refresh`, packageDependencies) and refreshes the repositories only when a cache misses or is stale: one
+    # refresh per chart, not counted. When /21 is not added to helm ("unmanaged"): helm downloads its index.yaml at each
+    # dependency update, with or without --skip-refresh, so no cache serves it (measured with helm 3.21.1). A pin is a version published BEFORE
+    # the run (ADR-0006); a dependency published earlier in the same run is found by the refresh of the chart that needs it.
     releaseLogInit "$1"
-    if ! releaseTimed repo-update helm repo update >/dev/null; then
-        echo -e "\e[31mRelease\e[0m \e[33mWARN\e[0m helm repo update failed for at least one repository : continuing, each chart retries with a refresh if its dependencies cannot be resolved" >&2
-    fi
-    PACKAGE_SKIP_REFRESH=true releaseAllChartsRun "$@"
+    releaseAllChartsRun "$@"
     pins_status=$?
     RELEASE_LOG_CHART="" releaseLogSummary
     [[ -n "$pins_cache" ]] && rm -rf -- "$pins_cache"
@@ -2046,6 +2040,9 @@ function packageDependencyKind {
     if grep -qi 'get a valid version' "$err"; then
         echo stale; return 0
     fi
+    if grep -qi 'chart not found in repo' "$err"; then
+        echo stale; return 0
+    fi
     text=$(sed -n 's/^.*cannot be reached: *//p' "$err" | tail -n 1)
     [[ -n "$text" ]] || text=$(cat -- "$err")
     # a status is a three digit token between blanks ("403 Forbidden", "failed to fetch URL : 404 Not Found"): a port after a colon is not one
@@ -2066,16 +2063,67 @@ function packageDependencyKind {
     fi
 }
 
-# One helm dependency update of a chart: a refresh (every repository is read again) or --skip-refresh (the cached indexes of the managed repositories). Its error output
-# goes to the error file and is printed after the attempt. Args: chart_name chart_dir mode (refresh | skip-refresh) attempt error_file
+# Undeclared repositories (DL3): a dependency whose repository is not added to helm (helm repo add) is downloaded by its URL, under no name. One WARN per
+# such repository, with the command that adds it when its URL is a plain https URL (no credentials, no quote, no space): the command is printed with
+# printf %q and the name is sanitized to [a-z0-9-]. A URL with credentials is never printed. Never fails. Args: chart_name chart_dir.
+function packageDependencyUndeclared {
+    local chart_name=$1 chart_dir=$2 name url managed clean
+    local plain='^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~-]+)*/?$'
+    [[ -r "$PROJECT_LIBPATH/dependency-repos.py" ]] || return 0
+    # the URLs that helm manages, without their trailing slash, as the URLs of the dependencies are compared
+    managed=$(helm repo list 2>/dev/null | awk 'NR > 1 {print $2}' | sed 's:/*$::')
+    while IFS=$'\t' read -r name url; do
+        url=${url%/}
+        [[ -n "$url" ]] || continue
+        grep -qxF -- "$url" <<<"$managed" && continue
+        clean=$(tr -c 'a-z0-9-' '-' <<<"${name,,}" | tr -s '-' | sed 's/^-*//; s/-*$//')
+        [[ -n "$clean" ]] || clean=repo
+        if [[ "$url" == *@* ]]; then
+            echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m dependency \e[1m$clean\e[0m of \e[1m$chart_name\e[0m uses a repository with credentials that helm does not manage: its URL is not printed, and no command is given" >&2
+        elif [[ "$url" =~ $plain ]]; then
+            echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m dependency \e[1m$clean\e[0m of \e[1m$chart_name\e[0m uses a repository that helm does not manage (no helm repo add). To add it: $(printf '%q ' helm repo add "$clean" "$url")" >&2
+        else
+            echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m dependency \e[1m$clean\e[0m of \e[1m$chart_name\e[0m uses a repository that helm does not manage, and its URL is not a plain https URL: no command is given" >&2
+        fi
+    done < <(python3 -I "$PROJECT_LIBPATH/dependency-repos.py" "$chart_dir/Chart.yaml" 2>/dev/null)
+}
+
+# True when the output of a refresh says that a repository OF THE CHART could not be updated (DL3, "Unable to get an update from the NAME chart
+# repository (URL):"). Every such line is read, not only the first one: an unrelated repository may come first. A line matches when its name, or the
+# URL in its parentheses, is one of the chart's dependency URLs (trailing slash ignored), or the URL that helm lists for that name. Args: chart_dir
+# output_file.
+function packageDependencyUnavailable {
+    local chart_dir=$1 out=$2 candidates candidate urls listed repo_name repo_url
+    candidates=$(sed -n -e 's/.*Unable to get an update from the "\{0,1\}\([^" ]*\)"\{0,1\} chart repository.*/\1/p' \
+        -e 's/.*Unable to get an update from the .* chart repository (\([^)]*\)).*/\1/p' "$out")
+    [[ -n "$candidates" ]] || return 1
+    urls=$(python3 -I "$PROJECT_LIBPATH/dependency-repos.py" "$chart_dir/Chart.yaml" 2>/dev/null | cut -f2 | sed 's:/*$::')
+    listed=$(helm repo list 2>/dev/null | awk 'NR > 1 {print $1 "\t" $2}')
+    while IFS= read -r candidate; do
+        candidate=${candidate%/}
+        [[ -n "$candidate" ]] || continue
+        grep -qxF -- "$candidate" <<<"$urls" && return 0
+        while IFS=$'\t' read -r repo_name repo_url; do
+            [[ "$repo_name" == "$candidate" ]] || continue
+            repo_url=${repo_url%/}
+            grep -qxF -- "$repo_url" <<<"$urls" && return 0
+        done <<<"$listed"
+    done <<<"$candidates"
+    return 1
+}
+
+# One helm dependency update of a chart: --skip-refresh (the cached indexes) or a refresh (every repository is read again). Its standard output and
+# its error output go to two files, printed after the attempt (the output is read by packageDependencyUnavailable). Args: chart_name chart_dir
+# mode (refresh | skip-refresh) attempt error_file output_file
 function packageDependencyAttempt {
-    local chart_name=$1 chart_dir=$2 mode=$3 attempt=$4 err=$5 status=0
+    local chart_name=$1 chart_dir=$2 mode=$3 attempt=$4 err=$5 out=$6 status=0
     echo -e "\e[34mPackage\e[0m dependency update (\e[1m$mode\e[0m) of \e[1m$chart_name\e[0m, attempt $attempt"
     if [[ "$mode" == "skip-refresh" ]]; then
-        releaseTimed dependency-update helm dependency update --skip-refresh "$chart_dir" 2>"$err" || status=$?
+        releaseTimed dependency-update helm dependency update --skip-refresh "$chart_dir" >"$out" 2>"$err" || status=$?
     else
-        releaseTimed dependency-refresh helm dependency update "$chart_dir" 2>"$err" || status=$?
+        releaseTimed dependency-refresh helm dependency update "$chart_dir" >"$out" 2>"$err" || status=$?
     fi
+    cat -- "$out"
     cat -- "$err" >&2
     return $status
 }
@@ -2093,13 +2141,19 @@ function packageDependencyVerify {
 }
 
 # Resolves the dependencies of a chart into its charts/ directory (helm dependency update), so that its package holds them. Args: chart_name chart_dir.
-# The first attempt is --skip-refresh inside a multi-chart run (PACKAGE_SKIP_REFRESH=true), a refresh otherwise. When a --skip-refresh fails for a
-# reason other than a refusal (a missing or stale cache), one refresh follows, as before. A transport error is retried with --skip-refresh, a cache
-# miss with a refresh, at most PACKAGE_DEPENDENCY_RETRIES times, each after its pause of PACKAGE_DEPENDENCY_PAUSES (.tools/config). Before each retry,
-# and when the dependencies are not resolved, charts/, tmpcharts/ and Chart.lock are restored to their state before the first attempt, so that no
-# partial file is packaged. Any other failure stops at once. Returns 0 when resolved, 1 otherwise (nothing packaged).
+# Cache first (DL3): every chart starts with --skip-refresh, in a release of one chart as in a run of several. At most four helm runs:
+#   1. --skip-refresh;
+#   2. after a cache miss ("no cached repository"), a stale cache ("can't get a valid version", which is also what a dependency published earlier in
+#      the run gives) or a chart missing from the cached index ("chart not found in repo", a chart first published after the cache): ONE refresh per
+#      chart, not counted. After that refresh the same error is a refusal;
+#   3, 4. at most PACKAGE_DEPENDENCY_RETRIES counted retries, each after its pause of PACKAGE_DEPENDENCY_PAUSES (.tools/config): a transport error is
+#      retried with --skip-refresh; a refresh that fails and whose output says that a repository of the chart could not be updated is retried with a
+#      refresh. A refresh that succeeds with such a line is not retried: helm resolved from the cache, and the bytes are verified below (a WARN).
+# Before each retry, and when the dependencies are not resolved, charts/, tmpcharts/ and Chart.lock are restored to their state before the first
+# attempt, so that no partial file is packaged. The vendored set is verified (DL1b) after every success. Any other failure stops at once. Returns 0
+# when resolved and verified, 1 otherwise (nothing packaged).
 function packageDependencies {
-    local chart_name=$1 chart_dir=$2 snap kind next pause attempt=0 mode=refresh retries_left
+    local chart_name=$1 chart_dir=$2 snap kind pause attempt=0 counted=0 mode=skip-refresh refreshed=no
     local -a pauses
     read -r -a pauses <<<"${PACKAGE_DEPENDENCY_PAUSES:-}"
     if [[ ! "${PACKAGE_DEPENDENCY_RETRIES:-}" =~ ^[0-9]+$ ]] || (( ${#pauses[@]} < PACKAGE_DEPENDENCY_RETRIES )); then
@@ -2111,12 +2165,15 @@ function packageDependencies {
         rm -rf -- "$snap"
         return 1
     fi
-    [[ "${PACKAGE_SKIP_REFRESH:-}" == "true" ]] && mode=skip-refresh
-    retries_left=$PACKAGE_DEPENDENCY_RETRIES
+    packageDependencyUndeclared "$chart_name" "$chart_dir"
     while :; do
         attempt=$((attempt + 1))
-        if packageDependencyAttempt "$chart_name" "$chart_dir" "$mode" "$attempt" "$snap/stderr"; then
-            # helm reports success: the vendored set must still be the pinned one, as the committed index records it (DL1b); no retry on a mismatch
+        if packageDependencyAttempt "$chart_name" "$chart_dir" "$mode" "$attempt" "$snap/stderr" "$snap/stdout"; then
+            # helm resolved: a repository of the chart that the refresh could not update was read from its cache (a WARN); the vendored set is verified
+            if [[ $mode == refresh ]] && packageDependencyUnavailable "$chart_dir" "$snap/stdout"; then
+                echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m a repository of \e[1m$chart_name\e[0m could not be updated: its cached index was used, and the vendored set is verified below"
+            fi
+            # helm reports success: the vendored set must be the pinned one, as the committed index records it (DL1b); no retry on a mismatch
             if packageDependencyVerify "$chart_name" "$chart_dir"; then
                 rm -rf -- "$snap"
                 return 0
@@ -2124,27 +2181,38 @@ function packageDependencies {
             break
         fi
         kind=$(packageDependencyKind "$snap/stderr")
-        # the first attempt of a multi-chart run falls back to one refresh on anything but a refusal (a missing cache, a stale cache), as before
-        if [[ $attempt -eq 1 && $mode == skip-refresh && $kind != refusal ]]; then
-            echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m dependency update without refresh failed for \e[1m$chart_name\e[0m : retrying with a refresh"
-            packageDependencyRestore "$chart_dir" "$snap" || break
-            mode=refresh
-            continue
-        fi
-        # a transport error is retried with --skip-refresh, a cache miss with a refresh; a refusal or a stale cache stops at once. Both retried
-        # kinds share the bound PACKAGE_DEPENDENCY_RETRIES and its pauses
         case $kind in
-        retry) next=skip-refresh ;;
-        cache) next=refresh ;;
-        *) break ;;
+        cache|stale)
+            if [[ $refreshed == no ]]; then
+                # a cache miss, a stale cache or a chart not in the cached index: one refresh per chart, not counted
+                refreshed=yes
+                echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m $kind on \e[1m$chart_name\e[0m : the repositories are refreshed once (not counted)"
+                packageDependencyRestore "$chart_dir" "$snap" || break
+                mode=refresh
+            elif [[ $mode == refresh ]] && (( counted < PACKAGE_DEPENDENCY_RETRIES )) && packageDependencyUnavailable "$chart_dir" "$snap/stdout"; then
+                # the refresh was cut on the index of a repository of the chart: a counted retry with a refresh, within the bound
+                pause=${pauses[$counted]}
+                counted=$((counted + 1))
+                echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m a repository of \e[1m$chart_name\e[0m could not be updated by the refresh: retry $counted of $PACKAGE_DEPENDENCY_RETRIES in $pause s, with a refresh"
+                packageDependencyRestore "$chart_dir" "$snap" || break
+                sleep "$pause"
+            else
+                break
+            fi
+            ;;
+        retry)
+            (( counted < PACKAGE_DEPENDENCY_RETRIES )) || break
+            pause=${pauses[$counted]}
+            counted=$((counted + 1))
+            echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m transport error on \e[1m$chart_name\e[0m : retry $counted of $PACKAGE_DEPENDENCY_RETRIES in $pause s, with --skip-refresh"
+            packageDependencyRestore "$chart_dir" "$snap" || break
+            sleep "$pause"
+            mode=skip-refresh
+            ;;
+        *)
+            break
+            ;;
         esac
-        [[ $retries_left -gt 0 ]] || break
-        pause=${pauses[$((PACKAGE_DEPENDENCY_RETRIES - retries_left))]}
-        retries_left=$((retries_left - 1))
-        echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m $kind on \e[1m$chart_name\e[0m : retry $((PACKAGE_DEPENDENCY_RETRIES - retries_left)) of $PACKAGE_DEPENDENCY_RETRIES in $pause s, with $next"
-        packageDependencyRestore "$chart_dir" "$snap" || break
-        sleep "$pause"
-        mode=$next
     done
     packageDependencyRestore "$chart_dir" "$snap" || echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m the dependency state of \e[1m$chart_name\e[0m could not be restored" >&2
     rm -rf -- "$snap"
@@ -2171,8 +2239,8 @@ function routerChartPackage {
         cd "$PROJECT_CHARTPATH" || exit 1
         echo -e "\e[34mPackage\e[0m download dependencies for \e[1m$chart_name\e[0m"
         # A package built without its dependencies must never reach the repository: packageDependencies resolves them, or restores the chart
-        # and stops with nothing packaged. Inside a multi-chart release the repositories were refreshed once (releaseAllCharts), so the chart
-        # starts with --skip-refresh (PACKAGE_SKIP_REFRESH); its transport errors are retried (see packageDependencies).
+        # and stops with nothing packaged. Every chart starts cache first (--skip-refresh) and refreshes only when its cache misses or is stale
+        # (see packageDependencies).
         if ! packageDependencies "$chart_name" "$chart_dir"; then
             cd - &>/dev/null || exit 1
             return 1
