@@ -10,3 +10,16 @@ lasuiteMoved: true
 argocd_pins:
   - chart: cluster-lasuite
     rev: '21.3.474'
+  # suite 21.3.509 is the default root of a La Suite deployment tooling, and its children read the stable repository at exact versions: keep
+  # that version and every chart version it renders in stable, whatever later suite versions pin. Remove them only once no live root and
+  # no default pins suite 21.3.509, and tell the owner of that tooling first.
+  - chart: suite
+    rev: '21.3.509'
+  - chart: cluster-certmanager
+    rev: '21.3.418'
+  - chart: cluster-cloudnativedb
+    rev: '21.3.418'
+  - chart: cluster-rhbk
+    rev: '21.3.418'
+  - chart: cluster-opensearch
+    rev: '21.3.471'
