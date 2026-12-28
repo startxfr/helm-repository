@@ -278,3 +278,4 @@ chart version in `rev`), see [Application, tracking and health check options](#a
 | 21.3.477 | 2026-12-15 | Enrol the La Suite platform and Suite namespaces for lsn-operator v0.11 with a guard of the root, and write one document separator per Application |
 | 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
 | 21.3.502 | 2026-12-17 | Freeze each Application of the La Suite root whole; s3Endpoint is now a required variable |
+| 21.3.513 | 2026-12-28 | BREAKING: the AppProject admin role goes to system:cluster-admins only and every role is checked; the La Suite root moves to chart suite; customer-specific values files are removed |
