@@ -206,3 +206,4 @@ The Applications read the chart from the Helm repository: `targetRevision: 21.3.
 | 21.3.501 | 2026-12-16 | Align every chart on the repository release 21.3.501 |
 | 21.3.510 | 2026-12-28 | Superseded by chart suite: a note in the README and the description; work package labels removed from the README and the changes entry |
 | 21.3.511 | 2026-12-28 | Superseded by chart suite: a note in the README and the description; work package labels removed from the README and the changes entry |
+| 21.3.512 | 2026-12-28 | Superseded by chart suite: a note in the README and the description; work package labels removed from the README and the changes entry |
