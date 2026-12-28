@@ -233,16 +233,54 @@ check_argocd() {
         done <"$tmp/apps.tsv"
         [[ $n -gt 0 ]] || { log "FAIL $name: no Application is rendered"; rc=1; }
     done
-    # the root of La Suite numerique must lint and render. helm lint reports a refusal of its guard (a stale table of the frozen entries, a moved pin, a missing
-    # variable) as an INFO line and exits 0, so the "Fail:" lines of the lint are refused too, and the root is rendered. s3Endpoint has no default: a test value is given
-    root_vars=(--set-string application.vars.s3Endpoint=https://s3.example.test)
-    if ! helm lint "$tmp/cluster-argocd" -f charts/cluster-argocd/values-aoa-lasuite.yaml "${root_vars[@]}" >"$tmp/lint.log" 2>&1; then
-        log "FAIL values-aoa-lasuite.yaml: helm lint failed: $(grep -m1 'ERROR' "$tmp/lint.log")"; rc=1
-    elif grep -q 'Fail:' "$tmp/lint.log"; then
-        log "FAIL values-aoa-lasuite.yaml: helm lint ran the guard of the root and it refused (exit code 0, INFO line): $(grep -m1 'Fail:' "$tmp/lint.log" | cut -c1-300)"; rc=1
-    fi
-    if ! helm template lasuite-ci "$tmp/cluster-argocd" -f charts/cluster-argocd/values-aoa-lasuite.yaml "${root_vars[@]}" >/dev/null 2>"$tmp/err.log"; then
-        log "FAIL values-aoa-lasuite.yaml: helm template failed: $(grep -m1 '^Error' "$tmp/err.log" | cut -c1-300 || true)"; rc=1
+    # the root of La Suite numerique is rendered by chart suite (root.enabled true), from its own values file: it must lint and render its
+    # 15 Applications and the AppProject, with no "Fail:" line (helm lint reports a refusal as an INFO line and exits 0). s3Endpoint has no
+    # default: a test value is given. The tombstone of cluster-argocd must fail, and a root with another switch enabled must fail.
+    root_vars=(--set-string root.vars.s3Endpoint=https://s3.example.test --set-string root.vars.domain=example.invalid --set-string root.vars.platformNamespace=lasuite-platform --set-string root.vars.suiteNamespace=lasuite-suite --set-string root.vars.platformName=platform --set-string root.vars.s3SecretName=lasuite-s3 --set-string root.vars.argocdNamespace=openshift-gitops --set-string root.vars.cnpgSource=certified-operators --set-string root.vars.s3Region=us-east-1 --set-string root.vars.bucketPrefix=lasuite)
+    rm -rf "$tmp/suite"; cp -r charts/suite "$tmp/suite"; rm -rf "$tmp/suite/charts" "$tmp/suite/Chart.lock"
+    if ! { helm dependency update "$tmp/suite" >"$tmp/dep.log" 2>&1 || { sleep 3; helm dependency update "$tmp/suite" >"$tmp/dep.log" 2>&1; }; }; then
+        log "FAIL suite: the dependencies of chart suite cannot be resolved ($(tail -1 "$tmp/dep.log"))"; rc=1
+    else
+        if ! helm lint "$tmp/suite" -f charts/suite/values-aoa-lasuite.yaml "${root_vars[@]}" >"$tmp/lint.log" 2>&1; then
+            log "FAIL suite/values-aoa-lasuite.yaml: helm lint failed: $(grep -m1 'ERROR' "$tmp/lint.log")"; rc=1
+        elif grep -q 'Fail:' "$tmp/lint.log"; then
+            log "FAIL suite/values-aoa-lasuite.yaml: helm lint ran the guard of the root and it refused (exit code 0, INFO line): $(grep -m1 'Fail:' "$tmp/lint.log" | cut -c1-300)"; rc=1
+        fi
+        if ! helm template lasuite-ci "$tmp/suite" --kube-version 1.34.0 -f charts/suite/values-aoa-lasuite.yaml "${root_vars[@]}" >"$tmp/root.yaml" 2>"$tmp/err.log"; then
+            log "FAIL suite/values-aoa-lasuite.yaml: helm template failed: $(grep -m1 '^Error' "$tmp/err.log" | cut -c1-300 || true)"; rc=1
+        elif [[ $(grep -c '^kind: Application$' "$tmp/root.yaml") -ne 15 ]]; then
+            log "FAIL suite/values-aoa-lasuite.yaml: the root does not render its 15 Applications"; rc=1
+        fi
+        # the negative cases must fail for the expected reason, not for any error (a missing dependency would pass them otherwise)
+        if out=$(helm template argocd-ci "$tmp/cluster-argocd" --kube-version 1.34.0 -f charts/cluster-argocd/values-aoa-lasuite.yaml 2>&1); then
+            log "FAIL cluster-argocd/values-aoa-lasuite.yaml: the tombstone renders (it must fail)"; rc=1
+        elif ! grep -q 'moved to the suite chart' <<<"$out"; then
+            log "FAIL cluster-argocd/values-aoa-lasuite.yaml: the tombstone fails for another reason: $(grep -m1 'Error' <<<"$out" | cut -c1-300)"; rc=1
+        fi
+        # a generic templated Application with a variable that is not a La Suite name still renders (application.vars is a feature of the chart)
+        printf 'application:\n  enabled: true\n  vars:\n    greeting: hello\n  list:\n    - name: generic\n      templated: true\n      source:\n        chart: cluster-redis\n        rev: 21.3.1\n' > "$tmp/generic.yaml"
+        if ! helm template argocd-ci "$tmp/cluster-argocd" --kube-version 1.34.0 -f "$tmp/generic.yaml" >/dev/null 2>"$tmp/generic.err"; then
+            log "FAIL cluster-argocd: a generic templated Application with application.vars does not render: $(grep -m1 'Error' "$tmp/generic.err" | cut -c1-300)"; rc=1
+        fi
+        # application.vars holding domain alone (a generic name, not a La Suite trigger) renders
+        printf 'application:\n  vars:\n    domain: example.invalid\n' > "$tmp/domain.yaml"
+        if ! helm template argocd-ci "$tmp/cluster-argocd" --kube-version 1.34.0 -f "$tmp/domain.yaml" >/dev/null 2>"$tmp/domain.err"; then
+            log "FAIL cluster-argocd: application.vars holding domain alone does not render (a generic name): $(grep -m1 'Error' "$tmp/domain.err" | cut -c1-300)"; rc=1
+        fi
+        # the old shape of the La Suite root is refused whatever the value of lasuiteMoved, and whatever the file it comes with (no argocd_pins needed)
+        for probe in 'lasuiteMoved: false' 'argocd_project:\n  list:\n    - name: lasuite' 'application:\n  list:\n    - name: lasuite-x\n      source:\n        chart: cluster-redis\n        rev: 21.3.1' 'application:\n  vars:\n    platformNamespace: lasuite-platform' 'application:\n  vars:\n    s3Endpoint: https://s3.example.invalid'; do
+            printf "$probe\n" > "$tmp/probe.yaml"
+            if out=$(helm template argocd-ci "$tmp/cluster-argocd" --kube-version 1.34.0 -f "$tmp/probe.yaml" 2>&1); then
+                log "FAIL cluster-argocd: the old La Suite shape renders (it must fail): $probe"; rc=1
+            elif ! grep -q 'moved to the suite chart' <<<"$out"; then
+                log "FAIL cluster-argocd: the old La Suite shape fails for another reason: $probe: $(grep -m1 'Error' <<<"$out" | cut -c1-300)"; rc=1
+            fi
+        done
+        if out=$(helm template lasuite-ci "$tmp/suite" -f charts/suite/values-aoa-lasuite.yaml --kube-version 1.34.0 "${root_vars[@]}" --set operator.enabled=true 2>&1); then
+            log "FAIL suite: a root with another switch enabled renders (it must fail)"; rc=1
+        elif ! grep -q 'must be false' <<<"$out"; then
+            log "FAIL suite: a root with another switch fails for another reason: $(grep -m1 'Error' <<<"$out" | cut -c1-300)"; rc=1
+        fi
     fi
     for f in charts/*/examples/argocd/*.yaml; do
         if ! yq e '.' "$f" >/dev/null 2>"$tmp/err.log"; then log "FAIL $f does not parse: $(head -1 "$tmp/err.log")"; rc=1; continue; fi

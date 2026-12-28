@@ -1226,11 +1226,11 @@ function chartListChangedAll {
     done
 }
 
-# Group of a chart, from its name: core (project, operator, sxapi, unifai), cluster, example, chaos, other. The same rule as
+# Group of a chart, from its name: core (project, operator, sxapi, suite, unifai), cluster, example, chaos, other. The same rule as
 # .tools/release-status.py. Used by GROUP= on release-charts, which releases one group of charts under one shared version.
 function chartGroup {
     case "$1" in
-        project|operator|sxapi|unifai) echo core;;
+        project|operator|sxapi|suite|unifai) echo core;;
         cluster-*) echo cluster;;
         example-*) echo example;;
         chaos|chaos-*) echo chaos;;
@@ -1347,7 +1347,9 @@ function releaseAllCharts {
     # One `helm repo update` for the whole run, then `helm dependency update --skip-refresh` per chart (routerChartPackage). A pin is
     # always a version published BEFORE the run (ADR-0006), so the indexes cached at the start are enough for the repositories that
     # `helm repo update` manages. The /21 repository of this bucket is "unmanaged" (not added with `helm repo add`): `helm repo update`
-    # does not refresh it, only the retry with a refresh of routerChartPackage does. A failing repository is not fatal here: the
+    # does not refresh it, and helm downloads its index.yaml again at each dependency update, with or without --skip-refresh (measured with
+    # helm 3.21.1: two dependencies of one repository give two index downloads with --skip-refresh and four with a refresh), so the flag saves
+    # no index download for /21. A failing repository is not fatal here: the
     # chart that needs it falls back to the normal dependency update, which fails alone if the repository is really unreachable.
     # A resumed run goes through this function again and refreshes again.
     releaseLogInit "$1"
@@ -2000,6 +2002,140 @@ function routerChartSchemagen {
     fi
 }
 
+# Snapshot of the dependency state of a chart, taken before its first attempt: charts/, tmpcharts/ and Chart.lock (an item that is absent
+# stays absent). Args: chart_dir snapshot_dir. A symbolic link is refused: a copy or a restore would follow it.
+function packageDependencySnapshot {
+    local chart_dir=$1 snap=$2 item
+    for item in charts tmpcharts Chart.lock; do
+        if [[ -L "$chart_dir/$item" ]]; then
+            echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m \e[1m$chart_dir/$item\e[0m is a symbolic link: refused" >&2
+            return 1
+        fi
+        if [[ -e "$chart_dir/$item" ]]; then
+            cp -a -- "$chart_dir/$item" "$snap/$item" || return 1
+        fi
+    done
+}
+
+# Puts charts/, tmpcharts/ and Chart.lock back to the snapshot (an item absent from it is removed): a failed attempt may leave a partial or
+# truncated .tgz, and no attempt packages from it. Args: chart_dir snapshot_dir
+function packageDependencyRestore {
+    local chart_dir=$1 snap=$2 item
+    for item in charts tmpcharts Chart.lock; do
+        rm -rf -- "$chart_dir/$item" || return 1
+        if [[ -e "$snap/$item" ]]; then
+            cp -a -- "$snap/$item" "$chart_dir/$item" || return 1
+        fi
+    done
+}
+
+# Kind of a failed helm dependency update, read from its error output (args: error_file), printed on stdout. helm wraps a failed index download in
+# "... is not a valid chart repository or cannot be reached: <cause>": the cause is the text after the LAST marker, and the words of the wrapper
+# ("could not find", "not found") are not classified. The kinds:
+#   retry    a transport error of the cause (connection reset by peer, connection refused, broken pipe, unexpected EOF, i/o timeout, TLS
+#            handshake timeout, context deadline exceeded, Client.Timeout, temporary failure in name resolution), or an HTTP 502, 503 or 504
+#   cache    "no cached repository": the index of a repository is not in the cache (--skip-refresh): a refresh is the cure
+#   stale    "can't get a valid version": the cached index lacks the version (--skip-refresh): a refresh is the cure, first attempt only
+#   refusal  everything else: any other HTTP status (403, 404, 408, 500 ...), a missing version, a digest, a certificate, an index that does
+#            not parse, no such host, an empty output. Never retried
+function packageDependencyKind {
+    local err=$1 text statuses status gateway=no
+    if grep -qi 'no cached repository' "$err"; then
+        echo cache; return 0
+    fi
+    if grep -qi 'get a valid version' "$err"; then
+        echo stale; return 0
+    fi
+    text=$(sed -n 's/^.*cannot be reached: *//p' "$err" | tail -n 1)
+    [[ -n "$text" ]] || text=$(cat -- "$err")
+    # a status is a three digit token between blanks ("403 Forbidden", "failed to fetch URL : 404 Not Found"): a port after a colon is not one
+    statuses=$(grep -oE '(^|[[:space:]])[1-5][0-9][0-9]([[:space:]]|$)' <<<"$text" | tr -d '[:space:]' | sort -u)
+    for status in $statuses; do
+        case $status in
+        502|503|504) gateway=yes ;;
+        *) echo refusal; return 0 ;;
+        esac
+    done
+    if [[ $gateway == yes ]]; then
+        echo retry; return 0
+    fi
+    if grep -qiE 'connection reset by peer|connection refused|broken pipe|unexpected eof|i/o timeout|tls handshake timeout|context deadline exceeded|client\.timeout|temporary failure in name resolution' <<<"$text"; then
+        echo retry
+    else
+        echo refusal
+    fi
+}
+
+# One helm dependency update of a chart: a refresh (every repository is read again) or --skip-refresh (the cached indexes of the managed repositories). Its error output
+# goes to the error file and is printed after the attempt. Args: chart_name chart_dir mode (refresh | skip-refresh) attempt error_file
+function packageDependencyAttempt {
+    local chart_name=$1 chart_dir=$2 mode=$3 attempt=$4 err=$5 status=0
+    echo -e "\e[34mPackage\e[0m dependency update (\e[1m$mode\e[0m) of \e[1m$chart_name\e[0m, attempt $attempt"
+    if [[ "$mode" == "skip-refresh" ]]; then
+        releaseTimed dependency-update helm dependency update --skip-refresh "$chart_dir" 2>"$err" || status=$?
+    else
+        releaseTimed dependency-refresh helm dependency update "$chart_dir" 2>"$err" || status=$?
+    fi
+    cat -- "$err" >&2
+    return $status
+}
+
+# Resolves the dependencies of a chart into its charts/ directory (helm dependency update), so that its package holds them. Args: chart_name chart_dir.
+# The first attempt is --skip-refresh inside a multi-chart run (PACKAGE_SKIP_REFRESH=true), a refresh otherwise. When a --skip-refresh fails for a
+# reason other than a refusal (a missing or stale cache), one refresh follows, as before. A transport error is retried with --skip-refresh, a cache
+# miss with a refresh, at most PACKAGE_DEPENDENCY_RETRIES times, each after its pause of PACKAGE_DEPENDENCY_PAUSES (.tools/config). Before each retry,
+# and when the dependencies are not resolved, charts/, tmpcharts/ and Chart.lock are restored to their state before the first attempt, so that no
+# partial file is packaged. Any other failure stops at once. Returns 0 when resolved, 1 otherwise (nothing packaged).
+function packageDependencies {
+    local chart_name=$1 chart_dir=$2 snap kind next pause attempt=0 mode=refresh retries_left
+    local -a pauses
+    read -r -a pauses <<<"${PACKAGE_DEPENDENCY_PAUSES:-}"
+    if [[ ! "${PACKAGE_DEPENDENCY_RETRIES:-}" =~ ^[0-9]+$ ]] || (( ${#pauses[@]} < PACKAGE_DEPENDENCY_RETRIES )); then
+        echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m PACKAGE_DEPENDENCY_RETRIES and PACKAGE_DEPENDENCY_PAUSES of .tools/config do not match (one pause per retry): nothing packaged" >&2
+        return 1
+    fi
+    snap=$(mktemp -d "${TMPDIR:-/tmp}/dependency-state.XXXXXX") || return 1
+    if ! packageDependencySnapshot "$chart_dir" "$snap"; then
+        rm -rf -- "$snap"
+        return 1
+    fi
+    [[ "${PACKAGE_SKIP_REFRESH:-}" == "true" ]] && mode=skip-refresh
+    retries_left=$PACKAGE_DEPENDENCY_RETRIES
+    while :; do
+        attempt=$((attempt + 1))
+        if packageDependencyAttempt "$chart_name" "$chart_dir" "$mode" "$attempt" "$snap/stderr"; then
+            rm -rf -- "$snap"
+            return 0
+        fi
+        kind=$(packageDependencyKind "$snap/stderr")
+        # the first attempt of a multi-chart run falls back to one refresh on anything but a refusal (a missing cache, a stale cache), as before
+        if [[ $attempt -eq 1 && $mode == skip-refresh && $kind != refusal ]]; then
+            echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m dependency update without refresh failed for \e[1m$chart_name\e[0m : retrying with a refresh"
+            packageDependencyRestore "$chart_dir" "$snap" || break
+            mode=refresh
+            continue
+        fi
+        # a transport error is retried with --skip-refresh, a cache miss with a refresh; a refusal or a stale cache stops at once. Both retried
+        # kinds share the bound PACKAGE_DEPENDENCY_RETRIES and its pauses
+        case $kind in
+        retry) next=skip-refresh ;;
+        cache) next=refresh ;;
+        *) break ;;
+        esac
+        [[ $retries_left -gt 0 ]] || break
+        pause=${pauses[$((PACKAGE_DEPENDENCY_RETRIES - retries_left))]}
+        retries_left=$((retries_left - 1))
+        echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m $kind on \e[1m$chart_name\e[0m : retry $((PACKAGE_DEPENDENCY_RETRIES - retries_left)) of $PACKAGE_DEPENDENCY_RETRIES in $pause s, with $next"
+        packageDependencyRestore "$chart_dir" "$snap" || break
+        sleep "$pause"
+        mode=$next
+    done
+    packageDependencyRestore "$chart_dir" "$snap" || echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m the dependency state of \e[1m$chart_name\e[0m could not be restored" >&2
+    rm -rf -- "$snap"
+    echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m dependencies of \e[1m$chart_name\e[0m cannot be resolved, nothing packaged" >&2
+    return 1
+}
+
 # Resolve dependencies and package (sign if enabled). Args: chart_name [release]
 # "release" (set by routerChartRelease) stops the package when git sees files that were not committed in the chart directory.
 function routerChartPackage {
@@ -2018,16 +2154,10 @@ function routerChartPackage {
         fi
         cd "$PROJECT_CHARTPATH" || exit 1
         echo -e "\e[34mPackage\e[0m download dependencies for \e[1m$chart_name\e[0m"
-        # A package built without its dependencies must never reach the repository
-        # Inside a multi-chart release the repositories were refreshed once (releaseAllCharts): do not refresh them for each chart.
-        # A chart whose update fails that way is tried once more with the normal refresh (a repository missing from the cache).
-        local dep_ok=1
-        if [[ "${PACKAGE_SKIP_REFRESH:-}" == "true" ]]; then
-            releaseTimed dependency-update helm dependency update --skip-refresh "$chart_dir" && dep_ok=0
-            [[ $dep_ok -ne 0 ]] && echo -e "\e[34mPackage\e[0m \e[33mWARN\e[0m dependency update without refresh failed for \e[1m$chart_name\e[0m : retrying with a refresh"
-        fi
-        if [[ $dep_ok -ne 0 ]] && ! releaseTimed dependency-refresh helm dependency update "$chart_dir"; then
-            echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m dependencies of \e[1m$chart_name\e[0m cannot be resolved, nothing packaged" >&2
+        # A package built without its dependencies must never reach the repository: packageDependencies resolves them, or restores the chart
+        # and stops with nothing packaged. Inside a multi-chart release the repositories were refreshed once (releaseAllCharts), so the chart
+        # starts with --skip-refresh (PACKAGE_SKIP_REFRESH); its transport errors are retried (see packageDependencies).
+        if ! packageDependencies "$chart_name" "$chart_dir"; then
             cd - &>/dev/null || exit 1
             return 1
         fi

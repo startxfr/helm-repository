@@ -1,0 +1,97 @@
+# Values of cluster-argocd for the OpenShift GitOps of a cluster. The health checks of the La Suite numerique operator are not here:
+# they are in chart suite, examples/argocd-health.yaml.
+# Two passes, in this order, with this file (never the chart defaults alone: they render the Subscription in openshift-operators
+# and the ConsolePlugin, not the OperatorGroup and the namespace openshift-gitops-operator below). The ArgoCD resource needs the CRD
+# of the operator, so it comes second. The switch of pass 1 stays on in pass 2: turning it off would delete the OperatorGroup and
+# the Subscription.
+#   1. operator.enabled=true                        : OperatorGroup (all namespaces) and Subscription of OpenShift GitOps in
+#      openshift-gitops-operator. The namespace openshift-gitops-operator must exist (this file does not create it: project.enabled
+#      is false).
+#   2. operator.enabled=true AND argocd.enabled=true : the same OperatorGroup and Subscription, plus the ArgoCD resource
+#      openshift-gitops/openshift-gitops (singleton, ADR-0002) with annotation tracking and the health checks that the sync waves
+#      of the root need. It must be in place before the first Application of the root.
+# Before pass 2: the operator creates openshift-gitops/openshift-gitops itself, without Helm ownership, and Helm refuses to take
+# over an object it does not own. Adopt it first, with the release name and namespace of pass 1:
+#   oc label argocd.argoproj.io/openshift-gitops -n openshift-gitops app.kubernetes.io/managed-by=Helm --overwrite
+#   oc annotate argocd.argoproj.io/openshift-gitops -n openshift-gitops \
+#     meta.helm.sh/release-name=<release of pass 1> meta.helm.sh/release-namespace=<namespace of the release of pass 1> --overwrite
+# Annotation tracking: some operators create objects whose app.kubernetes.io/instance label is the name of an application,
+# which the default label tracking of Argo CD would take for an Application of that name and prune.
+# The Subscription and Application health checks are below. The SuitePlatform and Suite checks are in charts/suite/examples/argocd-health.yaml
+# (a second -f, or merged into argocd.resourceHealthChecks).
+# Subscription v1.22.6 of the channel gitops-1.22 (the same as the default of the chart, the one OpenShift 4.22 offers).
+
+context: &context
+  scope: startx
+  cluster: default
+  environment: infra
+  component: gitops
+  app: gitops
+  version: "1.22.6"
+
+project:
+  enabled: false
+  context:
+    <<: *context
+  project:
+    enabled: true
+    hooked: false
+    type: namespace
+    name: "openshift-gitops"
+    display_name: "OpenShift GitOps"
+    description: OpenShift GitOps configured by STARTX
+
+operator:
+  enabled: false
+  context:
+    <<: *context
+  subscription:
+    enabled: true
+    hooked: false
+    name: "openshift-gitops-operator"
+    namespace: "openshift-gitops-operator"
+    version: "v1.22.6"
+    operator:
+      channel: "gitops-1.22"
+      name: openshift-gitops-operator
+      csv: openshift-gitops-operator
+      installPlanApproval: Automatic
+      source:
+        name: redhat-operators
+        namespace: openshift-marketplace
+      config:
+        infra: false
+  # No ConsolePlugin here: OpenShift GitOps 1.22 brings its own
+  consolePlugin:
+    enabled: false
+  operatorGroup:
+    enabled: true
+    hooked: false
+    name: "openshift-gitops-operator"
+    target: "all-ns"
+    namespace: "openshift-gitops-operator"
+    providedAPIs: "AppProject.v1alpha1.argoproj.io,Application.v1alpha1.argoproj.io,ApplicationSet.v1alpha1.argoproj.io,ArgoCD.v1beta1.argoproj.io,GitopsService.v1alpha1.pipelines.openshift.io"
+
+argocd:
+  enabled: false
+  hooked: false
+  name: "openshift-gitops"
+  resourceTrackingMethod: annotation
+  resourceHealthChecks:
+    - group: operators.coreos.com
+      kind: Subscription
+      check: "hs = {}\nif obj.status == nil or obj.status.conditions == nil then\n  hs.status = \"Progressing\"\n  hs.message = \"an install plan for the subscription is pending installation\"\n  return hs\nend\n-- an InstallPlan waiting for manual approval on an operator that is already installed is a policy state,\n-- not a problem (Argo CD 3.5 and later behave the same; this rule makes earlier versions do so too)\nlocal manualPending = false\nif obj.spec ~= nil and obj.spec.installPlanApproval == \"Manual\" and obj.status.installedCSV ~= nil then\n  for _, c in ipairs(obj.status.conditions) do\n    if c.type == \"InstallPlanPending\" and c.status == \"True\" and c.reason == \"RequiresApproval\" then\n      manualPending = true\n    end\n  end\nend\nlocal pending, degraded, msg = 0, 0, \"\"\nfor i, c in ipairs(obj.status.conditions) do\n  if manualPending and c.type == \"InstallPlanPending\" then\n    msg = msg .. i .. \": \" .. c.type .. \" | \" .. c.status .. \" (manual approval pending,\
+        \ operator installed)\\n\"\n  else\n    msg = msg .. i .. \": \" .. c.type .. \" | \" .. c.status .. \"\\n\"\n    if c.type == \"InstallPlanPending\" and c.status == \"True\" then\n      pending = pending + 1\n    elseif c.type == \"InstallPlanMissing\" and c.reason ~= \"ReferencedInstallPlanNotFound\" then\n      degraded = degraded + 1\n    elseif (c.type == \"CatalogSourcesUnhealthy\" or c.type == \"InstallPlanFailed\" or c.type == \"ResolutionFailed\") and c.status == \"True\" then\n      degraded = degraded + 1\n    end\n  end\nend\nlocal state = obj.status.state\nif state == nil or state == \"\" or state == \"UpgradeAvailable\" then\n  pending = pending + 1\n  msg = msg .. \".status.state not yet known\\n\"\nelseif state == \"UpgradePending\" then\n  if manualPending then\n    msg = msg .. \".status.state is 'UpgradePending' (manual InstallPlan approval pending; treated as healthy)\\n\"\n  else\n    pending = pending + 1\n    msg = msg .. \".status.state is 'UpgradePending'\\n\"\
+        \n  end\nelseif state == \"UpgradeFailed\" then\n  degraded = degraded + 1\n  msg = msg .. \".status.state is 'UpgradeFailed'\\n\"\nelse\n  msg = msg .. \".status.state is '\" .. state .. \"'\\n\"\nend\nif degraded > 0 then\n  hs.status = \"Degraded\"\nelseif pending > 0 then\n  hs.status = \"Progressing\"\nelse\n  hs.status = \"Healthy\"\nend\nhs.message = msg\nreturn hs\n"
+    - group: argoproj.io
+      kind: Application
+      check: "hs = {}\nhs.status = \"Progressing\"\nhs.message = \"\"\nif obj.status ~= nil then\n  if obj.status.health ~= nil then\n    hs.status = obj.status.health.status\n    if obj.status.health.message ~= nil then\n      hs.message = obj.status.health.message\n    end\n  end\nend\nreturn hs\n"
+
+argocd_repocreds:
+  enabled: false
+argocd_export:
+  enabled: false
+argocd_project:
+  enabled: false
+application:
+  enabled: false

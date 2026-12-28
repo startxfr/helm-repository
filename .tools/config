@@ -108,6 +108,12 @@ HELM_REPO_REPUBLISH_NOSCHEMA="false"
 STABLE_KEEP_RECENT=2
 STABLE_KEEP_MAJORS="19 18 16 14 12"
 
+# Dependency retry of a release (packageDependencies in .tools/cli): helm dependency update is retried after a TRANSPORT error only (connection
+# reset, timeout, EOF, TLS handshake, connection refused), with --skip-refresh. PACKAGE_DEPENDENCY_RETRIES is the number of retries and
+# PACKAGE_DEPENDENCY_PAUSES the pause in seconds before each retry (one value per retry). Any other error (403, 404, a missing version, a digest) stops at once.
+PACKAGE_DEPENDENCY_RETRIES=2
+PACKAGE_DEPENDENCY_PAUSES="5 15"
+
 # Sentinel, KEEP IT THE LAST LINE: .tools/run refuses a configuration whose load stopped before this line (a partial load would leave
 # RELEASE_TAG_SIGNKEY empty, and the signer check would fall back to a key of the keyring).
 SX_CONFIG_COMPLETE="yes"

@@ -5,20 +5,20 @@ context:
   cluster: default
   environment: infra
   component: auth
-  app: lahsc-auth
+  app: devoteam-auth
   version: "4.18.11"
 auth:
   enabled: true
   namespace: openshift-config
   templates:
     login: 
-      name: lahsc-login
+      name: devoteam-login
       tplFile: webtpl/devoteam-login.html
     errors: 
-      name: lahsc-errors
+      name: devoteam-errors
       tplFile: webtpl/devoteam-errors.html
     providers: 
-      name: lahsc-providers
+      name: devoteam-providers
       tplFile: webtpl/devoteam-providers.html
   authBackend:
   - name: devoteam-htpasswd

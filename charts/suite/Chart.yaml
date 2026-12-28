@@ -1,0 +1,91 @@
+apiVersion: v2
+# Name of this Helm chart
+name: suite
+# Description of this Helm chart
+description: Helm chart used to install the La Suite numerique operator (lsn-operator), to declare its platform and suites, and to deploy the La Suite root (AppProject and Applications)
+# Helm chart application
+type: application
+# Version of this helm chart (see https://github.com/startxfr/helm-repository/blob/dev/README.md for helm chart release guidelines)
+version: 21.3.509
+# Version of the La Suite numerique operator (lsn-operator) installed by this chart
+appVersion: "v0.10.0"
+# Icon of this helm-chart
+icon: https://helm-repository.readthedocs.io/en/latest/img/suite.svg
+# Kube minimum version
+kubeVersion: ">=1.33.0-0"
+# Keyword list for this chart
+keywords:
+  - kubernetes
+  - helm
+  - startx
+  - cluster-chart
+  - cluster
+  - infrastructure
+  - lasuite
+  - docs
+  - drive
+  - messages
+  - operator
+# STARTX helm chart repository homepage
+home: https://helm-repository.readthedocs.io/en/latest
+# Sources and documentation for this chart
+sources:
+  - https://helm-repository.readthedocs.io/en/latest/charts/suite
+  - https://github.com/startxfr/helm-repository/tree/master/charts/suite
+  - https://github.com/startxfr/lsn-operator
+# Main maintainer contact for this helm chart
+maintainers:
+  - name: "STARTX"
+    email: "dev@startx.fr"
+    url: "https://www.startx.fr"
+
+dependencies:
+  - name: project
+    repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
+    version: "21.3.501"
+    alias: project
+    condition: project.enabled
+  - name: operator
+    repository: https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/21
+    version: "21.3.501"
+    alias: operator
+    condition: operator.enabled
+
+annotations:
+  # category associated to this package
+  category: cluster
+  # Artifacthub category associated to this package
+  artifacthub.io/category: integration-delivery
+  # Artifacthub license
+  artifacthub.io/license: "GPL-3.0-or-later"
+  # Artifacthub is this release a pre-release
+  artifacthub.io/prerelease: "true"
+  # Artifacthub is an operator chart
+  artifacthub.io/operator: "true"
+  # Artifacthub chart recommendations
+  startx.io/recommendations: |
+    - name: Startx basic chart - Project
+      url: https://helm-repository.readthedocs.io/en/latest/charts/project
+    - name: Startx basic chart - Operator
+      url: https://helm-repository.readthedocs.io/en/latest/charts/operator
+    - name: Startx cluster chart - OpenSearch
+      url: https://helm-repository.readthedocs.io/en/latest/charts/cluster-opensearch
+  # Artifacthub signing keys
+  artifacthub.io/signKey: |
+    fingerprint: FAC998719FEFFB2E03E119EE0F36B25015D3A34D
+    url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
+  # Artifacthub changes logs
+  artifacthub.io/changes: |
+    - kind: added
+      description: "continues cluster-lasuite 21.3.501 (the history below is the history of cluster-lasuite)"
+    - kind: added
+      description: "BREAKING for a parent Application of the root (values-aoa-lasuite.yaml of cluster-argocd): move it to chart suite with the procedure of the README section La Suite root (automated sync off, the source patched, the ten variables under root.vars, argocd app diff, sync by hand, automated sync on again). The La Suite root (AppProject lasuite and its 15 Applications) moves here from cluster-argocd: it is rendered with root.enabled true from root.vars (values-aoa-lasuite.yaml), and the render refuses a mix with another switch. Its Applications run chart suite and move from a values string (values: |) to valuesObject, so Argo CD updates each child spec once. The RHBK operator subscription of the root moves from v26.6.9-opr.2 to v26.6.10-opr.1 at that sync (channel stable-v26.6, installPlanApproval Automatic kept). The ten variables of the root have no default: a forgotten one fails the render, and application or argocd_project at the top level of the values is refused. cluster-argocd keeps a tombstone of its values-aoa-lasuite.yaml until release line 22 opens."
+    - kind: changed
+      description: "Default Suite release 2027.1.0-alpha.12: the content of alpha.11 (same charts, images, values and capabilities) published again from the main branch of lsn-operator, whose signing identity (suite-releases.yml@refs/heads/main) is the one that an operator from v0.11 verifies. The version is the plain one (the v0.10.0 CRD refuses the form with a digest). minOperatorVersion 0.8.0, lsn-operator stays v0.10.0. Existing Suites move to it with an ordinary upgrade, see the README"
+    - kind: security
+      description: "Update lsn-operator to v0.10.0, catalog pinned by digest and Subscription pinned on the starting CSV lsn-operator.v0.10.0. Its release notes (https://github.com/startxfr/lsn-operator/releases/tag/v0.10.0) report the results of its security audit: Pod Security labels on the namespaces of the Suites, privileged and host-level workloads refused after the render, a hardened manager. The notes also list the known security limits that remain until v0.11, with the ADRs that record them (ADR-0022 to ADR-0025). They also bring safe Suite upgrades, a scanner that survives a stopped pod and mail for Messages. A cluster on v0.8.1 upgrades directly (channel candidate-v0). The Subscription is Automatic: a cluster that runs the chart follows the new catalog"
+    - kind: changed
+      description: "Default Suite release 2027.1.0-alpha.11 (was alpha.8): Drive backend 1.2.0-startx.4 (re-scan of items left without a verdict) and the malware re-scan capability for Docs and Drive, used by lsn-operator v0.9 and later. minOperatorVersion 0.8.0, lsn-operator stays v0.8.1"
+    - kind: changed
+      description: "Update lsn-operator to v0.8.1 (catalog pinned by digest): golang.org/x/net v0.64.0 for GO-2026-7051 and GO-2026-7052, and the operator sets the SDK values of Drive when the Suite runs Messages. No API change"
+  artifacthub.io/containsSecurityUpdates: "true"

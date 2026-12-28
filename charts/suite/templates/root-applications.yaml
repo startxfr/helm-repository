@@ -1,0 +1,961 @@
+{{- /*
+The 15 Applications of the La Suite root, written as literal templates (generated once from the root of cluster-argocd and
+reviewed by hand). The variables come from .Values.root.vars, validated by suite.root.validate (templates/_root.tpl) before the
+first document. Every value that holds a variable goes through quote or printf: nothing is spliced as text. The five children that
+run chart suite take .Chart.Version as their revision and carry root.enabled false (no recursion).
+*/ -}}
+{{- include "suite.root.validate" . -}}
+{{- if .Values.root.enabled -}}
+{{- $vars := .Values.root.vars -}}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-certmanager-project
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-certmanager-project-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "1"
+spec:
+  destination:
+    namespace: "rhcertmanager-operator"
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "cluster-certmanager"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: "21.3.418"
+    helm:
+      valuesObject:
+        project:
+          enabled: true
+          project:
+            additionalAnnotations: "argocd.argoproj.io/sync-options: Prune=false,Delete=false"
+        operator:
+          enabled: false
+        certmanager:
+          enabled: false
+        clusterIssuer:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-certmanager-operator
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-certmanager-operator-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "2"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  destination:
+    namespace: "rhcertmanager-operator"
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "cluster-certmanager"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: "21.3.418"
+    helm:
+      valuesObject:
+        project:
+          enabled: false
+        operator:
+          enabled: true
+          operatorGroup:
+            enabled: true
+          subscription:
+            version: "v1.21.0"
+            operator:
+              channel: "stable-v1"
+              csv: "cert-manager-operator"
+              installPlanApproval: "Automatic"
+        certmanager:
+          enabled: false
+        clusterIssuer:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+  ignoreDifferences:
+    - group: "operators.coreos.com"
+      kind: "OperatorGroup"
+      jsonPointers:
+        - "/metadata/annotations/olm.providedAPIs"
+        - "/spec/upgradeStrategy"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-cloudnativedb-project
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-cloudnativedb-project-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  destination:
+    namespace: "default-cloudnativedb"
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "cluster-cloudnativedb"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: "21.3.418"
+    helm:
+      valuesObject:
+        project:
+          enabled: true
+          project:
+            additionalAnnotations: "argocd.argoproj.io/sync-options: Prune=false,Delete=false"
+        operator:
+          enabled: false
+        cluster:
+          enabled: false
+        loader:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-cloudnativedb-operator
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-cloudnativedb-operator-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "4"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  destination:
+    namespace: "default-cloudnativedb"
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "cluster-cloudnativedb"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: "21.3.418"
+    helm:
+      valuesObject:
+        project:
+          enabled: false
+        operator:
+          enabled: true
+          operatorGroup:
+            target: "all-ns"
+          subscription:
+            version: "v1.30.2"
+            operator:
+              channel: "stable-v1"
+              installPlanApproval: "Automatic"
+              source:
+                name: {{ (default "certified-operators" $vars.cnpgSource) | quote }}
+        cluster:
+          enabled: false
+        loader:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+  ignoreDifferences:
+    - group: "operators.coreos.com"
+      kind: "OperatorGroup"
+      jsonPointers:
+        - "/metadata/annotations/olm.providedAPIs"
+        - "/spec/upgradeStrategy"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-opensearch-project
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-opensearch-project-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "5"
+spec:
+  destination:
+    namespace: "opensearch-operator"
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "cluster-opensearch"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: "21.3.471"
+    helm:
+      valuesObject:
+        project:
+          enabled: true
+          project:
+            additionalLabels: {{ printf "argocd.argoproj.io/managed-by: \"%s\"" $vars.argocdNamespace | quote }}
+            additionalAnnotations: "argocd.argoproj.io/sync-options: Prune=false,Delete=false"
+        operator:
+          enabled: false
+        scc:
+          enabled: false
+        tuned:
+          enabled: false
+        serviceAccountBindings:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-opensearch-operator
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-opensearch-operator-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "6"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  destination:
+    namespace: "opensearch-operator"
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "cluster-opensearch"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: "21.3.471"
+    helm:
+      valuesObject:
+        project:
+          enabled: false
+        operator:
+          enabled: true
+        scc:
+          enabled: false
+        tuned:
+          enabled: false
+        serviceAccountBindings:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+      - "ServerSideApply=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+  ignoreDifferences:
+    - group: "admissionregistration.k8s.io"
+      kind: "ValidatingWebhookConfiguration"
+      jqPathExpressions:
+        - ".webhooks[].clientConfig.caBundle"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-opensearch-app
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-opensearch-app-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "7"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  destination:
+    namespace: "opensearch-operator"
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "cluster-opensearch"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: "21.3.471"
+    helm:
+      valuesObject:
+        project:
+          enabled: false
+        operator:
+          enabled: false
+        scc:
+          enabled: true
+        tuned:
+          enabled: true
+        serviceAccountBindings:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-project
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-project-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "8"
+spec:
+  destination:
+    namespace: "lasuite-operator"
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "suite"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: {{ .Chart.Version | quote }}
+    helm:
+      valuesObject:
+        root:
+          enabled: false
+        project:
+          enabled: true
+          project:
+            name: "lasuite-operator"
+            additionalAnnotations: "argocd.argoproj.io/sync-options: Prune=false,Delete=false"
+        catalogSource:
+          enabled: false
+        operator:
+          enabled: false
+        suitePlatform:
+          enabled: false
+        suite:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-operator
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-operator-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "9"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  destination:
+    namespace: "lasuite-operator"
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "suite"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: {{ .Chart.Version | quote }}
+    helm:
+      valuesObject:
+        root:
+          enabled: false
+        project:
+          enabled: false
+        catalogSource:
+          enabled: true
+        operator:
+          enabled: true
+          subscription:
+            namespace: "lasuite-operator"
+          operatorGroup:
+            namespace: "lasuite-operator"
+        suitePlatform:
+          enabled: false
+        suite:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+  ignoreDifferences:
+    - group: "operators.coreos.com"
+      kind: "OperatorGroup"
+      jsonPointers:
+        - "/metadata/annotations/olm.providedAPIs"
+        - "/spec/upgradeStrategy"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-rhbk-project
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-rhbk-project-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "10"
+spec:
+  destination:
+    namespace: {{ $vars.platformNamespace | quote }}
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "cluster-rhbk"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: "21.3.418"
+    helm:
+      valuesObject:
+        project:
+          enabled: true
+          project:
+            name: {{ $vars.platformNamespace | quote }}
+            display_name: "La Suite numerique platform"
+            description: "Platform namespace of La Suite numerique (created by this Application, enrolled for the operator by the RoleBinding lsn-operator-tenant)"
+            additionalLabels: {{ printf "lasuite.startx.fr/platform: \"%s\"\nargocd.argoproj.io/managed-by: \"%s\"\n" $vars.platformName $vars.argocdNamespace | quote }}
+            additionalAnnotations: "argocd.argoproj.io/sync-options: Prune=false,Delete=false"
+          rbac:
+            enabled: true
+            additionalAnnotations: "argocd.argoproj.io/sync-options: Prune=false"
+            rolesbinding:
+              - id: "lsn-operator-tenant"
+                type: "namespace"
+                typeRole: "cluster"
+                role: "lsn-operator-tenant"
+                subjects:
+                  - kind: "ServiceAccount"
+                    name: "lsn-operator-controller-manager"
+                    namespace: "lasuite-operator"
+        operator:
+          enabled: false
+        database:
+          enabled: false
+        rhbk:
+          enabled: false
+        route:
+          enabled: false
+        rhbk_realms:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-rhbk-operator
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-rhbk-operator-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "11"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  destination:
+    namespace: {{ $vars.platformNamespace | quote }}
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "cluster-rhbk"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: "21.3.418"
+    helm:
+      valuesObject:
+        project:
+          enabled: false
+        operator:
+          enabled: true
+          subscription:
+            namespace: {{ $vars.platformNamespace | quote }}
+            version: "v26.6.10-opr.1"
+            operator:
+              channel: "stable-v26.6"
+              installPlanApproval: "Automatic"
+          operatorGroup:
+            namespace: {{ $vars.platformNamespace | quote }}
+        database:
+          enabled: false
+        rhbk:
+          enabled: false
+        route:
+          enabled: false
+        rhbk_realms:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+  ignoreDifferences:
+    - group: "operators.coreos.com"
+      kind: "OperatorGroup"
+      jsonPointers:
+        - "/metadata/annotations/olm.providedAPIs"
+        - "/spec/upgradeStrategy"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-opensearch-bindings-app
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-opensearch-bindings-app-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "12"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  destination:
+    namespace: {{ $vars.platformNamespace | quote }}
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "cluster-opensearch"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: "21.3.471"
+    helm:
+      valuesObject:
+        project:
+          enabled: false
+        operator:
+          enabled: false
+        scc:
+          enabled: false
+        tuned:
+          enabled: false
+        serviceAccountBindings:
+          enabled: true
+          namespaces:
+            - {{ $vars.platformNamespace | quote }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-platform-app
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-platform-app-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "15"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  destination:
+    namespace: {{ $vars.platformNamespace | quote }}
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "suite"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: {{ .Chart.Version | quote }}
+    helm:
+      valuesObject:
+        root:
+          enabled: false
+        project:
+          enabled: false
+        catalogSource:
+          enabled: false
+        operator:
+          enabled: false
+        suitePlatform:
+          enabled: true
+          name: {{ $vars.platformName | quote }}
+          spec:
+            namespace: {{ $vars.platformNamespace | quote }}
+            identity:
+              keycloak:
+                hostname: {{ printf "auth.%s" $vars.domain | quote }}
+        suite:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+  ignoreDifferences:
+    - group: "lasuite.startx.fr"
+      kind: "SuitePlatform"
+      jsonPointers:
+        - "/metadata/finalizers"
+    - group: "lasuite.startx.fr"
+      kind: "Suite"
+      jsonPointers:
+        - "/metadata/finalizers"
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-suite-project
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-suite-project-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "20"
+spec:
+  destination:
+    namespace: {{ $vars.suiteNamespace | quote }}
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "suite"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: {{ .Chart.Version | quote }}
+    helm:
+      valuesObject:
+        root:
+          enabled: false
+        project:
+          enabled: true
+          project:
+            name: {{ $vars.suiteNamespace | quote }}
+            display_name: "La Suite numerique"
+            description: "Namespace of the Suite (Docs, Drive and Messages)"
+            additionalLabels: {{ printf "lasuite.startx.fr/tenant-of: \"%s\"\nargocd.argoproj.io/managed-by: \"%s\"\n" $vars.platformName $vars.argocdNamespace | quote }}
+            additionalAnnotations: "argocd.argoproj.io/sync-options: Prune=false,Delete=false"
+          rbac:
+            enabled: true
+            additionalAnnotations: "argocd.argoproj.io/sync-options: Prune=false"
+            rolesbinding:
+              - id: "lsn-operator-tenant"
+                type: "namespace"
+                typeRole: "cluster"
+                role: "lsn-operator-tenant"
+                subjects:
+                  - kind: "ServiceAccount"
+                    name: "lsn-operator-controller-manager"
+                    namespace: "lasuite-operator"
+        catalogSource:
+          enabled: false
+        operator:
+          enabled: false
+        suitePlatform:
+          enabled: false
+        suite:
+          enabled: false
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+  ignoreDifferences:
+    - kind: "Namespace"
+      jqPathExpressions:
+        - ".metadata.labels.\"pod-security.kubernetes.io/enforce\""
+        - ".metadata.labels.\"pod-security.kubernetes.io/audit\""
+        - ".metadata.labels.\"pod-security.kubernetes.io/warn\""
+        - ".metadata.annotations.\"lsn.startx.fr/pod-security-set-by\""
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: lasuite-suite-app
+  namespace: {{ $vars.argocdNamespace | quote }}
+  labels:
+    {{- include "startx.labelsInfra" . | nindent 4 }}
+    app.kubernetes.io/instance: {{ include "startx.appNameVersion" . | quote }}
+    app.kubernetes.io/name: "lasuite-suite-app-application"
+  annotations:
+    {{- include "startx.annotationsInfra" . | nindent 4 }}
+    argocd.argoproj.io/sync-wave: "30"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  destination:
+    namespace: {{ $vars.suiteNamespace | quote }}
+    server: "https://kubernetes.default.svc"
+  info:
+    - name: teammail
+      value: dev@startx.fr
+  project: lasuite
+  source:
+    chart: "suite"
+    repoURL: "https://sx-helm-repository-prod.s3.eu-west-3.amazonaws.com/stable"
+    targetRevision: {{ .Chart.Version | quote }}
+    helm:
+      valuesObject:
+        root:
+          enabled: false
+        project:
+          enabled: false
+        catalogSource:
+          enabled: false
+        operator:
+          enabled: false
+        suitePlatform:
+          enabled: false
+        suite:
+          enabled: true
+          namespace: {{ $vars.suiteNamespace | quote }}
+          spec:
+            platformRef:
+              name: {{ $vars.platformName | quote }}
+            domain: {{ $vars.domain | quote }}
+            apps:
+              docs:
+                hostname: {{ printf "docs.%s" $vars.domain | quote }}
+              drive:
+                hostname: {{ printf "drive.%s" $vars.domain | quote }}
+              messages:
+                hostname: {{ printf "messages.%s" $vars.domain | quote }}
+            components:
+              - kind: "objectStorage"
+                managed: false
+                external:
+                  endpoint: {{ $vars.s3Endpoint | quote }}
+                  credentialsSecretRef:
+                    name: {{ $vars.s3SecretName | quote }}
+                  settings:
+                    region: {{ (default "us-east-1" $vars.s3Region) | quote }}
+                    bucket.docs: {{ printf "%s-docs" (default "lasuite" $vars.bucketPrefix) | quote }}
+                    bucket.drive: {{ printf "%s-drive" (default "lasuite" $vars.bucketPrefix) | quote }}
+                    bucket.messages: {{ printf "%s-messages" (default "lasuite" $vars.bucketPrefix) | quote }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - "CreateNamespace=false"
+      - "RespectIgnoreDifferences=true"
+      - "FailOnSharedResource=true"
+    retry:
+      limit: 10
+      backoff:
+        duration: "30s"
+        factor: 2
+        maxDuration: "5m"
+  ignoreDifferences:
+    - group: "lasuite.startx.fr"
+      kind: "SuitePlatform"
+      jsonPointers:
+        - "/metadata/finalizers"
+    - group: "lasuite.startx.fr"
+      kind: "Suite"
+      jsonPointers:
+        - "/metadata/finalizers"
+{{- end }}

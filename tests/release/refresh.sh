@@ -13,7 +13,7 @@ cat > "$W/bin/helm" <<'S'
 #!/usr/bin/env bash
 echo "helm $*" >> "$HELM_LOG"
 [[ "$1 $2" == "repo update" && -n "${FAIL_REPO_UPDATE:-}" ]] && exit 1
-[[ "$1 $2" == "dependency update" && "$*" == *--skip-refresh* && -n "${FAIL_SKIP:-}" ]] && exit 1
+[[ "$1 $2" == "dependency update" && "$*" == *--skip-refresh* && -n "${FAIL_SKIP:-}" ]] && { echo "Error: no cached repository for demo found. (try 'helm repo update'): open /cache/repository/demo-index.yaml: no such file or directory" >&2; exit 1; }
 [[ "$1 $2" == "dependency update" && "$*" != *--skip-refresh* && -n "${FAIL_NORMAL:-}" ]] && exit 1
 [[ "$1" == "package" ]] && exit 0
 exit 0
@@ -21,8 +21,9 @@ S
 chmod +x "$W/bin/helm"
 # the two functions under test, extracted from the cli
 extract() { awk -v f="$1" '$0 ~ "^function "f" \\{" {p=1} p {print} p && /^}/ {exit}' "$ROOT/.tools/cli"; }
-{ for f in releaseNow releaseLogInit releaseLogStep releaseTimed releaseLogSummary routerChartPackage releaseAllCharts; do extract "$f"; done; } > "$W/funcs.sh"
+{ for f in releaseNow releaseLogInit releaseLogStep releaseTimed releaseLogSummary packageDependencySnapshot packageDependencyRestore packageDependencyKind packageDependencyAttempt packageDependencies routerChartPackage releaseAllCharts; do extract "$f"; done; } > "$W/funcs.sh"
 cat > "$W/harness.sh" <<'S'
+source "$ROOT/.tools/config"
 export PATH="$W/bin:$PATH" HELM_LOG="$W/helm.log" PROJECT_CHARTPATH="$W/charts" SXHELM_SIGN=disabled
 git() { :; }
 chartReadVersion() { echo 21.3.1; }

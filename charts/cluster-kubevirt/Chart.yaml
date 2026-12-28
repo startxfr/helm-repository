@@ -74,8 +74,10 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: removed
+      description: "Customer-specific values files and their README entries are removed from the chart; they stay in the packages published before this release. An Argo CD Application or a helm -f that names one of them must use its own copy of the file"
     - kind: security
-      description: "BREAKING for every install that deploys the example VM (values.yaml sets vms.enabled true) and for the values files that enable vms: the values files demo, startx, startx_noinfra and cdf-poc carried a public SSH key of the maintainer with sudo NOPASSWD, and they hold a placeholder in its place, which is not a valid key; the default example of values.yaml sets no key. Set ssh_authorized_keys to your own public key before you create the VM. A VM created from an earlier version keeps that key: remove it from the authorized_keys of its users. See the README section Procedures, VM admin users"
+      description: "BREAKING for every install that deploys the example VM (values.yaml sets vms.enabled true) and for the values files that enable vms: the values files demo, startx, startx_noinfra and a customer values file since removed carried a public SSH key of the maintainer with sudo NOPASSWD, and they hold a placeholder in its place, which is not a valid key; the default example of values.yaml sets no key. Set ssh_authorized_keys to your own public key before you create the VM. A VM created from an earlier version keeps that key: remove it from the authorized_keys of its users. See the README section Procedures, VM admin users"
     - kind: security
       description: "BREAKING for the VMs created from the values files of this chart (values.yaml and the values-*.yaml files that enable vms): the admin user carried a published password hash, and its clear password in a comment. The hash and the comment are removed, lock_passwd is true, and no password is set: a new VM logs in with an SSH key, or with a password of your own. A VM created from an earlier version keeps the public password until it is changed on the VM (passwd admin) or the VM is recreated. See the README section VM admin users"
     - kind: added

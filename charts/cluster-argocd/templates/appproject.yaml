@@ -20,11 +20,6 @@
 {{- $namespace := .namespace | default $defaultns }}
 {{- $wave := .wave | default "-20" }}
 {{- $project := . }}
-{{- /* An AppProject named lasuite, or with guard: true, runs the guard of the La Suite root (cluster-argocd.lasuiteGuard, templates/_lasuite.tpl),
-       even when no Application is rendered: it validates application.vars and the perimeter before anything is rendered, and fails the whole render. The name
-       of the template is fixed here, never taken from the values, and its output is the two namespaces it validated, which the destinations are rendered from */}}
-{{- $perimeter := dict }}
-{{- if or .guard (eq (.name | default "") "lasuite") }}{{ $perimeter = fromYaml (include "cluster-argocd.lasuiteGuard" (dict "vars" (($.Values.application | default dict).vars | default dict) "Values" $.Values)) }}{{- end }}
 {{- /* no right trim before the separator: it must start on its own line, after the previous AppProject */}}
 ---
 kind: AppProject
@@ -60,10 +55,7 @@ spec:
   destinations: []
 {{- else }}
   destinations:
-{{- if $perimeter }}
-    {{- /* the La Suite perimeter: the six frozen destinations, then the two namespaces that the guard returned (never application.vars) */}}
-    {{- include "cluster-argocd.lasuiteDestinations" $perimeter | nindent 4 }}
-{{- else if .destinations }}
+{{- if .destinations }}
     {{- /* templated: true runs the destinations through tpl with {vars, Values} (application.vars) */}}
     {{- if .templated }}
     {{- /* each string of each destination is templated on its own, then dumped: a quote in a variable cannot break the YAML */}}
@@ -109,12 +101,9 @@ spec:
 {{- end }}
 {{- end }}
 {{- $roles := .roles | default list }}
-{{- $guarded := or .guard (eq (toString (.name | default "")) "lasuite") }}
 {{- if not (kindIs "slice" $roles) }}{{- fail (printf "AppProject %s: roles must be a list" $name) }}{{- end }}
 {{- /* the roles of a project are checked as Argo CD would check them through its API (a sync skips that check): a role name, groups of printable ASCII (Argo CD trims Unicode spaces when it reads the CSV) that are CSV safe and are groups,
-       not other subjects, and policies of the role itself on the objects of the project: p, proj:<project>:<role>, <resource>, <action>, <project>/<object>, allow|deny.
-       The AppProject lasuite is left to the La Suite guard, which freezes its roles whole */}}
-{{- if not $guarded }}
+       not other subjects, and policies of the role itself on the objects of the project: p, proj:<project>:<role>, <resource>, <action>, <project>/<object>, allow|deny. */}}
 {{- range $roles }}
 {{- if not (kindIs "map" .) }}{{- fail (printf "AppProject %s: every role must be a map" $name) }}{{- end }}
 {{- $role := toString (.name | default "") }}
@@ -134,9 +123,7 @@ spec:
 {{- if not (and (kindIs "string" .) (regexMatch $policyRe .)) }}{{- fail (printf "AppProject %s, role %s: the policy %q is not a policy of this role on the objects of this project (p, proj:%s:%s, <resource>, <action>, %s/<object>, allow|deny)" $name $role (toString .) $name $role $name) }}{{- end }}
 {{- end }}
 {{- end }}
-{{- end }}
 {{- if $adminGroups }}
-{{- if $guarded }}{{- fail "argocd_project.adminGroups is not allowed with the AppProject lasuite: its roles are frozen" }}{{- end }}
 {{- $withGroups := list }}
 {{- range $roles }}
 {{- $role := . }}

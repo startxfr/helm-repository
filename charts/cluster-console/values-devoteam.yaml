@@ -2,36 +2,23 @@
 # see values.yaml for explanation on each params
 context: &context
   scope: startx
-  cluster: lahsc
+  cluster: devoteam
   environment: sf
   component: console
-  app: lahsc-console
+  app: devoteam-console
   version: "4.21.19"
 console:
   enabled: true
   namespace: openshift-config
   state: Managed
   customize:
-    name: LaHSC Console
+    name: Devoteam Console
     logo: 
-      name: lahsc-logo
+      name: devoteam-logo
       format: svg
       mode: file
-      tplFile: webtpl/lahsc-logo.svg
+      tplFile: webtpl/devoteam-logo.svg
   links:
-  - name: lahsc-link-all-namespaces-dashboard
-    spec: |
-      href: 'https://www.lahsc.fr'
-      location: NamespaceDashboard
-      text: lahsc website
-  - name: lahsc-consolelink-application-menu
-    spec: |
-      href: 'https://www.lahsc.fr'
-      location: ApplicationMenu
-      text: lahsc website
-      # applicationMenu:
-      #   section: lahsc Content
-      #   imageURL: https://www.lahsc.fr/images/logo.lahsc.24x24.png
   - name: startxgit-consolelink-application-menu
     spec: |
       href: 'https://github.com/startxfr'

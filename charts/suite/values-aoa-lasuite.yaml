@@ -1,0 +1,18 @@
+# Root of La Suite numerique on OpenShift (app of apps), from the suite chart: one AppProject lasuite and its 15 Applications.
+#   helm template lasuite suite -f values-aoa-lasuite.yaml -f my-vars.yaml     (my-vars.yaml: root: {vars: {domain: apps.example.com, ...}})
+# This file sets root.enabled (true) and no variable: the ten variables of the root have no default, and the parent Application gives all
+# of them (valuesObject, root.vars: domain, platformNamespace, suiteNamespace, platformName, s3SecretName, s3Endpoint, cnpgSource,
+# s3Region, bucketPrefix, argocdNamespace). A forgotten one fails the render instead of rendering a default. Every other switch of the
+# chart is false: with root.enabled true the chart renders the root and nothing else (templates/_root.tpl refuses a mix).
+# The rules of each variable are in templates/_root.tpl; the README describes the root and its migration.
+# The context is the one of the root in cluster-argocd, so that the labels of the root do not change when it moves.
+context:
+  scope: startx
+  cluster: default
+  environment: infra
+  component: lasuite
+  app: aoa-lasuite
+  version: "0.1.0"
+root:
+  enabled: true
+  vars: {}

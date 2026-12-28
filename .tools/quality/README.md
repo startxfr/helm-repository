@@ -37,7 +37,11 @@ Conventions of all the shell scripts:
 
 ## Generators used for the README conventions (already applied, kept as a record)
 
-`order-title-fix.py`, `values-files-reorg.py`, `values-files-batch1.py`, `values-files-engine.py`,
+`order-title-fix.py`, `values-files-reorg.py`, `values-files-engine.py`,
 `values-files-docfix.py`, `values-files-chaos-argocd.py`, `ci-conventions.py`, `readme-layout-check.py`,
 `vf-profile.py`, `mk.sh`. Each one takes a clean tree as argument, stops when a claim it writes is
 not true in the files, and `mk.sh` builds a patch from the generators on the current HEAD.
+
+`values-files-batch1.py` was retired: it wrote the `## Values files` section of five charts and stopped on
+any tree that no longer holds the customer values files those sections described, so it could not run again.
+Its output is in the READMEs; the script stays in the git history.

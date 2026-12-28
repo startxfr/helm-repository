@@ -217,7 +217,7 @@ RESIDUAL_ASK = [".tools/run ''delete", '.tools/run del"ete"', '.tools/run sync"-
                 "sh -c 'make sync-push'", 'make de"lete" CHART=x', '.tools/run  delete', './sx-helm "synctos3"']
 RESIDUAL_UNMATCHED = ["ma''ke delete CHART=x", 'm\\ake delete CHART=x', '/usr/bin/ma?e delete CHART=x', "echo delete | xargs make CHART=x",
                       'm=make; $m delete', ".tools/r''un delete", '.tools/r?n delete']
-NOT_ALLOWED = ['make sync-pull', './sx-helm syncfroms3', './sx-helm list', 'bash tests/security/sandbox.sh', 'tests/lasuite/root.sh', '.tools/release-preflight.sh',
+NOT_ALLOWED = ['make sync-pull', './sx-helm syncfroms3', './sx-helm list', 'bash tests/security/sandbox.sh', 'tests/suite/root.sh', '.tools/release-preflight.sh',
                'jq . f', 'git checkout -- .', 'git checkout origin/x -- .tools', 'git branch -D devel', 'git push -qd origin x', 'git push origin devel push', 'git fetch --all',
                'git ls-remote /tmp/x', 'python3 -c x', 'echo x', 'cp x .tools/x', "perl -e 'x' git log", 'git log & rm -rf x']
 

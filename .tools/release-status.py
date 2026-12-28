@@ -9,6 +9,8 @@ usage: release-status.py ROOT status [--group GROUP] [--version V] [--all]
        release-status.py ROOT batch-file --version V [--all]
        release-status.py ROOT open-batch
        release-status.py ROOT version-used --chart NAME --version V     (prints `used` when a release commit of the chart set exactly V, reverted or not)
+       release-status.py ROOT release-commit CHART VERSION     (prints the commit that set VERSION as a release commit of CHART, read as `make status` reads
+                                                                    it; prints nothing when none did; exit 2 when several did: the reference is ambiguous)
        release-status.py ROOT head-subject-is CHART VERSION TEXT     (exit 0 when the subject of HEAD, read as the gates read it, is TEXT and HEAD is the release commit of CHART at VERSION: Chart.yaml of the commit has
                                                                     VERSION; 1 when it is not; 2 when it cannot be read)
 
@@ -18,7 +20,7 @@ check-pins, which reads the work tree Chart.yaml of ONE chart: the file that bum
 external diff, textconv or signature display. A fact that cannot be read, a duplicate or empty key of .tools/config, a dependency cycle, an internal dependency that is
 not a chart, a chart outside the four groups: exit 2, nothing is guessed. Exit codes: 0 ok (the lines are the answer), 2 bad input or an unreadable fact.
 
-A chart has a group, from its name: core (project, operator, sxapi, unifai), cluster (cluster-*), example (example-*), chaos (chaos, chaos-*).
+A chart has a group, from its name: core (project, operator, sxapi, suite, unifai), cluster (cluster-*), example (example-*), chaos (chaos, chaos-*).
 "The last tag" is the highest exact tag MAJOR.MINOR.PATCH of the line of STABLE_MAINRELEASE, WHETHER OR NOT devel contains it (release tags sit on the merge commits of
 stable); a pre-release tag or a tag of another line is ignored. The batch is the charts whose tree differs from that tag and that are not CLOSED (all charts with --all). A chart is closed when its last commit is its release commit and its version is
 not above .tools/repo-release: a single-chart release closes itself, a batch is closed by make release-close, and neither is released again until the chart changes.
@@ -47,7 +49,7 @@ import tempfile
 
 import yaml
 
-CORE = ('project', 'operator', 'sxapi', 'unifai')
+CORE = ('project', 'operator', 'sxapi', 'suite', 'unifai')
 GROUPS = ('core', 'cluster', 'example', 'chaos')
 NAME_RE = re.compile(r'[a-z0-9][a-z0-9-]*')
 V3 = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'    # no leading zero: 21.03.2 and 21.3.02 are not versions
@@ -486,6 +488,17 @@ def release_commits(root):
     found = release_rows(history(root, 'charts/*/Chart.yaml'))
     _RELEASES[root] = found
     return found
+
+
+def release_commit_at(root, name, version):
+    """The commit that set `version` as a release commit of the chart (its subject, and its Chart.yaml, as the gates read them), read from the
+    same full-history walk as make status; '' when none did. Two commits that both set the version are refused: which one is the release is not
+    known, so no content reference is guessed."""
+    found = [sha for vt, v, sha in release_commits(root).get(name, [])
+             if v == version and release_commit_version(root, name, sha) == version]
+    if len(found) > 1:
+        fail('%s: several release commits set %s (%s): the release commit is not known' % (name, version, ', '.join(s[:10] for s in found)))
+    return found[0] if found else ''
 
 
 def highest_release(root, name, ceiling=None):
@@ -966,6 +979,12 @@ def main(argv):
         return 2
     require_full_history(argv[1])
     root, verb, rest = argv[1], argv[2], argv[3:]
+    if verb == 'release-commit':
+        if len(rest) != 2 or not re.fullmatch(r'[a-z0-9][a-z0-9-]*', rest[0]) or not VERSION_RE.fullmatch(rest[1]):
+            print(__doc__, file=sys.stderr)
+            return 2
+        print(release_commit_at(root, rest[0], rest[1]))
+        return 0
     if verb == 'head-subject-is':
         # the read-back of a release commit: a hook, commit.cleanup or a comment character can rewrite the subject, and a commit whose subject is not the one that was written is invisible to the gates
         if len(rest) != 3 or not re.fullmatch(r'[a-z0-9][a-z0-9-]*', rest[0]) or not VERSION_RE.fullmatch(rest[1]):

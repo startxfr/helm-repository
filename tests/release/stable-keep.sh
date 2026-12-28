@@ -28,7 +28,10 @@ PY
 }
 # both DIR CHART VERSION [deps]: the same bytes in stable and in the directory of its major (as the release writes them)
 both() { local m=$1; shift; pkg "$M/stable" "$@"; mkdir -p "$M/$m"; cp -p "$M/stable/$1-$2.tgz" "$M/$m/"; }
-PINS="$W/pinroot"; mkdir -p "$PINS/charts/cluster-argocd" "$PINS/charts/demo/examples/argocd"
+# suite_root DIR CHART:VERSION...: the La Suite root (chart suite) with one literal pin per argument (stable-keep requires SUITE_ROOT_PINS
+# distinct pins; duplicates and comments do not count)
+suite_root() { local d=$1 p; shift; mkdir -p "$d/charts/suite/templates"; for p in "$@"; do printf -- '- chart: %s\n  rev: %s\n' "${p%%:*}" "${p#*:}"; done > "$d/charts/suite/templates/root-applications.yaml"; }
+PINS="$W/pinroot"; mkdir -p "$PINS/charts/cluster-argocd" "$PINS/charts/demo/examples/argocd"; suite_root "$PINS" a:21.3.1 base:21.3.5 base:21.3.6 lib:21.3.3
 printf 'x:\n  source:\n    chart: other\n    targetRevision: 21.3.x\n' > "$PINS/charts/demo/examples/argocd/app.yaml"
 printf 'apps:\n- name: a\n  source:\n    chart: '"'"'a'"'"'\n    rev: '"'"'21.3.1'"'"'\n' > "$PINS/charts/cluster-argocd/values-x.yaml"
 keep() { python3 -I "$KEEP" "$M" --major 21 --recent 2 --majors "19" --pins "$PINS" "$@"; }
@@ -57,6 +60,16 @@ printf 'apps:\n- name: a\n  source:\n    chart: a\n    rev: 21.3.99\n' > "$PINS/
 keep > /dev/null 2> "$W/pin1"; rc=$?
 check "[[ $rc -eq 2 ]] && grep -q 'a-21.3.99 is needed by the list (pinned by an Application' '$W/pin1'" "a pinned version that stable does not hold stops the list (rc=$rc)"
 rm -f "$PINS/charts/cluster-argocd/values-y.yaml"
+# the tombstone of cluster-argocd keeps its argocd_pins (the version the roots still run): stable-keep reads them, whatever the tombstone refuses
+printf 'lasuiteMoved: true\nargocd_pins:\n  - chart: cluster-lasuite\n    rev: "21.3.474"\n' > "$PINS/charts/cluster-argocd/values-aoa-lasuite.yaml"
+keep > /dev/null 2> "$W/tomb1"; rcT=$?
+check "[[ $rcT -eq 2 ]] && grep -q 'cluster-lasuite-21.3.474 is needed by the list' '$W/tomb1'" "stable-keep reads the argocd_pins of the tombstone file: a pin that stable does not hold stops the list, naming it (rc=$rcT)"
+rm -f "$PINS/charts/cluster-argocd/values-aoa-lasuite.yaml"
+# the floor: a root with fewer distinct pins than SUITE_ROOT_PINS (4) stops the list, whatever its duplicates (3 distinct, 6 lines)
+P3="$W/pin3"; mkdir -p "$P3/charts"; suite_root "$P3" a:21.3.1 base:21.3.5 base:21.3.6 a:21.3.1 base:21.3.5 base:21.3.6
+keep_p3() { python3 -I "$KEEP" "$M" --major 21 --recent 2 --majors "19" --pins "$P3"; }
+keep_p3 > /dev/null 2> "$W/pin3.err"; rc3p=$?
+check "[[ $rc3p -eq 2 ]] && grep -q 'gives 3 distinct pins, at least 4' '$W/pin3.err'" "a root with 3 distinct pins (6 lines, duplicates included) stops the list: the floor is 4 distinct pins (rc=$rc3p)"
 printf 'x:\n  chart: a\n  targetRevision: "21.3.2"\n' > "$PINS/charts/demo/examples/argocd/exact.yaml"
 check "keep | grepq -qx 'a-21.3.2'" "an exact targetRevision of an example is a pin too, a range (21.3.x) is not"
 rm -f "$PINS/charts/demo/examples/argocd/exact.yaml"
@@ -130,8 +143,10 @@ setup() {
   M="$W/repo/.reposync"
   for v in 21.3.0 21.3.1 21.3.2 21.3.3; do both 21 demo "$v"; done
   both 20 demo 20.1.1
+  both 21 xtra 21.3.1
   complete_mirror
   mkdir -p "$W/repo/charts/cluster-argocd"; printf 'a:\n  chart: demo\n  rev: 21.3.1\n' > "$W/repo/charts/cluster-argocd/values-x.yaml"
+  suite_root "$W/repo" demo:21.3.1 demo:21.3.3 demo:20.1.1 xtra:21.3.1
   mkdir -p "$FAKE_SERVED/stable"
   printf 'apiVersion: v1\nentries: {}\n' > "$FAKE_SERVED/stable/index.yaml"
   echo "docs index before" > "$W/repo/docs/repos/stable/index.yaml"
@@ -155,7 +170,7 @@ check "[[ $rc -ne 0 ]] && grep -q 'enters: demo-21.3.4' '$W/p3' && grep -q 'leav
 setup; commit_list
 publish > "$W/p4" 2>&1; rc=$?
 got=$(python3 -I -c 'import sys, yaml; e = yaml.safe_load(open(sys.argv[1]))["entries"]; print(" ".join(sorted("%s-%s" % (c, v["version"]) for c in e for v in e[c])))' "$W/repo/docs/repos/stable/index.yaml" 2>/dev/null)
-check "[[ $rc -eq 0 && '$got' == 'demo-20.1.1 demo-21.3.1 demo-21.3.2 demo-21.3.3' ]]" "the stable index holds exactly the keep-list: the pinned version (demo-21.3.1) stays, a version outside it (demo-21.3.0) does not (rc=$rc: $got)"
+check "[[ $rc -eq 0 && '$got' == 'demo-20.1.1 demo-21.3.1 demo-21.3.2 demo-21.3.3 xtra-21.3.1' ]]" "the stable index holds exactly the keep-list: the pinned version (demo-21.3.1) stays, a version outside it (demo-21.3.0) does not (rc=$rc: $got)"
 check "grep -q 'url.*https://example.invalid/stable/demo-21.3.3.tgz\|https://example.invalid/stable/demo-21.3.3.tgz' '$W/repo/docs/repos/stable/index.yaml' && ! find '$W/repo/.reposync' -maxdepth 1 -name '.stable-index.*' | grepq -q ." "the urls point at the stable repository and the staging directory is removed"
 check "[[ -e '$FAKE_S3_DIR/sx-helm-repository-prod/stable/index.yaml' ]]" "the index goes out"
 # the served index has versions the list leaves out: they leave, and the publish says so
@@ -166,7 +181,7 @@ check "[[ $rc -eq 0 ]] && grep -q '1 version(s) leave the index, as the reviewed
 # the release-21 index is not filtered
 setup; commit_list; mkdir -p "$W/repo/docs/repos/21" "$FAKE_SERVED/21"; printf 'apiVersion: v1\nentries: {}\n' > "$FAKE_SERVED/21/index.yaml"
 run publishWithStage eval 'HELM_REPO_BASEURL=https://example.invalid; publishEnteringCheck 21 && doHelmrepositoryRefresh release-21 21 "$HELM_REPO_BASEURL" Publish 36 no' > "$W/p6" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]] && [[ \$(grep -c 'version: 21.3' '$W/repo/docs/repos/21/index.yaml') -eq 4 ]]" "the release-21 index still serves every version of its mirror (rc=$rc)"
+check "[[ $rc -eq 0 ]] && [[ \$(grep -c 'version: 21.3' '$W/repo/docs/repos/21/index.yaml') -eq 5 ]]" "the release-21 index still serves every version of its mirror: demo 21.3.0 to 21.3.3 and xtra 21.3.1 (rc=$rc)"
 
 # HP1: make stable-keep names a stable-only version (no copy in the mirror of its line) that the committed stable index does not serve yet
 setup; pkg "$M/stable" half 21.3.5; commit_list

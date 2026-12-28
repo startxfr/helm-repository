@@ -8,7 +8,7 @@ with the cluster prerequisites that OpenSearch needs there: a SecurityContextCon
 This chart is part of the [cluster-xxx startx helm chart series](https://helm-repository.readthedocs.io#cluster-helm-charts) that doesn't necessarily deploy pods but rather represent a cluster configuration state orchestrated by gitops tools like ArgoCD.
 
 > **Note**: there is no OLM package for the OpenSearch operator. This chart installs it with the Helm chart of the project (dependency `opensearch-operator`, alias `operator`).
-> It does not create any `OpenSearchCluster`: the application that needs OpenSearch creates its own (the La Suite numerique operator creates the one of each platform).
+> It does not create any `OpenSearchCluster`: the application that needs OpenSearch creates its own (an application platform creates the one it needs).
 
 ## Requirements and guidelines
 

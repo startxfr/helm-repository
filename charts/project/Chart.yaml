@@ -54,6 +54,8 @@ annotations:
     url: https://helm-repository.readthedocs.io/en/latest/pgp_keys.asc
   # Artifacthub changes logs
   artifacthub.io/changes: |
+    - kind: removed
+      description: "Customer-specific values files and their README entries are removed from the chart; they stay in the packages published before this release. An Argo CD Application or a helm -f that names one of them must use its own copy of the file"
     - kind: added
       description: "dockercfg.list[].existingSecret : use a registry Secret that already exists instead of clear-text credentials (no Secret is rendered for the entry)"
     - kind: security
