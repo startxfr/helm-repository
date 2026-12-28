@@ -40,7 +40,8 @@ setup() {
     printf '# %s\n\n## History\n\n| Release | Date | Description |\n| ------- | ---- | ----------- |\n| 21.3.1 | 2026-01-01 | Create chart %s |\n' "$c" "$c" > "$W/repo/charts/$c/README.md"
     echo "key: value" > "$W/repo/charts/$c/values.yaml"
     cp "$W/repo/charts/$c/README.md" "$W/repo/docs/charts/$c.md"
-    idx+="  $c:\n  - version: 21.3.1\n    digest: d\n    urls: [https://example.invalid/21/$c-21.3.1.tgz]\n"
+    dg=$(fixture_digest "$c" 21.3.1)
+    idx+="  $c:\n  - version: 21.3.1\n    digest: $dg\n    urls: [https://example.invalid/21/$c-21.3.1.tgz]\n"
   done
   printf "$idx" > "$W/repo/docs/repos/21/index.yaml"
   cp "$W/repo/docs/repos/21/index.yaml" "$W/served/21/index.yaml"
@@ -51,11 +52,11 @@ setup() {
   reset_logs
 }
 publish_in_index() {   # publish_in_index CHART VERSION: the committed index of the main release, and the served one, now list the version (what make publish does)
-  python3 -I - "$W/repo/docs/repos/21/index.yaml" "$1" "$2" <<'PY'
+  python3 -I - "$W/repo/docs/repos/21/index.yaml" "$1" "$2" "$(fixture_digest "$1" "$2")" <<'PY'
 import sys, yaml
-p, chart, version = sys.argv[1:4]
+p, chart, version, digest = sys.argv[1:5]
 d = yaml.safe_load(open(p))
-d.setdefault('entries', {}).setdefault(chart, []).append({'version': version, 'digest': 'd', 'urls': ['https://example.invalid/21/%s-%s.tgz' % (chart, version)]})
+d.setdefault('entries', {}).setdefault(chart, []).append({'version': version, 'digest': digest, 'urls': ['https://example.invalid/21/%s-%s.tgz' % (chart, version)]})
 open(p, 'w').write(yaml.safe_dump(d))
 PY
   cp "$W/repo/docs/repos/21/index.yaml" "$W/served/21/index.yaml"
@@ -1579,5 +1580,14 @@ check "grep -q 'each chart is released one version above its highest dependency 
 check "grep -q 'release-type' '$ROOT/docs/adr/0014-version-scheme-and-release-lines.md' && ! grep -q 'release-class' '$ROOT/docs/adr/0014-version-scheme-and-release-lines.md' && ! grep -q 'CLASS=' '$ROOT/docs/adr/0014-version-scheme-and-release-lines.md'" "ADR-0014 names the group release release-type and GROUP=, as the code does"
 check "grep -q 'among the versions that are not above \`.tools/repo-release\`' '$ROOT/CLAUDE.md' && grep -q 'hides nothing below it' '$ROOT/CLAUDE.md' && grep -q 'only the charts changed since the last tag are examined' '$ROOT/CLAUDE.md' && grep -q 'a \`git revert\` of the release commit does not remove it from the history' '$ROOT/CLAUDE.md' && grep -q 'A release commit is never reverted' '$ROOT/CLAUDE.md' && grep -q 'refuses a half pair that its new index would add' '$ROOT/CLAUDE.md' && grep -q 'stops EVERY \`make publish\` that would add it' '$ROOT/CLAUDE.md' && grep -q 'The release commit is read back right after it is made' '$ROOT/CLAUDE.md' && grep -q 'the version is never used again' '$ROOT/CLAUDE.md' && grep -q 'make sync-pull\` does not create the directory of a new line' '$ROOT/CLAUDE.md' && grep -q 'none of the \`GIT_\*\` variables of the caller, no graft file, no commit-graph' '$ROOT/CLAUDE.md' && ! grep -q 'whatever the commits made since are' '$ROOT/CLAUDE.md'" "CLAUDE.md states the rule of the highest release at or below repo-release and its limits (the charts examined, the revert and the reuse of a version, the unparsable Chart.yaml, GIT_*, grafts, mkdir)"
 check "grep -q 'to the highest version that is RELEASED (a release commit exists)' '$ROOT/CLAUDE.md' && ! grep -q 'released AND published' '$ROOT/CLAUDE.md' && ! grep -q 'puts the previous value back' '$ROOT/CLAUDE.md' && grep -q 'two files, one commit' '$ROOT/CLAUDE.md'" "CLAUDE.md: the abandon sets repo-release to the highest RELEASED version, a failed single-chart release restores nothing, release-close commits two files"
+# 13. DL1b v5, the wave path, fail closed: a dependency vendored with bytes that the committed index does not record is refused. The dependent is not packaged
+#     and nothing is uploaded; the check is the production one (vendor-verify.py), the fixture only vendors the bytes
+setup
+wave all > "$W/o13a" 2>&1; rc=$?
+check "[[ $rc -eq 0 ]]" "wave 0 of a fresh batch releases its five charts (rc=$rc)"
+publish_all project cluster-rbac cluster-solo chaos-a chaos-b
+reset_logs
+FAKE_VENDOR_TAMPER=project-21.3.2 wave core > "$W/o13b" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && grep -q 'differs from the digest' '$W/o13b' && ! grep -q 'helm package unifai' '$W/helm.log' && [[ \$(grep -c 'put-object' '$W/aws.log') -eq 0 ]]" "a vendored dependency that differs from the committed digest is refused on the wave path: nothing packaged, nothing uploaded (rc=$rc)"
 echo "summary: $PASS passed, $FAIL failed"
 [[ $FAIL -eq 0 ]]

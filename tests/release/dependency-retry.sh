@@ -6,6 +6,7 @@
 # refusal for any other HTTP status and for a parse or a certificate error, a cache miss refreshed, a stale cache refused (or refreshed on the
 # first attempt of a multi-chart run), charts/, tmpcharts/ and Chart.lock restored before each retry, the same end state after the last
 # failure as before the run, the multi-chart path (--skip-refresh first, one refresh, then the retries).
+# A package that helm reports as resolved is verified against the committed index (DL1b): a mismatch packages nothing and is not retried.
 # Usage: tests/release/dependency-retry.sh
 set -uo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -15,6 +16,18 @@ PASS=0 FAIL=0
 ok()  { PASS=$((PASS + 1)); printf 'ok   %s\n' "$*"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$*"; }
 mkdir -p "$W/bin" "$W/tmp"
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=test@example.invalid GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=test@example.invalid
+# the good package of dep 1.0.0 (deterministic bytes), and a repository whose COMMITTED index (docs/repos/21/index.yaml) records its digest
+source "$ROOT/.tools/config"
+mkdir -p "$W/good/src/dep"
+printf 'apiVersion: v2\nname: dep\nversion: 1.0.0\n' > "$W/good/src/dep/Chart.yaml"
+tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf - -C "$W/good/src" dep | gzip -n > "$W/good/dep-1.0.0.tgz"
+export GOOD_TGZ="$W/good/dep-1.0.0.tgz"
+mkdir -p "$W/repo/docs/repos/21"
+printf 'apiVersion: v1\nentries:\n  dep:\n  - name: dep\n    version: 1.0.0\n    digest: %s\n' "$(sha256sum "$GOOD_TGZ" | cut -d' ' -f1)" > "$W/repo/docs/repos/21/index.yaml"
+git -C "$W/repo" init -q
+git -C "$W/repo" add docs
+git -C "$W/repo" commit -q -m "index"
 
 # Stub helm. "dependency update": the n-th call takes the n-th outcome of FAKE_DEP_PLAN (comma separated; "ok" once the plan is spent).
 # A failing outcome leaves a truncated .tgz and a partial tmpcharts/ behind, as an interrupted download does. "package" logs what the
@@ -33,9 +46,19 @@ case "$1 $2" in
     msg=""; full=""
     case "$outcome" in
     ok)
-        mkdir -p "$dir/charts"
-        printf 'good' > "$dir/charts/dep-1.0.0.tgz"
+        rm -rf "$dir/charts"; mkdir -p "$dir/charts"
+        cp "$GOOD_TGZ" "$dir/charts/dep-1.0.0.tgz"
         printf 'lock' > "$dir/Chart.lock"
+        echo "Saving 1 charts"
+        exit 0 ;;
+    tampered-ok)
+        # helm reports success, but the package is not the one the committed index records (DL1b): the same name and version, other bytes
+        rm -rf "$dir/charts"; mkdir -p "$dir/charts"
+        src=$(mktemp -d); mkdir -p "$src/dep"
+        printf 'apiVersion: v2\nname: dep\nversion: 1.0.0\n' > "$src/dep/Chart.yaml"
+        printf 'changed\n' > "$src/dep/NOTES.txt"
+        tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf - -C "$src" dep | gzip -n > "$dir/charts/dep-1.0.0.tgz"
+        rm -rf "$src"
         echo "Saving 1 charts"
         exit 0 ;;
     # transport errors (retried)
@@ -87,7 +110,7 @@ case "$1 $2" in
     fi
     exit 1 ;;
 "package "*)
-    echo "package sees $(cat "$2/charts/dep-1.0.0.tgz" 2>/dev/null)" >> "$HELM_LOG"
+    if cmp -s "$2/charts/dep-1.0.0.tgz" "$GOOD_TGZ"; then echo "package sees good" >> "$HELM_LOG"; else echo "package sees bad" >> "$HELM_LOG"; fi
     exit 0 ;;
 esac
 exit 0
@@ -96,10 +119,10 @@ chmod +x "$W/bin/helm"
 
 # the functions under test, extracted from the cli (as refresh.sh does)
 extract() { awk -v f="$1" '$0 ~ "^function "f" \\{" {p=1} p {print} p && /^}/ {exit}' "$ROOT/.tools/cli"; }
-{ for f in releaseNow releaseLogInit releaseLogStep releaseTimed releaseLogSummary packageDependencySnapshot packageDependencyRestore packageDependencyKind packageDependencyAttempt packageDependencies routerChartPackage; do extract "$f"; done; } > "$W/funcs.sh"
+{ for f in releaseNow releaseLogInit releaseLogStep releaseTimed releaseLogSummary packageDependencySnapshot packageDependencyRestore packageDependencyKind packageDependencyAttempt packageDependencyVerify packageDependencies routerChartPackage; do extract "$f"; done; } > "$W/funcs.sh"
 cat > "$W/harness.sh" <<'S'
 source "$ROOT/.tools/config"
-export PATH="$W/bin:$PATH" HELM_LOG="$W/helm.log" HELM_COUNT="$W/count" PROJECT_CHARTPATH="$W/charts" TMPDIR="$W/tmp"
+export PATH="$W/bin:$PATH" HELM_LOG="$W/helm.log" HELM_COUNT="$W/count" PROJECT_CHARTPATH="$W/charts" PROJECT_PATH="$W/repo" PROJECT_LIBPATH="$ROOT/.tools" TMPDIR="$W/tmp"
 [[ -n "${TEST_RETRIES:-}" ]] && PACKAGE_DEPENDENCY_RETRIES=$TEST_RETRIES
 SXHELM_SIGN=disabled
 git() { :; }
@@ -123,6 +146,7 @@ run() {
     printf 'old' > "$W/charts/demo/charts/dep-0.9.0.tgz"
     printf 'previous lock' > "$W/charts/demo/Chart.lock"
     : > "$W/charts/demo/tmpcharts/old"
+    printf 'apiVersion: v2\nname: demo\nversion: 21.3.1\ndependencies:\n- name: dep\n  version: 1.0.0\n  repository: %s/21\n' "$HELM_REPO_BASEURL" > "$W/charts/demo/Chart.yaml"
     if [[ -n "${PRESTATE_SYMLINK:-}" ]]; then
         rm -rf "$W/charts/demo/charts"; mkdir -p "$W/elsewhere"; ln -s "$W/elsewhere" "$W/charts/demo/charts"
     fi
@@ -146,12 +170,20 @@ else
     bad "the config does not hold PACKAGE_DEPENDENCY_RETRIES=2 and PACKAGE_DEPENDENCY_PAUSES=\"5 15\""
 fi
 
+# 1b. helm succeeds with the package that the committed index records: verified (DL1b), packaged
+run "ok" routerChartPackage demo
+if [[ $RC -eq 0 && $(count) -eq 1 ]] && packaged && grep -q 'package sees good' "$W/helm.log" && grep -q 'matches the committed index' "$W/out"; then
+    ok "helm succeeds with the package the committed index records: verified, packaged"
+else
+    bad "verified success: rc=$RC calls=$(count) out=$(cat "$W/out")"
+fi
+
 # 2. a transport error is retried, each pattern (the real index and tgz messages included): the second attempt, with --skip-refresh after 5 s,
 #    packages the good file; the truncated file of the first attempt is never packaged
 for t in transport-reset transport-refused transport-io transport-client transport-eof transport-tls transport-deadline transport-tempdns \
          gw-502 gw-503 gw-504 idx-reset idx-eof tgz-reset tgz-eof; do
     run "$t,ok" routerChartPackage demo
-    if [[ $RC -eq 0 && $(count) -eq 2 ]] && packaged && [[ "$(sleeps)" == "sleep 5 " ]] && [[ "$(modes)" == "refresh skip " ]] && grep -q 'package sees good' "$W/helm.log" && ! grep -q 'package sees trunc' "$W/helm.log"; then
+    if [[ $RC -eq 0 && $(count) -eq 2 ]] && packaged && [[ "$(sleeps)" == "sleep 5 " ]] && [[ "$(modes)" == "refresh skip " ]] && grep -q 'package sees good' "$W/helm.log" && ! grep -q 'package sees bad' "$W/helm.log"; then
         ok "$t: retried once after 5 s with --skip-refresh, then packaged the good file"
     else
         bad "$t: rc=$RC calls=$(count) modes=[$(modes)] sleeps=[$(sleeps)] $(grep 'package sees' "$W/helm.log")"
@@ -195,6 +227,14 @@ for s in stop-403 stop-404 stop-408 stop-500 stop-version stop-digest stop-cert 
         bad "$s: rc=$RC calls=$(count) sleeps=[$(sleeps)] packaged=$(packaged && echo yes || echo no) out=$(cat "$W/out")"
     fi
 done
+
+# 6b. helm reports success with a package that the committed index does not record (DL1b): not packaged, not retried, the state restored
+run "tampered-ok" routerChartPackage demo
+if [[ $RC -ne 0 && $(count) -eq 1 && -z "$(sleeps)" ]] && ! packaged && same_end && grep -q 'differs from the digest' "$W/out" && grep -q 'not the pinned ones' "$W/out"; then
+    ok "helm succeeds with a package the committed index does not record: nothing packaged, no retry, the state restored"
+else
+    bad "verified mismatch: rc=$RC calls=$(count) sleeps=[$(sleeps)] packaged=$(packaged && echo yes || echo no) out=$(cat "$W/out")"
+fi
 
 # 7. a cache miss (real helm message) is refreshed, not refused and not retried with --skip-refresh: one refresh after 5 s, packaged
 run "cache,ok" routerChartPackage demo

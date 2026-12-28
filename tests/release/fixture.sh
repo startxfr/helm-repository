@@ -21,6 +21,21 @@ grepq() { local in; in=$(cat); grep "$@" <<<"$in"; }
 for v in $(compgen -e | grep '^AWS_' || true); do unset "$v"; done
 export HOME=$W/home GNUPGHOME=$W/gnupg AWS_CONFIG_FILE=/dev/null AWS_SHARED_CREDENTIALS_FILE=/dev/null AWS_EC2_METADATA_DISABLED=true
 mkdir -p "$HOME" "$GNUPGHOME" "$W/bin" "$W/tmp"; chmod 700 "$GNUPGHOME"
+# fixture-pkg NAME VERSION OUT (DL1b v5): the package of a chart of the fixture, deterministic: the same bytes for the same name and version. Its sha256 is
+# the digest that the fixture's committed index records (fixture_digest), and the fake helm vendors these bytes into charts/ at a dependency update, so the
+# production check of the vendored set (vendor-verify.py) runs unchanged on the fixture.
+cat > "$W/bin/fixture-pkg" <<'PKG'
+#!/usr/bin/env bash
+# fixture-pkg NAME VERSION OUT: the package of a chart of the fixture (deterministic)
+set -euo pipefail
+src=$(mktemp -d); trap 'rm -rf "$src"' EXIT
+mkdir -p "$src/$1"
+printf 'apiVersion: v2\nname: %s\nversion: %s\n' "$1" "$2" > "$src/$1/Chart.yaml"
+tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner -cf - -C "$src" "$1" | gzip -n > "$3"
+PKG
+chmod +x "$W/bin/fixture-pkg"
+# fixture_digest NAME VERSION: the sha256 of the fixture package of NAME VERSION (what the committed index of the fixture records for it)
+fixture_digest() { "$W/bin/fixture-pkg" "$1" "$2" "$W/pkg-$1-$2.tgz" && sha256sum "$W/pkg-$1-$2.tgz" | cut -d' ' -f1; }
 # the run log of a release (sx-release-*.log) is created in TMPDIR: keep it in the directory the trap of the test removes
 export TMPDIR=$W/tmp
 : > "$W/aws.log"; : > "$W/helm.log"; : > "$W/gpg.log"; : > "$W/push.log"
@@ -48,6 +63,20 @@ if [[ "\$1 \$2" == "repo index" ]]; then
   if [[ -n "\$src" ]]; then cp "\$src" "\${@: -1}/index.yaml"; else printf "apiVersion: v1\\nentries: {}\\n" > "\${@: -1}/index.yaml"; fi
 fi
 [[ "\$1 \$2" == "repo index" && -n "\${FAKE_HELM_FAIL:-}" ]] && exit 1
+if [[ "\$1 \$2" == "dependency update" ]]; then
+  # DL1b v5: each dependency of the chart, at the pin of its Chart.yaml, is vendored into charts/ as the fixture package of that name and version (its
+  # digest is the committed one). FAKE_VENDOR_TAMPER=<name>-<version> gives that one package other bytes: the refusal of the wave path.
+  dir=\${@: -1}
+  while read -r dn dv; do
+    mkdir -p "\$dir/charts"
+    "$W/bin/fixture-pkg" "\$dn" "\$dv" "\$dir/charts/\$dn-\$dv.tgz" || exit 1
+    [[ "\$dn-\$dv" == "\${FAKE_VENDOR_TAMPER:-}" ]] && printf 'other bytes' >> "\$dir/charts/\$dn-\$dv.tgz"
+  done < <(python3 -I -c 'import sys, yaml
+d = yaml.safe_load(open(sys.argv[1])) or {}
+for x in d.get("dependencies") or []:
+    print(x["name"], x["version"])' "\$dir/Chart.yaml" 2>/dev/null)
+  exit 0
+fi
 if [[ "\$1" == "package" ]]; then
   name=\$2; version=\$(sed -n 's/^version: *//p' "\$name/Chart.yaml" | tr -d '"')
   tar czf "\$name-\$version.tgz" "\$name"
@@ -76,7 +105,7 @@ mkrepo() {
   # a new repository is a new bucket: a release uploads packages that a published object of an earlier test (other bytes, same name) would refuse
   if [[ -n "${FAKE_S3_DIR:-}" ]]; then rm -rf "$FAKE_S3_DIR"; mkdir -p "$FAKE_S3_DIR/sx-helm-repository-prod"; fi
   rm -rf "$W/repo"; mkdir -p "$W/repo/.tools" "$W/repo/charts/demo/templates" "$W/repo/charts/other" "$W/repo/docs/charts" "$W/repo/docs/repos/stable" "$W/repo/.reposync/stable" "$W/repo/.reposync/21"
-  for f in cli cli-s3 config bump-pins.py history-prune.py index-guard.py release-status.py; do cp "$ROOT/.tools/$f" "$W/repo/.tools/$f"; done
+  for f in cli cli-s3 config bump-pins.py history-prune.py index-guard.py release-status.py vendor-verify.py; do cp "$ROOT/.tools/$f" "$W/repo/.tools/$f"; done
   # the tests build their own keys: no package signing and no pinned key unless a test asks for them
   sed -i 's/^SXHELM_SIGN=.*/SXHELM_SIGN="disabled"/; s/^RELEASE_TAG_SIGNKEY=.*/RELEASE_TAG_SIGNKEY=""/' "$W/repo/.tools/config"
   echo 21.3.1 > "$W/repo/.tools/repo-release"

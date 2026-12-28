@@ -114,6 +114,11 @@ STABLE_KEEP_MAJORS="19 18 16 14 12"
 PACKAGE_DEPENDENCY_RETRIES=2
 PACKAGE_DEPENDENCY_PAUSES="5 15"
 
+# Upstream repository hosts that a chart's dependencies may name (DL1b, vendor-verify.py; the hosts of the charts of this repository on 2026-12-28).
+# Only an https or oci URL whose host is one of these is an upstream dependency: it is listed and not checked. Any other host is refused. A new
+# host is a reviewed config change, with the check of the chart that names it, never an edit made by a session.
+UPSTREAM_DEPENDENCY_HOSTS="ghcr.io charts.gitlab.io charts.chaos-mesh.org asobti.github.io litmuschaos.github.io qdrant.github.io helm.releases.hashicorp.com opensearch-project.github.io"
+
 # Sentinel, KEEP IT THE LAST LINE: .tools/run refuses a configuration whose load stopped before this line (a partial load would leave
 # RELEASE_TAG_SIGNKEY empty, and the signer check would fall back to a key of the keyring).
 SX_CONFIG_COMPLETE="yes"

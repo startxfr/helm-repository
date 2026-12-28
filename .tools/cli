@@ -2080,6 +2080,18 @@ function packageDependencyAttempt {
     return $status
 }
 
+# Verified vendoring (DL1b, vendor-verify.py): each dependency served by this repository is in charts/ once, as its pin names it, with the
+# sha256 that the COMMITTED index of its repository (HEAD, read from the object database) records for that version. Upstream dependencies are
+# listed and not checked. Args: chart_name chart_dir. Returns 1 when the vendored set is not the pinned one: nothing is packaged.
+function packageDependencyVerify {
+    local chart_name=$1 chart_dir=$2 status=0
+    python3 -I "$PROJECT_LIBPATH/vendor-verify.py" "$PROJECT_PATH" "$chart_dir" "$HELM_REPO_BASEURL" "$UPSTREAM_DEPENDENCY_HOSTS" || status=$?
+    if [[ $status -ne 0 ]]; then
+        echo -e "\e[34mPackage\e[0m \e[31mERROR\e[0m the vendored dependencies of \e[1m$chart_name\e[0m are not the pinned ones (see above): nothing packaged" >&2
+        return 1
+    fi
+}
+
 # Resolves the dependencies of a chart into its charts/ directory (helm dependency update), so that its package holds them. Args: chart_name chart_dir.
 # The first attempt is --skip-refresh inside a multi-chart run (PACKAGE_SKIP_REFRESH=true), a refresh otherwise. When a --skip-refresh fails for a
 # reason other than a refusal (a missing or stale cache), one refresh follows, as before. A transport error is retried with --skip-refresh, a cache
@@ -2104,8 +2116,12 @@ function packageDependencies {
     while :; do
         attempt=$((attempt + 1))
         if packageDependencyAttempt "$chart_name" "$chart_dir" "$mode" "$attempt" "$snap/stderr"; then
-            rm -rf -- "$snap"
-            return 0
+            # helm reports success: the vendored set must still be the pinned one, as the committed index records it (DL1b); no retry on a mismatch
+            if packageDependencyVerify "$chart_name" "$chart_dir"; then
+                rm -rf -- "$snap"
+                return 0
+            fi
+            break
         fi
         kind=$(packageDependencyKind "$snap/stderr")
         # the first attempt of a multi-chart run falls back to one refresh on anything but a refusal (a missing cache, a stale cache), as before

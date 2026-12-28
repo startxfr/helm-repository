@@ -34,9 +34,14 @@ check "[[ \$(calls '$W/aws.log') -eq 0 && \$(calls '$W/helm.log') -eq 0 ]]" "not
 mkrepo; reset_logs; echo secret > "$W/repo/charts/demo/ignored.env"
 run routerChartRelease demo auto 21.3.2 "stopped" > "$W/out3" 2>&1; rc=$?
 check "[[ $rc -ne 0 ]] && grep -q 'charts/demo/ignored.env' '$W/out3' && [[ \$(calls '$W/aws.log') -eq 0 ]]" "an ignored file in the chart directory stops the release and nothing is uploaded"
-mkrepo; reset_logs; mkdir -p "$W/repo/charts/demo/charts"; echo x > "$W/repo/charts/demo/charts/dep-1.tgz"; echo x > "$W/repo/charts/demo/Chart.lock"
+mkrepo; reset_logs; mkdir -p "$W/repo/charts/demo/charts"; echo x > "$W/repo/charts/demo/Chart.lock"
 run routerChartRelease demo auto 21.3.2 "ok" > "$W/out3b" 2>&1; rc=$?
-check "[[ $rc -eq 0 ]]" "Chart.lock and charts/ (written by helm) are accepted (rc=$rc)"
+check "[[ $rc -eq 0 ]]" "Chart.lock and an empty charts/ (written by helm) are accepted (rc=$rc)"
+# DL1b: a package in charts/ that the chart does not depend on is refused before packaging (vendor-verify.py), nothing is uploaded
+mkrepo; reset_logs; mkdir -p "$W/repo/charts/demo/charts"; echo x > "$W/repo/charts/demo/charts/dep-1.tgz"
+run routerChartRelease demo auto 21.3.2 "ok" > "$W/out3c" 2>&1; rc=$?
+check "[[ $rc -ne 0 ]] && grep -q 'dep-1.tgz is in charts/ but is not a dependency' '$W/out3c'" "a package in charts/ that the chart does not depend on is refused before packaging (rc=$rc)"
+check "[[ \$(calls '$W/helm.log') -ge 1 && \$(grep -c '^helm package' '$W/helm.log') -eq 0 && \$(calls '$W/aws.log') -le 1 ]]" "the stray package is refused before helm package, and at most the AWS access check was called"
 
 # 4. an edit of a tracked file of the chart stops it, RELEASE_ALLOW_PATHS lets it through, printed and listed in the commit message
 mkrepo; reset_logs; echo "key: changed" > "$W/repo/charts/demo/values.yaml"

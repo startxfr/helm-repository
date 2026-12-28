@@ -21,7 +21,7 @@ S
 chmod +x "$W/bin/helm"
 # the two functions under test, extracted from the cli
 extract() { awk -v f="$1" '$0 ~ "^function "f" \\{" {p=1} p {print} p && /^}/ {exit}' "$ROOT/.tools/cli"; }
-{ for f in releaseNow releaseLogInit releaseLogStep releaseTimed releaseLogSummary packageDependencySnapshot packageDependencyRestore packageDependencyKind packageDependencyAttempt packageDependencies routerChartPackage releaseAllCharts; do extract "$f"; done; } > "$W/funcs.sh"
+{ for f in releaseNow releaseLogInit releaseLogStep releaseTimed releaseLogSummary packageDependencySnapshot packageDependencyRestore packageDependencyKind packageDependencyAttempt packageDependencyVerify packageDependencies routerChartPackage releaseAllCharts; do extract "$f"; done; } > "$W/funcs.sh"
 cat > "$W/harness.sh" <<'S'
 source "$ROOT/.tools/config"
 export PATH="$W/bin:$PATH" HELM_LOG="$W/helm.log" PROJECT_CHARTPATH="$W/charts" SXHELM_SIGN=disabled
@@ -29,6 +29,8 @@ git() { :; }
 chartReadVersion() { echo 21.3.1; }
 releaseAllChartsRun() { echo "run skip=${PACKAGE_SKIP_REFRESH:-unset}" >> "$HELM_LOG"; routerChartPackage demo >/dev/null 2>&1; }
 source "$W/funcs.sh"
+# the vendored check needs a committed index: it is tested in dependency-verify.sh and dependency-retry.sh, not here
+packageDependencyVerify() { return 0; }
 S
 run() { : > "$W/helm.log"; ( W=$W; source "$W/harness.sh"; "$@" ) >"$W/out.log" 2>&1; echo $?; }
 
